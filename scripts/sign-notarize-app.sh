@@ -144,7 +144,7 @@ grep -qx "Identifier=$APP_ID" <<<"$(codesign -dvv "$APP" 2>&1)" || fail "app ide
 for signed in "$HELPER" "$APP"; do
   entitlements="$(codesign -d --entitlements - --xml "$signed" 2>/dev/null)"
   for key in "${ENTITLEMENTS[@]}"; do
-    grep -A1 "<key>$key</key>" <<<"$entitlements" | grep -q "<true/>" || fail "$signed lacks entitlement $key"
+    grep -A1 "<key>$key</key>" <<<"$entitlements" | grep -F "<true/>" >/dev/null || fail "$signed lacks entitlement $key"
   done
 done
 [[ -f "$AGENT_PLIST" ]] || fail "the agent plist $AGENT_PLIST is missing"
@@ -152,7 +152,7 @@ done
   || fail "the agent plist's Label is not $AGENT_LABEL"
 [[ "$(plutil -extract BundleProgram raw -o - "$AGENT_PLIST")" == "Contents/MacOS/imessage-max" ]] \
   || fail "the agent plist's BundleProgram is not Contents/MacOS/imessage-max"
-plutil -extract AssociatedBundleIdentifiers json -o - "$AGENT_PLIST" | grep -qF "\"$APP_ID\"" \
+plutil -extract AssociatedBundleIdentifiers json -o - "$AGENT_PLIST" | grep -F "\"$APP_ID\"" >/dev/null \
   || fail "the agent plist does not associate $APP_ID"
 APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 [[ "$APP_VERSION" == "$VERSION" ]] || fail "app version $APP_VERSION is not $VERSION"

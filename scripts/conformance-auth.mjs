@@ -3,14 +3,12 @@
 // with `node --import` to add the header to requests the suite sends to the
 // server under test, and to no other host. The target is the suite's
 // `--url` argument, or IMESSAGE_MAX_URL when the process has none.
-// IMESSAGE_MAX_TOKEN_FILE overrides the default token location.
+// IMESSAGE_MAX_TOKEN_FILE must point to the test fixture.
 //
 // The suite sends through fetch and undici's request(), which share the
 // dispatcher stored under one global symbol, and through node:http.
 import { readFileSync } from "node:fs";
 import http from "node:http";
-import { homedir } from "node:os";
-import { join } from "node:path";
 
 function targetURL() {
   const args = process.argv;
@@ -27,9 +25,10 @@ if (target === undefined) {
 }
 const targetHost = new URL(target).host;
 
-const file =
-  process.env.IMESSAGE_MAX_TOKEN_FILE ??
-  join(homedir(), "Library/Application Support/iMessage Max/token");
+const file = process.env.IMESSAGE_MAX_TOKEN_FILE;
+if (!file || new URL(target).hostname !== "127.0.0.1") {
+  throw new Error("Use a loopback test server and explicit fixture file");
+}
 const authorization = `Bearer ${readFileSync(file, "utf8").trim()}`;
 
 function isTarget(url) {
