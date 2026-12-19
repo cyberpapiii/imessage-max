@@ -4,6 +4,9 @@
 
 ### Tools
 
+- `get_changes` compares recent messages in one chat to a previous snapshot. It reports edits, unsends, reactions and delivery changes without returning message bodies. Check `gap` before relying on the result. The window covers the newest 256 rows.
+- The shared helper accepts an optional `idempotency_key` on `send`. Reusing a UUID blocks another dispatch for at least 24 hours, including after uncertain outcomes. Check history before trying again.
+- Overlapping requests for the same image, document or video can share one render. History and search reuse database readers and limit simultaneous work.
 - New `wait_for_messages` tool. An agent can wait for a reply ("tell me when Sam replies") in one call instead of polling `get_messages_since` in a loop. It blocks until a new message that matches `chat_id`, `from_person` or `include_from_me` arrives (by default only messages from other people count), or until `timeout` passes (default 30 s, at most 50 s, under Codex's 60 s tool timeout). It returns the `get_messages_since` response plus `status` (`messages`, `timeout` or `stopping`), and its `next_rowid` is a cursor that misses nothing between calls. Reactions and late-synced history do not end a wait. A wait ends at once when the client cancels it and when the helper stops or restarts for an update, so it never holds up a restart. At most 32 calls wait at a time. It works on stdio and HTTP, on both protocol eras.
 - `diagnose` now points at `wait_for_messages` for connections that receive no new-message notifications.
 - New `find_contact` tool. It looks up a name, phone number or email in Contacts, including people you have never messaged, and returns each contact's numbers and emails. A handle with a 1:1 chat carries its `chat_id` and `last_contact`, so one call answers both "what is Sam's number" and "which chat do I text". It reads the in-memory copy of Contacts the server already keeps, so a large address book stays fast: a 20,000-contact lookup in the tests makes one chat.db query.
@@ -13,6 +16,10 @@
 - Relative times take `min` for minutes and `mo` for months, as in `since="30min"` or `since="3mo"`. A bare `m` used to mean months, while previews write minutes as `5m ago`, so `since="30m"` silently reached back 30 months. It is now refused with an error that names both spellings. Any `since` or `before` that does not parse is an error too, where before the filter was dropped and the tool answered unfiltered.
 - `get_attachment` shows videos. It returns up to 4 still frames spread across the clip, each half the variant's size on its long side, so a video costs about as much as one image, with `duration_s` and `frame_times_s` in the metadata. A portrait phone video comes back upright. Before, a video returned `unsupported_type`.
 - `get_attachment` returns what a voice message or other audio says. For a voice message it returns the transcript Messages already stored in the message (`transcript_source: "messages"`). Other audio is transcribed on the Mac with `SpeechTranscriber` on macOS 26 or later (`transcript_source: "on_device"`, with `locale`). Neither needs a new permission: the on-device path does not use the Speech Recognition grant. The metadata gives `duration_s`, and `transcript_unavailable` with the reason when there is no transcript. On-device transcription stops after 45 s and says so, so a stuck transcription never holds the call or an update. Before, audio returned `unsupported_type`.
+
+### Server
+
+- Updated to Swift MCP SDK 1.0.0. Session-based and stateless clients can still share the same helper. CI checks the 2025-11-25 and 2026-07-28 protocols against separate baselines.
 
 ## 2.1.0
 

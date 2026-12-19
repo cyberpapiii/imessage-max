@@ -48,7 +48,7 @@ Every HTTP request needs `Authorization: Bearer <token>`, on every route and bot
 
 Clients reach it through plug (HTTP, `protocol = "legacy"`, with the token as `auth_token`). After restarting the service, clients may need to reconnect (for example with `/mcp` in Codex).
 
-`make build` passes `--build-system native` so the binary stays at `.build/arm64-apple-macosx/release/imessage-max`, which `.build/release` links to. `script/assemble_app.sh` copies `swift/.build/release/imessage-max` into the app. Swift 6.4's default build system writes elsewhere.
+`make build` uses SwiftPM's default build system with a separate release scratch directory. It discovers the output with `--show-bin-path`, embeds the helper Info.plist at link time and stages the executable atomically at `.build/$(uname -m)-apple-macosx/release/imessage-max`. The app assembler still reads `.build/release/imessage-max` through the stable link.
 
 ### Manual build and run (without Makefile)
 
@@ -151,9 +151,9 @@ The server serves two MCP protocol eras concurrently on both transports
   (`ModernProtocol.swift`) answers requests that carry the reserved
   `_meta` key `io.modelcontextprotocol/protocolVersion`, plus
   `server/discover`, the modern probe method. This era has no initialize
-  and no sessions. The repo implements it itself because no Swift SDK
-  release targets 2026-07-28 yet. The pinned swift-sdk still drives only
-  the legacy lane.
+  and no sessions. The pinned Swift SDK 1.0.0 drives the legacy lane.
+  Keep the modern dispatcher until a replacement passes both wire contracts
+  and release shutdown checks.
 - Legacy era (dated revisions through 2025-11-25, session-based).
   `initialize` and all session traffic pass to the SDK `Server` unchanged.
   Plug (HTTP, `protocol = "legacy"`), the mcpb stdio bundle and Codex
@@ -182,20 +182,11 @@ logging capability, subscriptions/listen, MRTR (input-required results),
 requestState, Tasks, MCP Apps, OAuth (loopback-only posture), and
 `x-mcp-header` tool annotations.
 
-The official conformance suite (@0.2.0-alpha.11) runs against both eras with a
-documented expected-failures baseline. The suite is pinned to that alpha tag because it tracks the 2026-07-28 draft the modern lane implements; npm `latest` (0.1.16) does not.
-
-The suite has no option for request headers, so `scripts/conformance-auth.mjs` adds the token to each request it makes to the `--url` host (or `IMESSAGE_MAX_URL`), and to no other host. Run it against a scratch server, not the installed service:
-
-```bash
-mkdir -m 700 -p /tmp/imax-conf
-swift/.build/arm64-apple-macosx/release/imessage-max --http --port 18484 --token-file /tmp/imax-conf/token &
-export NODE_OPTIONS="--import $PWD/scripts/conformance-auth.mjs" IMESSAGE_MAX_TOKEN_FILE=/tmp/imax-conf/token
-npx @modelcontextprotocol/conformance@0.2.0-alpha.11 server --url http://127.0.0.1:18484 \
-  --suite draft  --expected-failures docs/conformance-baseline.yml
-npx @modelcontextprotocol/conformance@0.2.0-alpha.11 server --url http://127.0.0.1:18484 \
-  --suite active --expected-failures docs/conformance-baseline.yml
-```
+Run `scripts/check-conformance.sh` from the repo root. It installs the pinned
+0.2.0 runner in a temporary directory and tests both dated revisions on
+a disposable loopback listener with a synthetic tool and fixture credential.
+Review the individual exceptions in `docs/conformance-2025-11-25.yml`
+and `docs/conformance-2026-07-28.yml`. Never target the installed service.
 
 To roll back the modern lane, route every message to the legacy lane in
 `HTTPTransport.handlePost` and `DualEraStdio.start`, and drop
@@ -225,6 +216,7 @@ code as the setting says, and with 0 on SIGUSR1.
 
 The `send` tool is agent-native (plan 017):
 
+- A supplied `idempotency_key` reserves one UUID before resolution on the shared helper. All clients share the namespace. Never replay a send on a duplicate or storage failure. See the [SDK and events report](docs/maintainers/2026-12-19-sdk-and-events.md).
 - An exact destination sends immediately, then verifies against chat.db.
   The result is `confirmed`, `uncertain`, `mismatch`, `failed_delivery`,
   `partial_failure`, or `sent`.

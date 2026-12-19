@@ -145,6 +145,8 @@ Each user's token lives in that user's `~/Library/Application Support/iMessage M
 
 ## Keep running
 
+Development builds keep empty UUID files under `~/Library/Application Support/iMessage Max/send-reservations/` for keyed sends. Keep this private folder local to the helper user across upgrades and restarts. Do not sync it between hosts or clear it while callers might replay a request. Markers become eligible for cleanup after 24 hours.
+
 **Keep running** is on the iMessage Max page of the companion's Settings and is on by default. While it is on, launchd starts the helper again after a crash or a plain quit (from `kill` or Activity Monitor), after its 10 second throttle. Turn it off and a quit leaves the helper stopped. No setting keeps the helper running after a logout.
 
 The companion's **Stop iMessage Max…** keeps the helper stopped either way, until you start it again or log in again. The setting is the file `stay-stopped` in `~/Library/Application Support/iMessage Max/`: present means Keep running is off.
