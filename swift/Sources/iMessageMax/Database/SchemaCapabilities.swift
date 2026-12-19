@@ -29,6 +29,7 @@ struct SchemaCapabilities: Sendable, Equatable {
         var name: String { String(rawValue.drop { $0 != "." }.dropFirst()) }
     }
 
+    private(set) var hasDateIndex = false
     private let present: Set<Column>
 
     static let assumed = SchemaCapabilities(present: Set(Column.allCases))
@@ -44,6 +45,15 @@ struct SchemaCapabilities: Sendable, Equatable {
         var columnsByTable: [String: Set<String>] = [:]
         for table in Set(Column.allCases.map(\.table)) {
             columnsByTable[table] = try Self.tableColumns(conn, table: table)
+        }
+        var statement: OpaquePointer?
+        let sql = """
+            SELECT 1 FROM pragma_index_list('message') i JOIN pragma_index_info(i.name) c
+            WHERE i.partial = 0 AND c.seqno = 0 AND c.name = 'date' LIMIT 1
+            """
+        if sqlite3_prepare_v2(conn, sql, -1, &statement, nil) == SQLITE_OK {
+            defer { sqlite3_finalize(statement) }
+            hasDateIndex = sqlite3_step(statement) == SQLITE_ROW
         }
         present = Set(Column.allCases.filter { columnsByTable[$0.table]?.contains($0.name) == true })
     }

@@ -3,8 +3,8 @@ import XCTest
 
 final class ContactsAccessPolicyTests: XCTestCase {
     func testAutoFollowsStdin() {
-        XCTAssertEqual(ContactsAccessPolicy.forStdin(isTTY: true), .requestIfNeeded)
-        XCTAssertEqual(ContactsAccessPolicy.forStdin(isTTY: false), .skipIfNotDetermined)
+        XCTAssertEqual(ContactsAccessPolicy.resolve(flag: .auto, environment: [:], isTTY: true), .requestIfNeeded)
+        XCTAssertEqual(ContactsAccessPolicy.resolve(flag: .auto, environment: [:], isTTY: false), .skipIfNotDetermined)
     }
 
     func testFlagOverridesStdin() {

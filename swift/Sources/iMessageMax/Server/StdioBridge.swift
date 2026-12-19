@@ -69,8 +69,19 @@ enum StdioBridge {
     /// Covers launchd's 10 s ThrottleInterval, both for a client that
     /// starts while the helper is relaunching and for a reconnect.
     static let defaultConnectGrace: Duration = .seconds(15)
-    /// Retries start at the first interval and double up to the last.
-    fileprivate static let retryIntervals: (first: Duration, last: Duration) = (.milliseconds(100), .milliseconds(500))
+    fileprivate struct ConnectBackoff {
+        let deadline: ContinuousClock.Instant
+        private var interval: Duration = .milliseconds(100)
+
+        init(deadline: ContinuousClock.Instant) { self.deadline = deadline }
+
+        mutating func nextDelay() -> Duration? {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else { return nil }
+            defer { interval = min(interval * 2, .milliseconds(500)) }
+            return min(remaining, interval)
+        }
+    }
     fileprivate static let chunkBytes = 64 * 1024
 
     /// Copies `input` to the helper's socket and the socket to `output`
@@ -137,7 +148,7 @@ enum StdioBridge {
     static func connect(_ socket: SocketPath, grace: Duration) -> Result<OwnedSocket, BridgeOutcome.Unavailable> {
         let clock = ContinuousClock()
         let deadline = clock.now + grace
-        var interval = retryIntervals.first
+        var retry = ConnectBackoff(deadline: deadline)
         while true {
             switch attempt(socket, deadline: deadline) {
             case .connected(let owned):
@@ -145,10 +156,8 @@ enum StdioBridge {
             case .failed(let reason):
                 return .failure(reason)
             case .notListening:
-                let remaining = clock.now.duration(to: deadline)
-                guard remaining > .zero else { return .failure(.notRunning) }
-                pause(min(remaining, interval))
-                interval = min(interval * 2, retryIntervals.last)
+                guard let delay = retry.nextDelay() else { return .failure(.notRunning) }
+                pause(delay)
             }
         }
     }
@@ -501,7 +510,7 @@ private final class BridgeSession: @unchecked Sendable {
         condition.lock()
         let deadline = (downSince ?? clock.now) + grace
         condition.unlock()
-        var interval = StdioBridge.retryIntervals.first
+        var retry = StdioBridge.ConnectBackoff(deadline: deadline)
         while true {
             condition.lock()
             let failure = inputFailure
@@ -520,12 +529,10 @@ private final class BridgeSession: @unchecked Sendable {
             case .failed(let reason):
                 return .failure(.unavailable(reason))
             case .notListening:
-                let remaining = clock.now.duration(to: deadline)
-                guard remaining > .zero else {
+                guard let delay = retry.nextDelay() else {
                     return .failure(.unavailable(StdioBridge.explain(.notRunning, hasDesktopLogin: hasDesktopLogin)))
                 }
-                wait(min(remaining, interval))
-                interval = min(interval * 2, StdioBridge.retryIntervals.last)
+                wait(delay)
             }
         }
     }
@@ -662,8 +669,8 @@ private final class BridgeSession: @unchecked Sendable {
                 } catch {
                     emit(JSONRPC.error(
                         id: nil, code: .parseError,
-                        message: "Parse error. A message is over \(LineFramer.maxMessageBytes) bytes."))
-                    return fail("read stdin: a message is over \(LineFramer.maxMessageBytes) bytes")
+                        message: "Parse error. A message is over \(JSONRPCMessage.maxRequestBytes) bytes."))
+                    return fail("read stdin: a message is over \(JSONRPCMessage.maxRequestBytes) bytes")
                 }
                 for line in lines { accept(line) }
             } else if count == 0 {

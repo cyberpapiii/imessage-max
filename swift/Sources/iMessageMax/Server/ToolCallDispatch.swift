@@ -59,16 +59,39 @@ enum ToolCallDispatch {
         return execution
     }
 
+    struct Totals {
+        var calls = 0
+        var queries = 0
+        var opens = 0
+        var elapsed: Duration = .zero
+    }
+
+    static let totals = Mutex(Totals())
+
     private static func run(_ name: String, _ handler: ToolHandler?, arguments: [String: Value]?) async -> (Execution, String) {
         guard let handler else {
             return (.unknownTool, "unknown_tool")
         }
 
         let scope = Database.CallScope()
+        let started = ContinuousClock.now
+        defer {
+            scope.releaseReader()
+            let counts = scope.counts
+            totals.withLock {
+                $0.calls += 1
+                $0.queries += counts.queries
+                $0.opens += counts.opens
+                $0.elapsed += ContinuousClock.now - started
+            }
+        }
         do {
             let content = try await Database.$currentCall.withValue(scope) {
                 try await withTaskCancellationHandler {
-                    try await handler(arguments)
+                    if let gate = WorkGate.forTool(name) {
+                        return try await gate.run { try await handler(arguments) }
+                    }
+                    return try await handler(arguments)
                 } onCancel: {
                     Database.interruptActiveQueries(in: scope)
                 }
@@ -89,11 +112,16 @@ enum ToolCallDispatch {
     }
 
     static func contentJSON(_ content: [Tool.Content]) -> [[String: Any]] {
-        guard let json = JSONRPC.jsonValue(encoding: content) as? [[String: Any]] else {
-            Log.error("contentJSON encode failed; returning empty content")
-            return []
+        content.compactMap { item in
+            switch item {
+            case .text(let text, nil, nil):
+                return ["type": "text", "text": text]
+            case .image(let data, let mime, nil, nil):
+                return ["type": "image", "data": data.base64EncodedString(), "mimeType": mime]
+            default:
+                return JSONRPC.jsonValue(encoding: item) as? [String: Any]
+            }
         }
-        return json
     }
 
     static func structuredContent(from content: [Tool.Content]) -> [String: Any]? {

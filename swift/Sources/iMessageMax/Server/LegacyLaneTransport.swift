@@ -20,7 +20,7 @@ actor LegacyLaneTransport: Transport {
         connected = false
     }
 
-    func send(_ data: Data) async throws {
+    func send(_ data: Data, options: TransportSendOptions) async throws {
         guard connected else { return }
         try await deliver(IconMetadata.injectServerIcons(into: data))
     }

@@ -59,29 +59,40 @@ final class ServiceFilesContractTests: XCTestCase {
         }
     }
 
+    private func generatedCask() throws -> String {
+        let process = Process()
+        process.executableURL = try root.appendingPathComponent("scripts/generate-cask.sh")
+        process.arguments = ["1.2.3", String(repeating: "a", count: 64)]
+        let output = Pipe()
+        process.standardOutput = output
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        return String(decoding: data, as: UTF8.self)
+    }
+
     func testCaskNamesTheBundledLayout() throws {
-        let url = try root.appendingPathComponent("scripts/generate-cask.sh")
-        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: url.path), "release.yml runs the script directly")
-        let script = try String(contentsOf: url, encoding: .utf8)
+        let cask = try generatedCask().split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let appSupport = (ServiceDefaults.tokenPath as NSString).deletingLastPathComponent
         XCTAssertEqual(appSupport, (ServiceDefaults.socketPath as NSString).deletingLastPathComponent)
         for expected in [
-            "APP_ID=\"\(ServiceDefaults.companionBundleID)\"\n",
-            "AGENT_LABEL=\"\(ServiceDefaults.launchdLabel)\"\n",
-            "binary \"#{appdir}/$APP/\(ServiceDefaults.helperBundlePath)\"\n",
-            "\"~/\(appSupport)\",\n",
-            "\"~/\((ServiceDefaults.logPath as NSString).deletingLastPathComponent)\",\n",
+            "quit: \"\(ServiceDefaults.companionBundleID)\"",
+            "launchctl: \"\(ServiceDefaults.launchdLabel)\"",
+            "binary \"#{appdir}/iMessage Max.app/\(ServiceDefaults.helperBundlePath)\"",
+            "\"~/\(appSupport)\"",
+            "\"~/\((ServiceDefaults.logPath as NSString).deletingLastPathComponent)\"",
         ] {
-            XCTAssertTrue(script.contains(expected), "scripts/generate-cask.sh lacks \(expected.debugDescription)")
+            XCTAssertTrue(cask.contains(expected), "Generated cask lacks \(expected.debugDescription)")
         }
     }
 
     /// On SIGTERM a helper with Keep running on exits 75 and launchd starts
     /// it again, from the app brew just deleted. SIGUSR1 stops it for good.
     func testCaskUninstallStopsTheHelperWithTheGracefulStopSignal() throws {
-        let script = try String(contentsOf: root.appendingPathComponent("scripts/generate-cask.sh"), encoding: .utf8)
+        let script = try generatedCask()
         XCTAssertEqual(GracefulStop.signal, SIGUSR1)
-        XCTAssertTrue(script.contains("signal: [\"USR1\", \"$AGENT_LABEL\"]"), "the cask must stop the helper with USR1")
+        XCTAssertTrue(script.contains("signal: [\"USR1\", \"\(ServiceDefaults.launchdLabel)\"]"), "the cask must stop the helper with USR1")
         XCTAssertFalse(script.contains("\"TERM\""), "SIGTERM relaunches the helper while Keep running is on")
         XCTAssertFalse(
             script.contains("on_upgrade:"),

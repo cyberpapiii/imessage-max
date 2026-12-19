@@ -61,6 +61,73 @@ private func fastVerifier(fixture: ToolTestDatabase) -> SendVerifier {
 
 final class SendToolExecuteTests: XCTestCase {
 
+    func testReservedSendNeverReplaysAfterRestartOrPayloadChange() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fixture = try makeSendFixture()
+        let stub = StubScriptRunner()
+        let key = UUID().uuidString
+        func tool() -> SendTool {
+            SendTool(db: fixture.database(), resolver: makeSeededResolver(), runner: stub,
+                     verifier: fastVerifier(fixture: fixture), reservations: SendReservations(folder: folder))
+        }
+        var args: [String: Value] = ["to": "+15550000001", "text": "one", "idempotency_key": .string(key)]
+        _ = try await tool().execute(args: args)
+        for text in ["one", "different"] {
+            args["text"] = .string(text)
+            args["idempotency_key"] = .string(key.lowercased())
+            do {
+                _ = try await tool().execute(args: args)
+                XCTFail("duplicate accepted")
+            } catch let failure as ToolFailure {
+                let body = try decodeJSONDictionary(from: failure.content)
+                XCTAssertEqual(body["retry_safe"] as? Bool, false)
+                XCTAssertEqual(body["disposition"] as? String, "not_started")
+            }
+        }
+        XCTAssertEqual(stub.invocations.count, 1)
+        let marker = folder.appendingPathComponent("send-reservations").appendingPathComponent(key)
+        XCTAssertEqual(try Data(contentsOf: marker).count, 0)
+    }
+
+    func testConcurrentReservationsHaveOnlyOneWinner() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let key = UUID()
+        let winners = await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<12 {
+                group.addTask { await SendReservations(folder: folder).claim(key) == .reserved }
+            }
+            var count = 0
+            for await won in group where won { count += 1 }
+            return count
+        }
+        XCTAssertEqual(winners, 1)
+    }
+
+    func testInvalidDestinationOrAttachmentNeverDispatches() async throws {
+        let fixture = try makeSendFixture()
+        let stub = StubScriptRunner()
+        let tool = SendTool(db: fixture.database(), resolver: makeSeededResolver(), runner: stub,
+                            verifier: fastVerifier(fixture: fixture))
+        let cases: [[String: Value]] = [
+            ["to": "Alice", "chat_id": "chat1", "text": "hello"],
+            ["to": "Alice", "text": "hello", "file_paths": .array(["a", 3])],
+            ["to": "Alice", "text": "hello", "file_paths": "file"]
+        ]
+        for args in cases {
+            do {
+                _ = try await tool.execute(args: args)
+                XCTFail("Malformed send accepted")
+            } catch let failure as ToolFailure {
+                XCTAssertEqual(failure.code, "failed")
+            }
+        }
+        XCTAssertTrue(stub.invocations.isEmpty)
+    }
+
     func testSendTextToKnownHandleGoesThroughItsDM() async throws {
         let fixture = try makeSendFixture()
         let stub = StubScriptRunner()

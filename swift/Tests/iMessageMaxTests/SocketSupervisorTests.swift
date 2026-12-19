@@ -12,15 +12,7 @@ final class SocketSupervisorTests: XCTestCase {
     private var supervisors: [SocketSupervisor] = []
     private var clients: [Int32] = []
 
-    private let echo: SocketListener.Serve = { transport in
-        do {
-            try await transport.connect()
-            for try await message in await transport.receive() {
-                try await transport.send(message)
-            }
-        } catch {}
-        await transport.disconnect()
-    }
+    private let echo = socketEcho
 
     override func setUpWithError() throws {
         folder = try makeShortTempFolder()

@@ -11,7 +11,7 @@ struct RecipientCandidate: Encodable {
     }
 }
 
-enum SendStatus: String, Encodable, Sendable {
+enum SendStatus: String, CaseIterable, Encodable, Sendable {
     case sent
     case confirmed
     case uncertain
@@ -266,6 +266,12 @@ struct SendResponse: Encodable, Sendable {
             ? "The send began before it failed. \(mayHaveBeenSent) Check the chat with get_messages first."
             : nil
         return SendResponse(.failed, disposition: disposition, message: caution, error: message)
+    }
+
+    static func blockedKey(_ reason: String) -> SendResponse {
+        SendResponse(.failed, disposition: .notStarted,
+                     message: "An earlier attempt may have completed. Check get_messages before any further send.",
+                     error: reason, retrySafe: false)
     }
 
     static func ambiguous(candidates: [RecipientCandidate], reason: AmbiguityReason = .multipleMatches) -> SendResponse {

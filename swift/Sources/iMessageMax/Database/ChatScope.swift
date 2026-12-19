@@ -21,6 +21,14 @@ struct ChatScope {
         named.map(String.init) ?? SQLFragments.homeChat(of: messageId, preferShown: hidesChats)
     }
 
+    static func readMemberships(_ query: QueryBuilder) {
+        query.from("""
+            chat c
+            CROSS JOIN chat_message_join cmj ON cmj.chat_id = c.ROWID
+            CROSS JOIN message m ON m.ROWID = cmj.message_id
+            """)
+    }
+
     /// Reads messages `m` into `query` and joins each one to the one chat `c`
     /// that lists it. A named chat's messages come from chat_message_join by
     /// chat id, which uses that table's primary key. CROSS JOIN fixes
@@ -28,15 +36,10 @@ struct ChatScope {
     /// by rowid. A named chat therefore never scans every message to check
     /// each one's chats. Without a named chat, each message joins its home
     /// chat, and the query leaves out hidden chats when the scope hides them.
-    func read(_ query: QueryBuilder, screened: Bool = true) {
+    func read(_ query: QueryBuilder, screened: Bool = true, orderedByMessageDate: Bool = false) {
         if let named {
-            query
-                .from("""
-                    chat c
-                    CROSS JOIN chat_message_join cmj ON cmj.chat_id = c.ROWID
-                    CROSS JOIN message m ON m.ROWID = cmj.message_id
-                    """)
-                .where("c.ROWID = ?", named)
+            Self.readMemberships(query)
+            query.where("c.ROWID = ?", named)
             return
         }
         query.from("message m")
@@ -45,7 +48,13 @@ struct ChatScope {
             query.leftJoin(chat)
             return
         }
-        query.join(chat)
+        // Starting at chat forces SQLite to sort the entire timeline before
+        // LIMIT, even when an index already supplies the requested date order.
+        if orderedByMessageDate {
+            query.from("message m CROSS JOIN " + chat)
+        } else {
+            query.join(chat)
+        }
         if let shown = shownPredicate() {
             query.where(shown)
         }

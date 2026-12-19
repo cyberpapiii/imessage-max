@@ -620,6 +620,6 @@ private actor RefusingTransport: Transport {
 
     func connect() async throws { throw POSIXError(.ECONNREFUSED) }
     func disconnect() async { disconnected = true }
-    func send(_ data: Data) async throws {}
+    func send(_ data: Data, options: TransportSendOptions) async throws {}
     func receive() -> AsyncThrowingStream<Data, any Error> { AsyncThrowingStream { $0.finish() } }
 }

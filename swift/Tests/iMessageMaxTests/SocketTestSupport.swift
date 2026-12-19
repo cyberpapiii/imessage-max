@@ -110,3 +110,13 @@ func writeUntilError(_ fd: Int32, _ bytes: [UInt8]) -> Int32 {
     }
     return 0
 }
+
+let socketEcho: SocketListener.Serve = { transport in
+    do {
+        try await transport.connect()
+        for try await message in transport.receive() {
+            try await transport.send(message)
+        }
+    } catch {}
+    await transport.disconnect()
+}

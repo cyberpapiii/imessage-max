@@ -122,7 +122,7 @@ struct GetMessagesErrorResponse: Encodable, Sendable {
     }
 }
 
-actor GetMessagesTool {
+struct GetMessagesTool: Sendable {
     static let limit = IntArgument(name: "limit", defaultValue: 50, range: 1...200)
 
     let db: Database
@@ -141,17 +141,9 @@ actor GetMessagesTool {
         return ToolDefinition(
             name: "get_messages",
             description: """
-                Get messages from one chat, filtered by time, sender, content type, or text. Provide either chat_id or participants.
-                Returns messages with metadata. Attachments return metadata only; use get_attachment for an image, or for the text of a PDF or document.
-                The response groups messages into sessions, and a gap of 4 or more hours starts a new session. Use this tool after you know which conversation you want to read closely.
-                Use chat.id or chat_id only in follow-up tool calls. When you explain results to the user, refer to chats by name, using chat.name and participant names, not the chat id.
-
-                Examples:
-                - get_messages(chat_id: "chat123"): recent messages from a chat
-                - get_messages(chat_id: "chat123", since: "2d"): review one chat after a broad recent overview
-                - get_messages(chat_id: "chat123", since: "24h"): messages from the last 24 hours
-                - get_messages(chat_id: "chat123", from_person: "me"): only my messages
-                - get_messages(chat_id: "chat123", unanswered: true): my questions without replies
+                Read one chat by chat_id or participants. Use names in summaries and ids for follow-up calls.
+                Standard groups messages after four-hour gaps and returns attachment metadata for get_attachment.
+                Minimal skips sessions, reactions, replies and attachments unless explicitly requested.
                 """,
             inputSchema: InputSchema.object(
                 properties: [
@@ -162,13 +154,14 @@ actor GetMessagesTool {
                     ),
                     "since": .string(description: "Lower time bound: \(AppleTime.boundFormats)"),
                     "before": .string(description: "Upper time bound, in the same forms as since"),
-                    "limit": .integer(description: "Maximum messages to return (\(Self.limit.defaultAndMax))"),
+                    "limit": .bounded(Self.limit),
                     "from_person": .string(description: "Only messages from this person (or 'me')"),
                     "contains": .string(description: "Text to search for within messages"),
                     "has": .string(
                         description: "Filter by content type",
                         enumValues: ["links", "attachments", "images"]
                     ),
+                    "detail": .detail,
                     "include_reactions": .boolean(description: "Include reaction data (default true)"),
                     "cursor": .string(description: "Pagination cursor from a previous get_messages response"),
                     "unanswered": .boolean(description: "Only return my messages that didn't receive a reply"),
@@ -176,7 +169,7 @@ actor GetMessagesTool {
                     "session": .string(description: "Only messages in this session ID (e.g., 'session_1')")
                 ]
             ),
-            outputSchema: OutputSchema.object,
+            outputSchema: OutputSchema.history,
             annotations: .init(
                 title: "Get Messages",
                 readOnlyHint: true,
@@ -205,7 +198,8 @@ actor GetMessagesTool {
         let fromPerson = args["from_person"]?.stringValue
         let contains = args["contains"]?.stringValue
         let has = args["has"]?.stringValue
-        let includeReactions = args["include_reactions"]?.boolValue ?? true
+        let minimal = try ResponseDetail.read(args) == .minimal
+        let includeReactions = args["include_reactions"]?.boolValue ?? !minimal
         let cursor = args["cursor"]?.stringValue
         let unanswered = args["unanswered"]?.boolValue ?? false
         let unansweredHours = IntArgument.unansweredHours.read(args)
@@ -220,9 +214,8 @@ actor GetMessagesTool {
             throw ToolFailure("validation_error", "Provide either chat_id or participants")
         }
         let chat = try ChatIdentifier.resolveChat(chatRef, db: db)
-        let numericChatId = Int(chat.id)
 
-        let chatParticipants = try await ChatSummaryQueries.participants(db: db, chatId: Int64(numericChatId), resolver: resolver)
+        let chatParticipants = try await ChatSummaryQueries.participants(db: db, chatId: chat.id, resolver: resolver)
         var people = PeopleMap(rules: .participants)
         people.addMe()
         for (position, participant) in chatParticipants.enumerated() {
@@ -235,7 +228,7 @@ actor GetMessagesTool {
 
         let fetchLimit = unanswered ? limit * 3 : limit
         var messageRows = try queryMessages(
-            chatId: numericChatId,
+            chatId: chat.id,
             sinceApple: sinceApple,
             beforeApple: beforeApple,
             cursor: cursor.flatMap(TimelineCursor.decode),
@@ -258,13 +251,15 @@ actor GetMessagesTool {
                 limit: limit,
                 text: \.text,
                 date: \.date,
-                chatId: { _ in Int64(numericChatId) }
+                chatId: { _ in chat.id }
             )
         }
 
+        var include: MessageAnnotations.Include = minimal ? [] : [.replies, .attachments]
+        if includeReactions { include.insert(.reactions) }
         let annotations = try MessageAnnotations.load(
             for: messageRows,
-            include: includeReactions ? [.reactions, .replies, .attachments] : [.replies, .attachments],
+            include: include,
             db: db
         )
         let processor = ImageProcessor()
@@ -275,7 +270,7 @@ actor GetMessagesTool {
         )
 
         var messages: [GetMessagesResponse.MessageInfo] = []
-        var mediaCountsByMessageId: [String: (total: Int, included: Int)] = [:]
+        var mediaTotals: [String: Int] = [:]
         var mediaIncludedGlobal = 0
 
         for row in messageRows {
@@ -306,7 +301,7 @@ actor GetMessagesTool {
                 attachments.append(MessageAttachmentSummary(att))
             }
             if messageMediaTotal > 0 {
-                mediaCountsByMessageId[rendered.id] = (total: messageMediaTotal, included: media.count)
+                mediaTotals[rendered.id] = messageMediaTotal
             }
 
             messages.append(GetMessagesResponse.MessageInfo(
@@ -316,7 +311,7 @@ actor GetMessagesTool {
             ))
         }
 
-        let (messagesWithSessions, sessions) = assignSessions(
+        let (messagesWithSessions, sessions) = minimal && sessionFilter == nil ? (messages, []) : assignSessions(
             messages: messages,
             messageRows: messageRows
         )
@@ -332,11 +327,11 @@ actor GetMessagesTool {
         var mediaIncluded = 0
         for message in finalMessages {
             mediaIncluded += message.media?.count ?? 0
-            mediaTotal += mediaCountsByMessageId[message.id]?.total ?? 0
+            mediaTotal += mediaTotals[message.id] ?? 0
         }
 
         let identity = ChatIdentity.from(
-            chatId: Int64(numericChatId),
+            chatId: chat.id,
             guid: nil,
             explicitName: chat.displayName,
             rows: chatParticipants

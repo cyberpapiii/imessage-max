@@ -8,26 +8,58 @@ actor PendingRequestRegistry {
         let requestId: String
     }
 
+    struct DuplicateRequestId: Error {}
+
     private struct Entry {
+        let generation: UUID
         let continuation: CheckedContinuation<Data, Error>
         let timer: DispatchSourceTimer
     }
 
     private var entries: [Key: Entry] = [:]
+    private let tools = InFlightRequests<Key>()
     private let timeout: Duration
 
     init(timeout: Duration) {
         self.timeout = timeout
     }
 
-    func store(
-        sessionId: String,
-        id: String,
-        continuation: CheckedContinuation<Data, Error>
-    ) -> Bool {
-        let key = Key(sessionId: sessionId, requestId: id)
-        guard entries[key] == nil else { return false }
+    // A legacy session has one request ID namespace, even though tools run
+    // directly and all other requests are forwarded to the SDK. Admission
+    // must not suspend between checking both paths and registering a call.
+    private func available(_ key: Key) -> Bool {
+        entries[key] == nil && !tools.isInFlight(key)
+    }
 
+    func runTool<Value: Sendable>(
+        _ key: Key, operation: @escaping @Sendable () async -> Value
+    ) async -> Value? {
+        guard available(key) else { return nil }
+        let call = tools.start(key, operation)
+        return await tools.finish(call)
+    }
+
+    func cancelTool(_ key: Key) {
+        tools.cancel(key)
+    }
+
+    func forward(_ key: Key, route: @escaping @Sendable () async -> Bool) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            guard available(key) else {
+                continuation.resume(throwing: DuplicateRequestId())
+                return
+            }
+            let generation = UUID()
+            store(key, generation: generation, continuation: continuation)
+            Task {
+                if await !route() {
+                    fail(key, generation: generation, error: MCPError.connectionClosed)
+                }
+            }
+        }
+    }
+
+    private func store(_ key: Key, generation: UUID, continuation: CheckedContinuation<Data, Error>) {
         // Use a Dispatch timer instead of Task.sleep here. On this launchd-run
         // service, sleeping unstructured Swift tasks have repeatedly aborted in
         // swift_task_dealloc when they wake around the timeout boundary.
@@ -40,54 +72,47 @@ actor PendingRequestRegistry {
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
         timer.setEventHandler { [weak self] in
             Task { [weak self] in
-                await self?.timeout(sessionId: sessionId, id: id)
+                await self?.fail(key, generation: generation, error: MCPError.serverError(
+                    code: .init(rawValue: JSONRPCErrorCode.serverError.rawValue), message: "Request timeout"
+                ))
             }
         }
         timer.schedule(deadline: .now() + AsyncTimeout.dispatchInterval(for: timeout))
         timer.resume()
-        entries[key] = Entry(continuation: continuation, timer: timer)
-        return true
+        entries[key] = Entry(generation: generation, continuation: continuation, timer: timer)
     }
 
-    func isPending(sessionId: String, id: String) -> Bool {
-        entries[Key(sessionId: sessionId, requestId: id)] != nil
-    }
-
-    func remove(sessionId: String, id: String) -> CheckedContinuation<Data, Error>? {
-        let key = Key(sessionId: sessionId, requestId: id)
+    private func take(_ key: Key) -> CheckedContinuation<Data, Error>? {
         let entry = entries.removeValue(forKey: key)
         entry?.timer.cancel()
         return entry?.continuation
     }
 
-    func timeout(sessionId: String, id: String) {
-        if let continuation = remove(sessionId: sessionId, id: id) {
-            continuation.resume(
-                throwing: MCPError.serverError(code: JSONRPCErrorCode.serverError.rawValue, message: "Request timeout")
-            )
-        }
+    func respond(_ key: Key, data: Data) -> Bool {
+        guard let continuation = take(key) else { return false }
+        continuation.resume(returning: data)
+        return true
+    }
+
+    private func fail(_ key: Key, generation: UUID, error: Error) {
+        // A queued timeout or route failure can outlive reuse of the same ID.
+        guard entries[key]?.generation == generation else { return }
+        take(key)?.resume(throwing: error)
     }
 
     func cleanup(for sessionId: String) {
-        let keys = entries.keys.filter { $0.sessionId == sessionId }
-        for key in keys {
-            guard let entry = entries.removeValue(forKey: key) else { continue }
-            entry.timer.cancel()
-            entry.continuation.resume(
-                throwing: MCPError.serverError(code: JSONRPCErrorCode.serverError.rawValue, message: "Session terminated")
+        for key in entries.keys where key.sessionId == sessionId {
+            take(key)?.resume(
+                throwing: MCPError.serverError(code: .init(rawValue: JSONRPCErrorCode.serverError.rawValue), message: "Session terminated")
             )
         }
     }
 
     func removeAll() {
-        for (_, entry) in entries {
-            entry.timer.cancel()
-            entry.continuation.resume(throwing: MCPError.connectionClosed)
+        for key in entries.keys {
+            take(key)?.resume(throwing: MCPError.connectionClosed)
         }
-        entries.removeAll()
     }
-
-    var count: Int { entries.count }
 }
 
 final class InFlightRequests<Key: Hashable & Sendable>: Sendable {
@@ -110,18 +135,6 @@ final class InFlightRequests<Key: Hashable & Sendable>: Sendable {
             return true
         }
         return Call(task: task, trackedKey: tracked ? key : nil)
-    }
-
-    func startUnlessInFlight<Value: Sendable>(
-        _ key: Key,
-        _ operation: @escaping @Sendable () async -> Value
-    ) -> Call<Value>? {
-        cancellers.withLock { entries in
-            guard entries[key] == nil else { return nil }
-            let task = Task { await operation() }
-            entries[key] = { task.cancel() }
-            return Call(task: task, trackedKey: key)
-        }
     }
 
     func isInFlight(_ key: Key) -> Bool {

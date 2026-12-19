@@ -1,5 +1,29 @@
 import Foundation
 
+enum TimelineOrder: String {
+    case recentFirst = "recent_first"
+    case oldestFirst = "oldest_first"
+}
+
+extension QueryBuilder {
+    @discardableResult
+    func timeline(_ order: TimelineOrder, after cursor: TimelineCursor?) -> QueryBuilder {
+        let descending = order == .recentFirst
+        if let bound = cursor?.predicate(descending: descending) {
+            self.where(bound.sql, params: bound.params)
+        }
+        let direction = descending ? "DESC" : "ASC"
+        return orderBy("m.date \(direction)", "m.ROWID \(direction)")
+    }
+
+    @discardableResult
+    func dates(since: Int64?, before: Int64?) -> QueryBuilder {
+        if let since { self.where("m.date >= ?", since) }
+        if let before { self.where("m.date <= ?", before) }
+        return self
+    }
+}
+
 struct TimelineCursor: Equatable {
     let date: Int64
     let messageId: Int64

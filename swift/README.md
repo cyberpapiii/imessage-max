@@ -14,9 +14,7 @@ make build
 # Binary: .build/release/imessage-max
 ```
 
-`make build` passes `--build-system native`. Swift 6.4's default build
-system writes the binary to `.build/out/Products/Release` instead, a path
-`script/assemble_app.sh` does not copy into the app.
+`make build` uses SwiftPM's default build system with a separate release scratch directory. It discovers the output with `--show-bin-path`, embeds the helper Info.plist at link time and stages the executable atomically at `.build/$(uname -m)-apple-macosx/release/imessage-max`. The app assembler still reads `.build/release/imessage-max` through the stable link.
 
 ## Dev install workflow
 

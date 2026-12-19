@@ -4,8 +4,6 @@ protocol ScriptRunning: Sendable {
     func send(_ payload: SendPayload, to target: SendTarget) async -> Result<Void, SendFailure>
 }
 
-typealias ScriptExecutor = @Sendable (_ script: String, _ arguments: [String]) -> Result<Osascript.Output, SendError>
-
 struct LiveScriptRunner: ScriptRunning {
     let access: MessagesAccess
     let stager: OutgoingFileStager
@@ -14,7 +12,7 @@ struct LiveScriptRunner: ScriptRunning {
     init(
         access: MessagesAccess,
         stager: OutgoingFileStager = OutgoingFileStager(),
-        runScript: @escaping ScriptExecutor = { ScriptGate.shared.run($0, arguments: $1) }
+        runScript: @escaping ScriptExecutor = ScriptGate.shared.run
     ) {
         self.access = access
         self.stager = stager
@@ -33,7 +31,7 @@ struct LiveScriptRunner: ScriptRunning {
             if let blocked = access.prepareForSend() {
                 return .failure(SendFailure(blocked, disposition: .notStarted))
             }
-            return dispatch(payload.scriptKind, body, to: target, sentFileName: "")
+            return dispatch(.text(body), to: target)
 
         case .file(let path):
             let source: OutgoingFileStager.Source
@@ -44,12 +42,9 @@ struct LiveScriptRunner: ScriptRunning {
                 return .failure(Self.notStarted(error))
             }
 
-            // Held until this send's own transfer id is known, so a send of
-            // another file with the same name cannot take it for its own.
-            let key = TransferMonitor.lockKey(source.trackingName)
-            TransferMonitor.nameLocks.lock(key)
-            let handoff = handOff(source, to: target)
-            TransferMonitor.nameLocks.unlock(key)
+            let handoff = TransferMonitor.withTransferName(source.trackingName) {
+                handOff(source, to: target)
+            }
 
             switch handoff {
             case .failure(let failure):
@@ -69,7 +64,6 @@ struct LiveScriptRunner: ScriptRunning {
 
     private struct HandedOffTransfer {
         let staged: OutgoingFileStager.StagedFile
-        /// The transfers Messages created for this send.
         let ids: [String]
         let deadline: Date
     }
@@ -88,7 +82,7 @@ struct LiveScriptRunner: ScriptRunning {
             return .failure(Self.notStarted(error))
         }
 
-        let dispatched = dispatch(.file, staged.fileURL.path, to: target, sentFileName: staged.trackingName)
+        let dispatched = dispatch(.file(staged), to: target)
         if case .failure(let failure) = dispatched {
             stager.remove(staged)
             return .failure(failure)
@@ -114,31 +108,25 @@ struct LiveScriptRunner: ScriptRunning {
         return SendFailure(sendError, disposition: .notStarted)
     }
 
-    private func dispatch(
-        _ payloadKind: SendScript.PayloadKind,
-        _ payloadArgument: String,
-        to target: SendTarget,
-        sentFileName: String
-    ) -> Result<Void, SendFailure> {
-        let result = runDispatch(payloadKind, payloadArgument, to: target, sentFileName: sentFileName)
-        access.noteScriptOutcome(result)
-        return result
+    private enum PreparedPayload {
+        case text(String)
+        case file(OutgoingFileStager.StagedFile)
     }
 
-    private func runDispatch(
-        _ payloadKind: SendScript.PayloadKind,
-        _ payloadArgument: String,
-        to target: SendTarget,
-        sentFileName: String
-    ) -> Result<Void, SendFailure> {
+    private func dispatch(_ payload: PreparedPayload, to target: SendTarget) -> Result<Void, SendFailure> {
+        let (payloadKind, payloadArgument, sentFileName): (SendScript.PayloadKind, String, String) = switch payload {
+        case .text(let body): (.text, body, "")
+        case .file(let staged): (.file, staged.fileURL.path, staged.trackingName)
+        }
+        let result: Result<Void, SendFailure>
         let script = SendScript.source(target.scriptKind, payloadKind)
         switch runScript(script, [target.scriptArgument, payloadArgument]) {
         case .failure(.timeout):
-            return .failure(SendFailure(.timeout, disposition: .mayHaveCompleted))
+            result = .failure(SendFailure(.timeout, disposition: .mayHaveCompleted))
         case .failure(let error):
-            return .failure(SendFailure(error, disposition: .notStarted))
+            result = .failure(SendFailure(error, disposition: .notStarted))
         case .success(let output):
-            return SendScript.interpretResult(
+            result = SendScript.interpretResult(
                 stdout: output.stdout,
                 stderr: output.stderr,
                 terminationStatus: output.terminationStatus,
@@ -146,5 +134,7 @@ struct LiveScriptRunner: ScriptRunning {
                 missingTargetError: target.missingTargetError
             )
         }
+        access.noteScriptOutcome(result)
+        return result
     }
 }

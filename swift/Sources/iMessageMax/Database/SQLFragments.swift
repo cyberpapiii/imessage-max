@@ -139,7 +139,7 @@ enum SQLFragments {
     }
 
     /// What SQLite's lower() makes of `text`: A-Z folded, all else kept.
-    static func asciiLowercased(_ text: String) -> String {
+    private static func asciiLowercased(_ text: String) -> String {
         String(String.UnicodeScalarView(text.unicodeScalars.map { scalar in
             ("A"..."Z").contains(scalar) ? Unicode.Scalar(scalar.value + 32)! : scalar
         }))

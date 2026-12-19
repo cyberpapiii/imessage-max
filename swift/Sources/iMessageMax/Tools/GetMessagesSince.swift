@@ -36,9 +36,11 @@ struct GetMessagesSinceResponse: Encodable {
     let filteredHidden: Int
     /// Rows skipped by `max_age`; omitted when the call did not pass it.
     var skippedOld: Int? = nil
+    var cursorReset: Bool? = nil
 
     private enum CodingKeys: String, CodingKey {
         case messages, stalled
+        case cursorReset = "cursor_reset"
         case sinceRowid = "since_rowid"
         case nextRowid = "next_rowid"
         case hasMore = "has_more"
@@ -76,13 +78,13 @@ actor GetMessagesSinceTool {
                 properties: [
                     "since_rowid": .integer(description: "Exclusive ROWID cursor. Omit or pass -1 to return the current cursor only."),
                     "chat_id": .string(description: "Restrict to one chat (chat123 or 123)"),
-                    "limit": .integer(description: "Maximum messages to return (\(limit.defaultAndMax))"),
+                    "limit": .bounded(Self.limit),
                     "include_filtered": .boolean(description: "Include chats Messages.app has filtered as junk or unknown senders (default false)"),
                     "include_reactions": .boolean(description: "Attach reaction strings to returned messages (default true)"),
                     "max_age": .integer(description: "Skip messages dated more than this many seconds before now. Skipped rows still advance next_rowid and are counted in skipped_old."),
                 ]
             ),
-            outputSchema: OutputSchema.object,
+            outputSchema: OutputSchema.inbox(wait: false),
             annotations: .init(
                 title: "Get Messages Since",
                 readOnlyHint: true,
@@ -152,6 +154,12 @@ actor GetMessagesSinceTool {
     func read(_ request: Query, now: Date = Date()) async throws -> GetMessagesSinceResponse {
         let currentRowid = try currentRowid()
         let sinceRowid = request.sinceRowid
+        if sinceRowid > currentRowid {
+            return GetMessagesSinceResponse(
+                sinceRowid: sinceRowid, messages: [], nextRowid: currentRowid, hasMore: false,
+                currentRowid: currentRowid, stalled: false, filteredHidden: 0, cursorReset: true
+            )
+        }
         let limit = request.limit
         let scope = request.scope
         let includeReactions = request.includeReactions

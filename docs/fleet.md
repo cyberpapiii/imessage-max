@@ -215,6 +215,8 @@ Replace each `REPLACE-…` value. Generate the three UUIDs with `uuidgen`. Chang
 
 ## Rollout steps
 
+Development builds keep empty UUID files under `~/Library/Application Support/iMessage Max/send-reservations/` for keyed sends. Keep this private folder local to the helper user across upgrades and restarts. Do not sync it between hosts or clear it while callers might replay a request. Markers become eligible for cleanup after 24 hours.
+
 1. Send the profile from your MDM to a test Mac.
 2. Install the app from the DMG or the cask (see [headless.md](headless.md#install)).
 3. Log in the iMessage Max user to the desktop, open the app once, and sign in to iMessage in Messages.

@@ -101,7 +101,7 @@ struct SendVerifier: Sendable {
                 """
             filter = "h.id = ?"
             scopeParam = handle
-            direct = SendResolver.isDirectChat()
+            direct = HandleLookup.isDirectChat()
         }
         return try db.query(
             """

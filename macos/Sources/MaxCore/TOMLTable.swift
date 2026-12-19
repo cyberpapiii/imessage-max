@@ -19,7 +19,6 @@ public struct TOMLTable: Sendable {
     return document.value(of: entry)
   }
 
-  /// Whether `text` has this table.
   public func exists(in text: String) -> Bool {
     Document(text).tables.contains { $0.path == path && !$0.isArray }
   }

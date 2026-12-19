@@ -35,7 +35,6 @@ struct Notice: Equatable {
   }
 }
 
-/// One detected client on the Connections page.
 struct ClientRow: Identifiable, Equatable {
   let id: ClientID
   let name: String
@@ -45,14 +44,12 @@ struct ClientRow: Identifiable, Equatable {
 
 enum ClientActivity: Equatable {
   case idle, connecting
-  /// What the last Connect changed.
   case finished(String)
   /// The client shows its own Install step.
   case waiting(String)
   case failed(String)
 }
 
-/// What the companion judges besides diagnose.
 struct SetupFacts: Equatable {
   /// Detected clients whose config reaches the helper, in table order. nil
   /// until the first scan.
@@ -63,7 +60,6 @@ struct SetupFacts: Equatable {
 }
 
 enum Grant: Equatable {
-  /// The word the row shows, such as Allowed.
   case granted(String)
   case missing(String)
   /// The helper is not running, so nothing can check.
@@ -97,20 +93,20 @@ extension SetupStep {
 
   /// The permission as a running helper reports it. Answering diagnose is
   /// itself the check for background activity.
-  func grant(_ diagnosis: DiagnoseResult) -> Grant {
+  func grant(_ diagnosis: DiagnoseResult?) -> Grant {
+    guard let diagnosis else { return self == .backgroundActivity ? .missing("Off") : .unknown }
+    let granted = diagnosis.hasGrant(for: self)
     switch self {
     case .backgroundActivity:
       return .granted("On")
     case .fullDiskAccess:
-      if diagnosis.database.accessible { return .granted("Allowed") }
+      if granted { return .granted("Allowed") }
       return .missing(diagnosis.database.status == .permissionDenied ? "Not allowed" : Grant.notChecked)
     case .contacts:
-      if diagnosis.namesReady {
-        return .granted(diagnosis.contacts.status == .limited ? "Some contacts" : "Allowed")
-      }
+      if granted { return .granted(diagnosis.contacts.status == .limited ? "Some contacts" : "Allowed") }
       return .missing(diagnosis.contacts.authorized ? Grant.notChecked : "Not allowed")
     case .automation:
-      if diagnosis.sendingReady { return .granted("Allowed") }
+      if granted { return .granted("Allowed") }
       return .missing(diagnosis.automationRefused ? "Not allowed" : Grant.notChecked)
     }
   }
@@ -124,16 +120,13 @@ struct Permissions: Equatable {
   /// nil for a helper no permission can fix, such as one that is stopped or
   /// misplaced.
   init?(service: ServiceState?) {
+    let diagnosis: DiagnoseResult?
     switch service {
-    case .notRegistered?, .blockedInLoginItems?:
-      rows = SetupStep.allCases.map {
-        PermissionRow(step: $0, grant: $0 == .backgroundActivity ? .missing("Off") : .unknown)
-      }
-    case .running(let diagnosis)?:
-      rows = SetupStep.allCases.map { PermissionRow(step: $0, grant: $0.grant(diagnosis)) }
-    default:
-      return nil
+    case .notRegistered?, .blockedInLoginItems?: diagnosis = nil
+    case .running(let result)?: diagnosis = result
+    default: return nil
     }
+    rows = SetupStep.allCases.map { PermissionRow(step: $0, grant: $0.grant(diagnosis)) }
   }
 
   var current: SetupStep? {
@@ -160,7 +153,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
   }
 }
 
-/// The pages the Settings window has shown, for its back and forward buttons.
 struct PageHistory: Equatable {
   private(set) var pages: [SettingsPage]
   private(set) var index = 0

@@ -15,8 +15,6 @@ extension HTTPField.Name {
 }
 
 enum HTTPRequestParsing {
-    static let maxRequestBodyBytes = 512 * 1024
-
     static let overLimitDrainBytes = 32 * 1024 * 1024
 
     enum BodyCollection {

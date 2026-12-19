@@ -9,7 +9,8 @@ final class Database: @unchecked Sendable {
     }()
 
     private let path: String
-    private let schemaCache: Mutex<SchemaCapabilities?>
+    var fileIdentity: DatabaseFileIdentity? { DatabaseFileIdentity(path: path) }
+    private let schemaCache: Mutex<(DatabaseFileIdentity, SchemaCapabilities)?>
 
     init(path: String = Database.defaultPath) {
         self.path = path
@@ -17,11 +18,12 @@ final class Database: @unchecked Sendable {
     }
 
     func schema() throws -> SchemaCapabilities {
-        if let cached = schemaCache.withLock({ $0 }) { return cached }
+        let identity = DatabaseFileIdentity(path: path)
+        if let (file, cached) = schemaCache.withLock({ $0 }), identity == file { return cached }
         let conn = try openReadOnly()
         defer { sqlite3_close(conn) }
         let probed = try SchemaCapabilities(probing: conn)
-        schemaCache.withLock { $0 = probed }
+        if let identity { schemaCache.withLock { $0 = (identity, probed) } }
         return probed
     }
 
@@ -51,49 +53,117 @@ final class Database: @unchecked Sendable {
     }
     private static let queryPlans = Mutex<[[String]]?>(nil)
 
-    private static let activeQueries = Mutex([ObjectIdentifier: ActiveQuery]())
-
-    private final class ActiveQuery: @unchecked Sendable {
+    // A connection is checked out exclusively. It never holds a statement
+    // or a read transaction across calls, even when the handler suspends.
+    private final class Reader: @unchecked Sendable {
+        let path: String
+        let identity: DatabaseFileIdentity?
         let conn: OpaquePointer
-        let scope: CallScope?
-        init(_ conn: OpaquePointer, scope: CallScope?) {
-            self.conn = conn
-            self.scope = scope
+
+        init(_ db: Database, identity: DatabaseFileIdentity?) throws {
+            path = db.path
+            self.identity = identity
+            conn = try db.openReadOnly()
         }
-        func interrupt() { sqlite3_interrupt(conn) }
+
+        deinit { sqlite3_close(conn) }
     }
 
-    final class CallScope: Sendable {}
+    final class CallScope: Sendable {
+        private struct State: Sendable {
+            var active: [ObjectIdentifier: Reader] = [:]
+            var idle: Reader?
+            var cancelled = false
+            var queries = 0
+            var opens = 0
+        }
+        private let state = Mutex(State())
+
+        var counts: (queries: Int, opens: Int) { state.withLock { ($0.queries, $0.opens) } }
+
+        func releaseReader() { state.withLock { $0.idle = nil } }
+
+        func cancel() {
+            state.withLock { state in
+                state.cancelled = true
+                // sqlite3_interrupt must finish before close or reuse.
+                for reader in state.active.values { sqlite3_interrupt(reader.conn) }
+            }
+        }
+
+        fileprivate func withReader<T>(_ db: Database, _ body: (OpaquePointer) throws -> T) throws -> T {
+            let identity = DatabaseFileIdentity(path: db.path)
+            let cached = state.withLock { state -> Reader? in
+                guard let idle = state.idle, identity != nil, idle.identity == identity, idle.path == db.path else { return nil }
+                state.idle = nil
+                return idle
+            }
+            let reader = try cached ?? Reader(db, identity: identity)
+            let id = ObjectIdentifier(reader)
+            try state.withLock { state in
+                guard !state.cancelled, !Task.isCancelled else { throw DatabaseError.cancelled }
+                state.active[id] = reader
+                state.queries += 1
+                if cached == nil { state.opens += 1 }
+            }
+            var reusable = false
+            defer {
+                state.withLock { state in
+                    state.active[id] = nil
+                    if reusable && !state.cancelled { state.idle = reader }
+                }
+            }
+            let result = try body(reader.conn)
+            reusable = sqlite3_get_autocommit(reader.conn) != 0
+            return result
+        }
+    }
 
     @TaskLocal static var currentCall: CallScope?
+    @TaskLocal static var deadline: ContinuousClock.Instant?
+    struct DeadlineExceeded: Error {}
 
-    static func interruptActiveQueries(in scope: CallScope) {
-        let queries = activeQueries.withLock { $0.values.filter { $0.scope === scope } }
-        for query in queries {
-            query.interrupt()
-        }
-    }
+    static func interruptActiveQueries(in scope: CallScope) { scope.cancel() }
 
     func query<T>(
         _ sql: String,
         params: [Any] = [],
         map: (SQLiteRow) throws -> T
     ) throws -> [T] {
+        var results: [T] = []
+        try visit(sql, params: params) { row in results.append(try map(row)) }
+        return results
+    }
+
+    func visit(_ sql: String, params: [Any] = [], _ consume: (SQLiteRow) throws -> Void) throws {
+        try (Self.currentCall ?? CallScope()).withReader(self) { conn in
+            guard let deadline = Self.deadline else {
+                return try execute(conn, sql, params: params, consume)
+            }
+            // A DISTINCT or empty result can spend the whole budget before
+            // sqlite3_step yields even one row to the caller.
+            try withUnsafePointer(to: deadline) { pointer in
+                sqlite3_progress_handler(conn, 4_096, { context in
+                    guard let context else { return 0 }
+                    return ContinuousClock.now >= context.load(as: ContinuousClock.Instant.self) ? 1 : 0
+                }, UnsafeMutableRawPointer(mutating: pointer))
+                defer { sqlite3_progress_handler(conn, 0, nil, nil) }
+                do {
+                    try execute(conn, sql, params: params, consume)
+                } catch DatabaseError.cancelled where !Task.isCancelled && ContinuousClock.now >= deadline {
+                    throw DeadlineExceeded()
+                }
+            }
+        }
+    }
+
+    private func execute(_ conn: OpaquePointer, _ sql: String, params: [Any], _ consume: (SQLiteRow) throws -> Void) throws {
         Self.queryCounter.withLock { count in
             if let current = count { count = current + 1 }
         }
 
         if Task.isCancelled {
             throw DatabaseError.cancelled
-        }
-
-        let conn = try openReadOnly()
-        let active = ActiveQuery(conn, scope: Database.currentCall)
-        let id = ObjectIdentifier(active)
-        Self.activeQueries.withLock { $0[id] = active }
-        defer {
-            Self.activeQueries.withLock { _ = $0.removeValue(forKey: id) }
-            sqlite3_close(conn)
         }
 
         if Self.queryPlansForTesting != nil {
@@ -104,14 +174,13 @@ final class Database: @unchecked Sendable {
         let stmt = try prepare(conn, sql: sql, params: params)
         defer { sqlite3_finalize(stmt) }
 
-        var results: [T] = []
         var stepResult = sqlite3_step(stmt)
         while stepResult == SQLITE_ROW {
             if Task.isCancelled {
                 sqlite3_interrupt(conn)
                 throw DatabaseError.cancelled
             }
-            try results.append(map(SQLiteRow(stmt)))
+            try consume(SQLiteRow(stmt))
             stepResult = sqlite3_step(stmt)
         }
         if stepResult == SQLITE_INTERRUPT || Task.isCancelled {
@@ -120,7 +189,6 @@ final class Database: @unchecked Sendable {
         guard stepResult == SQLITE_DONE else {
             throw DatabaseError.queryFailed(String(cString: sqlite3_errmsg(conn)))
         }
-        return results
     }
 
     private func openReadOnly() throws -> OpaquePointer {

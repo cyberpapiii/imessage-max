@@ -73,7 +73,7 @@ struct MessageAnnotations {
                    \(schema.associatedMessageEmojiSQL), m.date
             FROM message m
             LEFT JOIN handle h ON m.handle_id = h.ROWID
-            WHERE \(SQLFragments.tapbackOrRemoval())
+            WHERE m.associated_message_guid IS NOT NULL AND \(SQLFragments.tapbackOrRemoval())
               AND \(target) IN (\(SQLFragments.placeholders(messageGuids.count)))
             """
 

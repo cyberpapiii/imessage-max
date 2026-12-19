@@ -72,11 +72,10 @@ final class SendTransferTrackingTests: XCTestCase {
 
     func testNoNewTransferByTheDeadlineFindsNone() throws {
         let messages = FakeTransfers(existing: [("old", "finished")], statusByRecipient: [:])
-        let deadline = Date().addingTimeInterval(0.2)
         let ids = try TransferMonitor.newTransferIds(
-            named: "photo.jpg", excluding: ["old"], until: deadline,
+            named: "photo.jpg", excluding: ["old"], until: .distantPast,
             idQuery: { try TransferMonitor.outgoingTransferIds(named: $0, runScript: { messages.run($0, $1) }) },
-            pause: { _ in })
+            pause: { _ in XCTFail("Must stop polling at the deadline") })
         XCTAssertEqual(ids, [])
     }
 
@@ -85,10 +84,6 @@ final class SendTransferTrackingTests: XCTestCase {
             .success(Osascript.Output(stdout: "id, with comma\nsecond\n\n", stderr: "", terminationStatus: 0))
         })
         XCTAssertEqual(ids, ["id, with comma", "second"])
-    }
-
-    func testSameNameLockIgnoresCase() {
-        XCTAssertEqual(TransferMonitor.lockKey("Photo.JPG"), TransferMonitor.lockKey("photo.jpg"))
     }
 }
 

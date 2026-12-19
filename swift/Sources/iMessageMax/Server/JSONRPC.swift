@@ -14,6 +14,8 @@ enum JSONRPCErrorCode: Int {
 }
 
 struct JSONRPCMessage: @unchecked Sendable {
+    static let maxRequestBytes = 512 * 1024
+
     enum Kind { case request, notification, response }
     enum Era { case legacy, modern }
 
@@ -23,6 +25,7 @@ struct JSONRPCMessage: @unchecked Sendable {
         case invalid
     }
 
+    let version: String?
     let kind: Kind
     let id: Any?
     let method: String?
@@ -39,6 +42,7 @@ struct JSONRPCMessage: @unchecked Sendable {
     }
 
     init(_ object: [String: Any]) {
+        version = object["jsonrpc"] as? String
         if object["method"] != nil {
             kind = object["id"] != nil ? .request : .notification
         } else if object["result"] != nil || object["error"] != nil {
@@ -69,6 +73,17 @@ struct JSONRPCMessage: @unchecked Sendable {
     var era: Era {
         guard let method, method != "initialize" else { return .legacy }
         return method == "server/discover" || modernProtocolVersion != nil ? .modern : .legacy
+    }
+
+    // SDK 1.0 otherwise reclassifies initialize when a client also sends
+    // stateless metadata. Preserve the negotiated params.protocolVersion.
+    func legacyPayload(_ original: Data) -> Data {
+        guard isInitialize, var metadata = meta, metadata.removeValue(forKey: ModernMetaKey.protocolVersion) != nil,
+              var params, var object = try? JSONSerialization.jsonObject(with: original) as? [String: Any]
+        else { return original }
+        params["_meta"] = metadata
+        object["params"] = params
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? original
     }
 
     var isInitialize: Bool { method == "initialize" }
@@ -133,7 +148,7 @@ enum JSONRPC {
         let encoded = jsonValue(encoding: error) as? [String: Any]
         return envelope(
             id: id,
-            code: error.code,
+            code: error.code.rawValue,
             message: encoded?["message"] as? String ?? error.localizedDescription,
             data: encoded?["data"] as? [String: Any]
         )

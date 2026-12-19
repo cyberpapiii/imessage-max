@@ -46,14 +46,18 @@ enum TransferMonitor {
 
     /// One holder at a time per transfer name. AppleScript's `is` ignores
     /// case, so the key does too.
-    static let nameLocks = KeyedLock()
+    private static let nameLocks = KeyedLock()
 
-    static func lockKey(_ trackingName: String) -> String { trackingName.lowercased() }
+    static func withTransferName<T>(_ name: String, _ handoff: () -> T) -> T {
+        let key = name.lowercased()
+        nameLocks.lock(key)
+        defer { nameLocks.unlock(key) }
+        return handoff()
+    }
 
-    /// The ids of the outgoing transfers named `trackingName`.
     static func outgoingTransferIds(
         named trackingName: String,
-        runScript: ScriptExecutor = { ScriptGate.shared.run($0, arguments: $1) }
+        runScript: ScriptExecutor
     ) throws -> [String] {
         try output(of: idsForNameScript, [trackingName], runScript: runScript)
             .split(whereSeparator: \.isNewline)
@@ -61,10 +65,9 @@ enum TransferMonitor {
             .filter { !$0.isEmpty }
     }
 
-    /// The transfer status of one transfer, such as "finished".
     static func transferStatus(
         id transferId: String,
-        runScript: ScriptExecutor = { ScriptGate.shared.run($0, arguments: $1) }
+        runScript: ScriptExecutor
     ) throws -> String {
         let status = try output(of: statusForIdScript, [transferId], runScript: runScript)
         return status == "missing value" ? "" : status
@@ -176,7 +179,7 @@ enum TransferMonitor {
 }
 
 /// A blocking lock per key, for the threads `MessagesAccess.offPool` starts.
-final class KeyedLock: @unchecked Sendable {
+private final class KeyedLock: @unchecked Sendable {
     private let condition = NSCondition()
     private var held: Set<String> = []
 

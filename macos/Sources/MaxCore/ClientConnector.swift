@@ -1,6 +1,5 @@
 import Foundation
 
-/// What a client needs to reach the helper: its address and its bearer token.
 public struct ClientAccess: Sendable, Equatable {
   public let endpoint: URL
   public let token: String
@@ -118,7 +117,6 @@ public enum ClientLink: Sendable, Equatable {
   case connected
 }
 
-/// What one Connect click did, in words for the panel.
 public struct ConnectResult: Sendable, Equatable {
   public let summary: String
   /// The client shows its own confirmation, and is connected once the user
@@ -131,8 +129,6 @@ public struct ConnectResult: Sendable, Equatable {
   }
 }
 
-/// One row of the client table: how to find the client on this Mac, how to
-/// tell whether it reaches the helper, and how to connect it.
 public struct Client: Sendable, Identifiable {
   public let id: ClientID
   public let name: String
@@ -140,9 +136,25 @@ public struct Client: Sendable, Identifiable {
   public let link: @Sendable (ClientContext, ClientAccess) async -> ClientLink
   public let connect: @Sendable (ClientContext, ClientAccess) async throws -> ConnectResult
 
-  public static let all: [Client] = [.claudeDesktop, .claudeCode, .codex, .plug, .cursor]
+  public static let all = ClientID.allCases.map(client)
 
-  public static func client(_ id: ClientID) -> Client { all.first { $0.id == id }! }
+  public static func client(_ id: ClientID) -> Client {
+    switch id {
+    case .claudeDesktop: .claudeDesktop
+    case .claudeCode: .claudeCode
+    case .codex: .codex
+    case .plug: .plug
+    case .cursor: .cursor
+    }
+  }
+
+  public static func detected(in context: ClientContext) async -> [Client] {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async {
+        continuation.resume(returning: all.filter { $0.detect(context) })
+      }
+    }
+  }
 
   /// The server name every client gets.
   static let entry = "imessage"

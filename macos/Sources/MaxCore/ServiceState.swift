@@ -185,10 +185,16 @@ extension DiagnoseResult {
   /// The first permission this helper still lacks, nil once it can read,
   /// show names and send. Background activity is on while it answers.
   public var missingGrant: SetupStep? {
-    if !database.accessible { return .fullDiskAccess }
-    if !namesReady { return .contacts }
-    if !sendingReady { return .automation }
-    return nil
+    SetupStep.allCases.first { !hasGrant(for: $0) }
+  }
+
+  public func hasGrant(for step: SetupStep) -> Bool {
+    switch step {
+    case .backgroundActivity: true
+    case .fullDiskAccess: database.accessible
+    case .contacts: grants(.contacts)
+    case .automation: grants(.automation)
+    }
   }
 
   public var namesReady: Bool {
@@ -211,7 +217,7 @@ extension DiagnoseResult {
 
   public func grants(_ permission: SetupPermission) -> Bool {
     switch permission {
-    case .automation: self[.permAutomation]?.isSupported == true
+    case .automation: sendingReady
     case .contacts: namesReady
     }
   }

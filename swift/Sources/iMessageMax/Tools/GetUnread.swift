@@ -222,11 +222,8 @@ final class GetUnread {
             sinceApple: sinceApple
         )
         .joinMessageHandles()
-        if let after = cursor?.predicate(descending: false) {
-            query.where(after.sql, params: after.params)
-        }
         let (sql, params) = query
-            .orderBy("m.date ASC", "m.ROWID ASC")
+            .timeline(.oldestFirst, after: cursor)
             .limit(limit + 1)
             .build()
 

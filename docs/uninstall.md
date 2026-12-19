@@ -69,6 +69,8 @@ The cask's `uninstall` quits the companion, stops the helper and removes the app
 
 ## 5. Remove the files
 
+Development builds keep empty UUID files under `~/Library/Application Support/iMessage Max/send-reservations/` for keyed sends. Keep this private folder local to the helper user across upgrades and restarts. Do not sync it between hosts or clear it while callers might replay a request. Markers become eligible for cleanup after 24 hours.
+
 These are the paths the cask's `zap` removes:
 
 ```sh

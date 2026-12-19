@@ -34,6 +34,7 @@ final class MessageArrivals: Sendable {
     private struct State {
         /// The highest MAX(ROWID) reported so far.
         var latest: Int64 = 0
+        var generation: UInt64 = 0
         var stopping = false
         var updatePending = false
         var draining: Bool { stopping || updatePending }
@@ -51,6 +52,18 @@ final class MessageArrivals: Sendable {
     }
 
     var waiting: Int { state.withLock { $0.waiters.count } }
+
+    var generation: UInt64 { state.withLock { $0.generation } }
+
+    func reset(to rowid: Int64) {
+        let waiters = state.withLock { state in
+            state.generation &+= 1
+            state.latest = rowid
+            defer { state.waiters.removeAll() }
+            return Array(state.waiters.values)
+        }
+        for waiter in waiters { Self.resume(waiter, .arrived) }
+    }
 
     func rowsArrived(maxRowid: Int64) {
         let woken = state.withLock { state -> [Waiter] in
@@ -86,7 +99,7 @@ final class MessageArrivals: Sendable {
 
     /// Blocks until chat.db reports a row above `rowid`, `timeout` passes,
     /// the helper drains, or the calling task is cancelled.
-    func wait(above rowid: Int64, timeout: Duration) async -> Wake {
+    func wait(above rowid: Int64, timeout: Duration, generation: UInt64? = nil) async -> Wake {
         let id = state.withLock { state in
             state.nextID += 1
             state.arming[state.nextID] = false
@@ -101,6 +114,7 @@ final class MessageArrivals: Sendable {
                     let cancelled = state.arming.removeValue(forKey: id) ?? false
                     if cancelled { return .cancelled }
                     if state.draining { return .draining }
+                    if let generation, generation != state.generation { return .arrived }
                     if state.latest > rowid { return .arrived }
                     if state.waiters.count >= capacity { return .full }
                     state.waiters[id] = Waiter(above: rowid, continuation: continuation, timer: timer)

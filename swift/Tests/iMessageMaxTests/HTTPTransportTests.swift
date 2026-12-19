@@ -310,10 +310,14 @@ final class JsonRpcIdCanonicalizationTests: XCTestCase {
         )
     }
 
-    func testNullIdIsStable() {
-        XCTAssertNotNil(requestKey(["id": NSNull()]))
-        XCTAssertEqual(requestKey(["id": NSNull()]), requestKey(["id": NSNull()]))
-        XCTAssertNotEqual(requestKey(["id": NSNull()]), requestKey(["id": "null"]))
+    func testNullIdCorrelatesWithResponseAndDiffersFromStringNull() throws {
+        let key = try XCTUnwrap(requestKey(["method": "ping", "id": NSNull()]))
+        let response = try JSONRPC.success(id: NSNull(), result: [:])
+        guard case .message(let message) = JSONRPCMessage.parse(response) else {
+            return XCTFail("invalid response")
+        }
+        XCTAssertEqual(key, message.requestKey)
+        XCTAssertNotEqual(key, requestKey(["id": "null"]))
     }
 
     func testMissingOrNonScalarIdHasNoKey() {

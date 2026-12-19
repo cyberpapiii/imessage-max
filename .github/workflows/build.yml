@@ -7,6 +7,7 @@ on:
       - 'swift/**'
       - 'contract/**'
       - 'scripts/**'
+      - 'docs/conformance-*.yml'
       - 'script/**'
       - 'macos/**'
       - 'mcpb/**'
@@ -20,6 +21,7 @@ on:
       - 'swift/**'
       - 'contract/**'
       - 'scripts/**'
+      - 'docs/conformance-*.yml'
       - 'script/**'
       - 'macos/**'
       - 'mcpb/**'
@@ -103,6 +105,9 @@ jobs:
         # (GitHub sets it). Serial stays until a workflow_dispatch run of
         # `--parallel` with the guard in place is green; see plan 066.
         run: swift test --skip-build
+
+      - name: Check MCP 2025-11-25 and 2026-07-28
+        run: ../scripts/check-conformance.sh
 
       # The SIGTERM abort (#27) only happened in optimized builds, so the
       # shutdown tests run again against the binary launchd runs.

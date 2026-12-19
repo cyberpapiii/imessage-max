@@ -6,7 +6,7 @@ import NIOCore
 @testable import iMessageMax
 
 final class OversizedBodyTests: XCTestCase {
-    private let maxBytes = HTTPRequestParsing.maxRequestBodyBytes
+    private let maxBytes = JSONRPCMessage.maxRequestBytes
     private let drainLimit = HTTPRequestParsing.overLimitDrainBytes
 
     func testOverflowDrainsRemainingBody() async throws {
@@ -85,7 +85,7 @@ final class OversizedBodyTests: XCTestCase {
         let app = await makeTestTransport().application()
 
         try await app.test(TestingSetup.router) { client in
-            let oversized = ByteBuffer(repeating: 0x7A, count: HTTPRequestParsing.maxRequestBodyBytes + 1)
+            let oversized = ByteBuffer(repeating: 0x7A, count: JSONRPCMessage.maxRequestBytes + 1)
             let response = try await client.executeRequest(uri: "/", method: .post, headers: jsonHeaders(), body: oversized)
 
             XCTAssertEqual(response.head.status, .contentTooLarge)

@@ -36,7 +36,7 @@ enum ServerStartup {
         // so it never touches the installed helper's.
         let access = MessagesAccess(memory: AutomationMemory(folder: nil))
         let arrivals = MessageArrivals()
-        let watcher = MessageWatcher(databasePath: Database.defaultPath) { arrivals.rowsArrived(maxRowid: $0.maxRowid) }
+        let watcher = MessageWatcher(databasePath: Database.defaultPath, onReset: arrivals.reset) { arrivals.rowsArrived(maxRowid: $0.maxRowid) }
         let catalog = ToolCatalog(database: Database(), resolver: resolver, access: access, arrivals: arrivals)
         announce(transport: "stdio", resolver: resolver, contactsPolicy: contactsPolicy)
         watcher.start()
@@ -48,15 +48,19 @@ enum ServerStartup {
         let server = await Version.makeServer(catalog: catalog)
         let stdio = DualEraStdio(base: base, catalog: catalog)
         do {
-            try await stdio.start()
-            try await server.start(transport: stdio.legacy)
+            try await stdio.start(server: server)
         } catch {
             // Releases the base transport, which on the socket lane holds
             // the connection's fd.
             await stdio.stop()
             throw error
         }
-        await server.waitUntilCompleted()
+        do {
+            try await server.waitUntilFinished()
+        } catch {
+            await stdio.stop()
+            throw error
+        }
         await stdio.drain()
     }
 
@@ -68,7 +72,7 @@ enum ServerStartup {
         let access = MessagesAccess(memory: AutomationMemory(folder: supportFolder))
         let (newRows, newRowsSink) = AsyncStream<MessageWatcher.NewRows>.makeStream()
         let arrivals = MessageArrivals()
-        let watcher = MessageWatcher(databasePath: Database.defaultPath) { rows in
+        let watcher = MessageWatcher(databasePath: Database.defaultPath, onReset: arrivals.reset) { rows in
             arrivals.rowsArrived(maxRowid: rows.maxRowid)
             newRowsSink.yield(rows)
         }
@@ -78,7 +82,8 @@ enum ServerStartup {
         defer { keepAwake.stop() }
         let catalog = ToolCatalog(
             database: Database(), resolver: resolver, access: access, liveInbox: { watcher.isLive },
-            http: { listenerState.diagnosis(port: port) }, keepAwake: keepAwake, arrivals: arrivals
+            http: { listenerState.diagnosis(port: port) }, keepAwake: keepAwake, arrivals: arrivals,
+            reservations: SendReservations(folder: supportFolder)
         )
         let transport = HTTPTransport(
             host: host,

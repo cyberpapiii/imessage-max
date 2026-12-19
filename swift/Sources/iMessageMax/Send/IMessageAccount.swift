@@ -206,7 +206,7 @@ final class IMessageAccountMonitor: Sendable {
     static func liveRead(
         launch: @escaping MessagesAccess.Launch,
         isRunning: @escaping @Sendable () -> Bool = { MessagesLauncher.isRunning },
-        runScript: @escaping ScriptExecutor = { ScriptGate.shared.run($0, arguments: $1) }
+        runScript: @escaping ScriptExecutor = ScriptGate.shared.run
     ) -> Read {
         { mayStartMessages in
             if !mayStartMessages, !isRunning() { return .messagesNotRunning }

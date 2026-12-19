@@ -147,6 +147,28 @@ final class MessageWatcherTests: XCTestCase {
         XCTAssertEqual(collected.withLock { $0 }, [4])
     }
 
+    func testResetClearsPreviousHighWaterAndInvalidatesArmingWait() async throws {
+        let fixture = try makeWalFixture()
+        let arrivals = MessageArrivals()
+        let watcher = MessageWatcher(databasePath: fixture.path, onReset: arrivals.reset) {
+            arrivals.rowsArrived(maxRowid: $0.maxRowid)
+        }
+        watcher.start()
+        defer { watcher.stop() }
+        let generation = arrivals.generation
+        try fixture.insertMessage(rowId: 20, guid: "old", text: "old", date: 1, isFromMe: false, handleId: 1)
+        watcher.pollNow()
+        try fixture.execute("DELETE FROM message")
+        watcher.pollNow()
+        let stale = await arrivals.wait(above: 20, timeout: .milliseconds(100), generation: generation)
+        XCTAssertEqual(stale, .arrived)
+        let fresh = await arrivals.wait(above: 0, timeout: .milliseconds(20))
+        XCTAssertEqual(fresh, .deadline)
+        let reply = try await callTool("get_messages_since", ["since_rowid": 20], database: fixture.database())
+        XCTAssertEqual(reply["cursor_reset"] as? Bool, true)
+        XCTAssertEqual(reply["next_rowid"] as? Int, 0)
+    }
+
     func testResetsWhenTheDatabaseIsReplaced() async throws {
         let fixture = try makeWalFixture()
         try fixture.insertMessage(rowId: 20, guid: "old-20", text: "old", date: 1, isFromMe: false, handleId: 1)

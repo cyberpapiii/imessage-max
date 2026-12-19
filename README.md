@@ -160,8 +160,15 @@ sides use `imessage-max.sock` in the per-user temporary folder instead.
 
 The server implements only tools. By design, it has no prompts, resources,
 completion, subscriptions, tasks, or MRTR flows. The official
-conformance suite runs against both eras with the documented baseline in
-`docs/conformance-baseline.yml`.
+conformance suite runs on a synthetic server via `scripts/check-conformance.sh`.
+Review exceptions in `docs/conformance-2025-11-25.yml` and `docs/conformance-2026-07-28.yml`.
+
+Use `detail="minimal"` on `get_messages` to omit sessions and attachment,
+reply and reaction enrichment. Explicit session filters and reaction requests
+still work. On flat `search` it skips replies, reactions and relative times.
+Both default to standard detail. Resume inbox reads from `next_rowid` after
+`cursor_reset`. A search with `filtered_hidden_incomplete` ran out of time
+counting hidden chats. An absent count in that case does not imply zero.
 
 ## Client icon metadata
 
@@ -355,6 +362,12 @@ To poll, call once without `since_rowid` and store `next_rowid`. Then call with 
 
 Messages in iCloud can sync old history into `chat.db` long after it was sent, for example on a newly set-up Mac. Those rows get new ROWIDs, so they come after your cursor. A message with `late: true` is such history: its date is more than an hour older than the newest of the rows already in `chat.db` before it. Do not treat it as new mail. Messages that arrive after the Mac wakes from sleep are dated after the rows before them, so they are not marked late. On a legacy HTTP session the `notifications/imessage/new_messages` notification carries `late: true` when every new row is late.
 
+### get_changes
+
+In development builds, call `get_changes` with one exact `chat_id` to establish a baseline. Supply that chat and the returned `cursor` on each subsequent poll, saving the new cursor each time. Each change has an `id` and a `kind` such as `message`, `edited`, `unsent`, `reaction_added`, `reaction_removed`, `delivered` or `failed_delivery`. Reactions can include a token and target ID. Delivery reflects available outbound status fields. Fetch message bodies separately.
+
+Only the newest 256 rows are compared. Older edits and intermediate states between polls can be missed. The helper retains up to 64 snapshots across all chats for up to 15 minutes. On `gap: true` after a lost baseline or detected discontinuity, refresh history and continue from the new cursor. Use `get_messages_since` to page through new messages.
+
 ### wait_for_messages
 Wait for a reply in one call. It blocks until a new message that matches the filters arrives, then returns it, or returns `status: "timeout"` when none arrives in time. It answers "tell me when Sam replies" without a polling loop, on every transport and protocol era. MCP clients such as Claude Code and Codex do not act on the server's `notifications/imessage/new_messages`, so before this tool an agent had to poll `get_messages_since`.
 
@@ -399,6 +412,8 @@ Reactions do not end a wait, and neither does late-synced history (see `late` ab
 The 50 s ceiling stays under Codex's default 60 s tool timeout (`tool_timeout_sec`) and the helper's 60 s idle connection timeout. Claude Code allows about 28 hours by default. Through plug, keep this server's `call_timeout_secs` above 50. Plug's per-server `max_concurrent` caps the calls it sends to this server at once, so at `1` a wait holds back every other iMessage call through plug until it returns. Raise it if agents wait while doing other work.
 
 ### get_attachment
+
+Development builds share overlapping requests for the same local image, video or document and rendering options. Each request still checks file access. Results expire when the last caller leaves.
 Retrieve an attachment's content by attachment ID. The first block is always JSON metadata (`id`, `type`, `name`, `chat`, `available`, plus fields for the type). The blocks after it carry the attachment.
 
 ```text
@@ -494,6 +509,10 @@ get_unread(include_filtered=True)    # Also show junk / unknown-sender chats
 ```
 
 ### send
+
+Development builds of the shared helper accept an optional `idempotency_key`. Generate a fresh random UUID per send intent. The first attempt reserves it before resolution, even if that attempt fails. All clients and destinations share the same namespace. A repeat within 24 hours blocks dispatch even with changed arguments. A blocked attempt cannot tell you whether the original was delivered. Check history before considering another send. Never retry automatically with a fresh key.
+
+This safeguard requires a helper that advertises the parameter. Older builds may ignore it and `--direct` rejects keyed sends. Omitting the key keeps the existing send flow.
 Send a message or file attachment (requires Automation permission for Messages.app).
 
 ```text

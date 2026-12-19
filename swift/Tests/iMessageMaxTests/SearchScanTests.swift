@@ -44,6 +44,17 @@ final class SearchScanTests: XCTestCase {
         XCTAssertNil(page["partial"])
     }
 
+    func testBoundedWordDistance() {
+        for (lhs, rhs, distance) in [("cat","cut",1), ("planet","plans",2), ("ab","ba",2),
+                                      ("é","e\u{301}",0), ("","x",1), ("kitten","sitting",3),
+                                      ("xabc","abc",1), ("abcdef","abXYef",2)] {
+            for limit in 1...2 {
+                XCTAssertEqual(SearchWords.within(limit, lhs, rhs), distance <= limit)
+                XCTAssertEqual(SearchWords.within(limit, rhs, lhs), distance <= limit)
+            }
+        }
+    }
+
     func testAScanWithNoMatchEndsWithoutACursor() async throws {
         let fixture = try buriedMatchFixture(match: "the volcano erupted")
         let page = try await search(fixture, ["query": "glacr", "fuzzy": true])
@@ -90,6 +101,8 @@ final class SearchScanTests: XCTestCase {
             db: fixture.database(), resolver: makeSeededResolver()))
         XCTAssertEqual(page["partial"] as? Bool, true)
         XCTAssertNotNil(page["searched_to"] as? String)
+        XCTAssertEqual(page["filtered_hidden_incomplete"] as? Bool, true)
+        XCTAssertNil(page["filtered_hidden"])
         XCTAssertNotNil(page["cursor"] as? String)
     }
 
@@ -98,7 +111,7 @@ final class SearchScanTests: XCTestCase {
     /// never reached the Swift check.
     func testMixedCaseWordsInAttributedBodyAreFound() async throws {
         let fixture = try directChatFixture(name: "search-case")
-        for (row, text) in [(1, "my new iPhone is here"), (2, "lunch at McDonald's"), (3, "École starts monday")] {
+        for (row, text) in [(1, "my new iPhone is here"), (2, "lunch at McDonald's"), (3, "École starts monday at McD")] {
             try fixture.insertMessage(
                 rowId: row, guid: "C\(row)", date: fixtureDay(row), isFromMe: false, handleId: 1,
                 attributedBody: typedstreamBlob(payload: Array(text.utf8)))
@@ -107,9 +120,9 @@ final class SearchScanTests: XCTestCase {
         for (query, expected) in [
             ("iphone", "msg_1"), ("IPHONE", "msg_1"), ("Iphone", "msg_1"),
             ("mcdonald", "msg_2"), ("MCDONALD", "msg_2"),
-            ("école", "msg_3"), ("ÉCOLE", "msg_3"),
+            ("école", "msg_3"), ("ÉCOLE", "msg_3"), ("ÉCOLE McD", "msg_3"),
         ] {
-            let page = try await search(fixture, ["query": .string(query)])
+            let page = try await search(fixture, ["query": .string(query), "match_all": .bool(true)])
             XCTAssertEqual(try itemIds(page, "results"), [expected], query)
         }
     }
@@ -125,25 +138,18 @@ final class SearchScanTests: XCTestCase {
             ANALYZE;
             """)
         let db = fixture.database()
-        let (sql, params) = SearchTool.buildQuery(
-            query: "volcno", fromPerson: nil, inChat: nil, isGroup: nil, has: nil, since: nil, before: nil,
+        let filters = SearchFilters(words: SearchWords("volcno", matchAll: false, fuzzy: true))
+        let (sql, params) = filters.listed(
+            scope: .byMessage, schema: try db.schema(), sort: .recentFirst,
             cursor: TimelineCursor(date: fixtureDay(0) + 1_500 * appleMinute, messageId: 1_500),
-            limit: 500, sort: .recentFirst, unanswered: false, terms: ["volcno"], fuzzy: true,
-            schema: try db.schema())
+            limit: 500)
         let plan = try db.query("EXPLAIN QUERY PLAN " + sql, params: params) { $0.string(3) ?? "" }
         XCTAssertTrue(plan.contains { $0.contains("USING INDEX message_idx_date (date<?)") }, "\(plan)")
+        XCTAssertFalse(plan.contains { $0.contains("TEMP B-TREE FOR ORDER BY") }, "\(plan)")
         XCTAssertFalse(plan.contains { $0.contains("MULTI-INDEX OR") }, "\(plan)")
         let rows = try db.query(sql, params: params, map: MessageInChat.init)
         XCTAssertEqual(rows.first?.message.id, 1_499)
         XCTAssertEqual(rows.count, 500)
     }
 
-    func testPrefilterFormsFoldLikeSQLiteLower() {
-        XCTAssertEqual(SQLFragments.textMayContain("iPhone").bindings.count, 2, "an ASCII term needs one blob form")
-        XCTAssertEqual(SQLFragments.textMayContain("iPhone").bindings.last as? String, "iphone")
-        XCTAssertEqual(
-            SQLFragments.textMayContain("ÉCOLE").bindings.dropFirst().compactMap { $0 as? String },
-            ["école", "École"])
-        XCTAssertEqual(SQLFragments.asciiLowercased("ÉCOLE McD"), "École mcd")
-    }
 }

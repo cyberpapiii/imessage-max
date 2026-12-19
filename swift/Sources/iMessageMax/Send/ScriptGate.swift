@@ -1,5 +1,7 @@
 import Foundation
 
+typealias ScriptExecutor = @Sendable (_ script: String, _ arguments: [String]) -> Result<Osascript.Output, SendError>
+
 /// Bounds how many osascript processes run at once. Messages handles Apple
 /// events one at a time anyway, so more scripts in parallel only add
 /// processes, pipe readers and threads. Unbounded, a burst of sends exhausted

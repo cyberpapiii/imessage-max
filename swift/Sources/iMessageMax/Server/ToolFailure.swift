@@ -23,6 +23,8 @@ struct ToolFailure: Error {
         switch error {
         case let failure as ToolFailure:
             self = failure
+        case is CancellationError:
+            self.init("cancelled", "Request cancelled")
         case let dbError as DatabaseError:
             self.init(dbError.clientCode, dbError.clientMessage(context: tool))
         default:

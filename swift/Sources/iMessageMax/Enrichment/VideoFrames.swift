@@ -11,7 +11,7 @@ enum VideoFrames {
     /// together hold about as many pixels as one image of that variant. Full
     /// frames stop at 1568px: four originals could be tens of megabytes.
     static func frameDimension(_ variant: ImageVariant) -> Int {
-        guard let maxDimension = variant.maxDimension else { return 1568 }
+        guard let maxDimension = variant.maxDimension else { return ImageVariant.visionDimension }
         return maxDimension / 2
     }
 
@@ -77,7 +77,7 @@ enum VideoFrames {
         let encoded = frames.compactMap { frame in processor.jpeg(frame.image).map { (seconds: frame.seconds, image: $0) } }
         let detail = Detail(durationS: tenths(duration), frameTimesS: encoded.map { tenths($0.seconds) })
         let blocks = encoded.map {
-            Tool.Content.plainImage(data: $0.image.data.base64EncodedString(), mimeType: "image/\($0.image.format)")
+            Tool.Content.plainImage(data: $0.image.data, mimeType: "image/\($0.image.format)")
         }
         return TypedAttachmentContent(detail: detail, blocks: blocks)
     }

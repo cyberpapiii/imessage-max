@@ -13,7 +13,7 @@ final class BodyReadDeadlineTests: XCTestCase {
         let result = try await HTTPRequestParsing.collectBodyDrainingOverflow(
             body,
             declaredLength: 64,
-            maxBytes: HTTPRequestParsing.maxRequestBodyBytes,
+            maxBytes: JSONRPCMessage.maxRequestBytes,
             drainLimit: HTTPRequestParsing.overLimitDrainBytes,
             deadline: .milliseconds(200)
         )

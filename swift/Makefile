@@ -18,6 +18,7 @@
 # granted again after every build.
 
 BINARY       := .build/release/imessage-max
+RELEASE_SCRATCH ?= .build/production
 LAUNCHD_LABEL := com.cyberpapiii.imessage-max.helper
 AGENT_PLIST  := ../macos/Resources/LaunchAgents/$(LAUNCHD_LABEL).plist
 APP_NAME     := iMessage Max
@@ -122,12 +123,19 @@ help: ## Show this help
 
 build: ## Build release binary
 	@echo "Building release..."
-	@# Swift 6.4's default build system writes to .build/out/Products/Release.
-	@# Full Disk Access is bound to the executable's path, and the existing
-	@# grant names .build/arm64-apple-macosx/release, so keep the native layout.
-	@# The embedded Info.plist is what lets macOS grant Contacts to the binary.
-	@swift build -c release --build-system native \
+	@swift build -c release --scratch-path "$(RELEASE_SCRATCH)" --disable-automatic-resolution \
 		-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$(INFO_PLIST)"
+	@# Preserve the existing Full Disk Access path across SwiftPM layout changes.
+	@set -eu; \
+		out=$$(swift build -c release --scratch-path "$(RELEASE_SCRATCH)" --show-bin-path); \
+		target="$$(uname -m)-apple-macosx/release"; \
+		mkdir -p ".build/$$target"; \
+		if [ ! -e .build/release ]; then ln -s "$$target" .build/release; fi; \
+		test .build/release -ef ".build/$$target" || { echo "Unexpected .build/release link" >&2; exit 1; }; \
+		temp=$$(mktemp ".build/$$target/imessage-max.XXXXXX"); \
+		trap 'unlink "$$temp" 2>/dev/null || true' EXIT; \
+		cp -p "$$out/imessage-max" "$$temp"; \
+		mv "$$temp" "$(BINARY)"
 	@echo "✓ Built $(BINARY)"
 
 test: ## Run the full test suite (FILTER=ClassOrMethod to run a subset)

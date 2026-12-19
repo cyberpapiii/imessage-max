@@ -5,6 +5,7 @@ import MCP
 struct SendTool: Sendable {
     private let db: Database
     private let resolver: ContactResolver
+    private let reservations: SendReservations?
     private let runner: any ScriptRunning
     private let verifier: SendVerifier
     private let sendResolver: SendResolver
@@ -15,20 +16,22 @@ struct SendTool: Sendable {
         resolver: ContactResolver,
         runner: any ScriptRunning,
         verifier: SendVerifier? = nil,
+        reservations: SendReservations? = nil,
         accountStatus: @escaping IMessageAccountProbe = { nil }
     ) {
         self.db = db
         self.resolver = resolver
+        self.reservations = reservations
         self.runner = runner
         self.verifier = verifier ?? SendVerifier(db: db)
         self.sendResolver = SendResolver(db: db, resolver: resolver)
         self.accountStatus = accountStatus
     }
 
-    static func definition(db: Database, resolver: ContactResolver, access: MessagesAccess) -> ToolDefinition {
+    static func definition(db: Database, resolver: ContactResolver, access: MessagesAccess, reservations: SendReservations? = nil) -> ToolDefinition {
         let tool = SendTool(
             db: db, resolver: resolver, runner: LiveScriptRunner(access: access),
-            accountStatus: { await MessagesAccess.offPool { access.account.status() } })
+            reservations: reservations, accountStatus: { await MessagesAccess.offPool { access.account.status() } })
 
         return ToolDefinition(
             name: "send",
@@ -61,10 +64,15 @@ struct SendTool: Sendable {
                         description: "Local file paths to send as attachments. With text, the tool sends the files first and the text last.",
                         items: .string(description: "Absolute local file path, or a path that starts with ~/")
                     ),
+                    "idempotency_key": .string(description: "Optional fresh random UUID per send intent on the shared helper. Reuse blocks dispatch for at least 24h, even after errors. Check history before any new attempt. Unavailable in --direct."),
                     "confirm": .boolean(description: "Deprecated. The tool accepts it for compatibility and ignores it. Sends need no confirmation. The tool refuses an ambiguous destination with status 'ambiguous' and verifies results after sending."),
+                ],
+                constraints: [
+                    ["oneOf": [["required": ["to"]], ["required": ["chat_id"]]]],
+                    ["anyOf": [["required": ["text"]], ["required": ["file_paths"]]]]
                 ]
             ),
-            outputSchema: OutputSchema.object,
+            outputSchema: OutputSchema.send,
             annotations: Tool.Annotations(
                 title: "Send Message",
                 readOnlyHint: false,
@@ -78,11 +86,47 @@ struct SendTool: Sendable {
     }
 
     func execute(args: [String: Value]?) async throws -> [Tool.Content] {
+        func invalid(_ reason: String) -> ToolFailure {
+            ToolFailure(code: "failed", body: SendResponse.error(reason))
+        }
+        if args?["to"] != nil && args?["chat_id"] != nil {
+            throw invalid("Provide only one destination, 'to' or 'chat_id'.")
+        }
+        for key in ["to", "chat_id", "text"] {
+            if let value = args?[key], value.stringValue == nil { throw invalid("'\(key)' must be a string.") }
+        }
+        var paths: [String]?
+        if let value = args?["file_paths"] {
+            guard let entries = value.arrayValue else { throw invalid("'file_paths' must be an array of paths.") }
+            paths = try entries.map { entry in
+                guard let path = entry.stringValue, !path.isEmpty else {
+                    throw invalid("Every 'file_paths' entry must be a nonempty path.")
+                }
+                return path
+            }
+        }
+        if let raw = args?["idempotency_key"] {
+            guard let value = raw.stringValue, let key = UUID(uuidString: value) else {
+                throw invalid("idempotency_key must be a UUID.")
+            }
+            guard let reservations else { throw invalid("Keyed sends require the shared helper.") }
+            try Task.checkCancellation()
+            switch await reservations.claim(key) {
+            case .reserved: break
+            case .duplicate:
+                throw ToolFailure(code: "duplicate_send", body: SendResponse.blockedKey(
+                    "This send key was already reserved. No new send was made."))
+            case .unavailable:
+                throw ToolFailure(code: "reservation_unavailable", body: SendResponse.blockedKey(
+                    "Could not establish a unique reservation. No new send was made."))
+            }
+            try Task.checkCancellation()
+        }
         let response = await explainingAccount(send(
             to: args?["to"]?.stringValue,
             chatId: args?["chat_id"]?.stringValue,
             text: args?["text"]?.stringValue,
-            filePaths: args?["file_paths"]?.arrayValue?.compactMap { $0.stringValue }
+            filePaths: paths
         ))
         if response.status.isError {
             throw ToolFailure(code: response.status.rawValue, body: response)

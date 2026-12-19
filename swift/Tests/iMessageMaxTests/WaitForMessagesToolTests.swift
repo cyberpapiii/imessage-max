@@ -156,6 +156,18 @@ final class WaitForMessagesToolTests: XCTestCase {
     }
 
 
+    func testStaleCursorReturnsResumePointOnBothInboxTools() async throws {
+        let fixture = try makeFixture()
+        let wait = try await call(tool(fixture, MessageArrivals()), ["since_rowid": 999, "timeout": 1])
+        let page = try await callTool("get_messages_since", ["since_rowid": 999], database: fixture.database())
+        XCTAssertEqual(wait["status"] as? String, "timeout")
+        for response in [wait, page] {
+            XCTAssertEqual(response["cursor_reset"] as? Bool, true)
+            XCTAssertEqual(response["next_rowid"] as? Int, 101)
+            XCTAssertEqual(try itemIds(response, "messages"), [])
+        }
+    }
+
     func testAMatchingMessageAlreadyPastTheCursorReturnsAtOnceWithoutMyOwn() async throws {
         let fixture = try makeFixture()
         let json = try await call(tool(fixture, MessageArrivals()), ["since_rowid": .int(99), "timeout": .int(30)])

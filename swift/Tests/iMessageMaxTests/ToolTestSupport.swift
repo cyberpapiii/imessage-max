@@ -331,7 +331,7 @@ func attachmentReply(_ content: AttachmentContent, file: StaticString = #filePat
     for block in blocks.dropFirst() {
         switch block {
         case .image(let data, let mimeType, _, _):
-            images.append((try XCTUnwrap(Data(base64Encoded: data), file: file, line: line), mimeType))
+            images.append((data, mimeType))
         case .text(let text, _, _):
             texts.append(text)
         default:

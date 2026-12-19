@@ -15,29 +15,28 @@ enum Version {
         .init(tools: .init(listChanged: false))
     }
 
-    static var serverInfo: Server.Info {
+    static var serverInfo: Implementation {
         .init(name: name, version: current, title: title)
     }
 
     static func makeServer(catalog: ToolCatalog) async -> Server {
         let server = Server(
-            name: name,
-            version: current,
-            title: title,
+            info: serverInfo,
             instructions: instructions,
-            capabilities: serverCapabilities
+            capabilities: serverCapabilities,
+            configuration: .init(protocolVersions: MCP.Version.handshake)
         )
         await server.registerToolHandlers(catalog)
         return server
     }
 
     nonisolated(unsafe) static let serverInfoJSON: [String: Any] = JSONRPC.jsonValue(encoding: serverInfo) as? [String: Any] ?? [:]
-    nonisolated(unsafe) static let capabilitiesJSON: [String: Any] = JSONRPC.jsonValue(encoding: serverCapabilities) as? [String: Any] ?? [:]
+    nonisolated(unsafe) static let capabilitiesJSON: [String: Any] = ["tools": ["listChanged": false]]
 }
 
 enum LegacyProtocol {
-    static let supported = MCP.Version.supported
-    static let latest = MCP.Version.latest
+    static let supported = Set(MCP.Version.handshake)
+    static let latest = MCP.Version.latestHandshake
 
     static let headerRequiredSince = "2025-06-18"
 
@@ -53,9 +52,7 @@ enum LegacyProtocol {
         version >= serverIconsSince
     }
 
-    /// The revision the SDK answers an `initialize` with: the requested one
-    /// when supported, otherwise the latest. Mirrors the SDK's
-    /// `Version.negotiate(clientRequestedVersion:)`, which is internal there.
+    /// Stateless revisions cannot be negotiated by initialize.
     static func negotiate(_ requested: String?) -> String {
         guard let requested, supported.contains(requested) else { return latest }
         return requested

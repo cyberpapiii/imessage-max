@@ -47,13 +47,6 @@ enum SendPayload: Sendable, Equatable {
         case .file(let path): return "file '\((path as NSString).lastPathComponent)'"
         }
     }
-
-    var scriptKind: SendScript.PayloadKind {
-        switch self {
-        case .text: return .text
-        case .file: return .file
-        }
-    }
 }
 
 enum SendTarget: Sendable, Equatable {
@@ -157,7 +150,7 @@ enum SendError: LocalizedError {
     }
 }
 
-enum DeliveryDisposition: String, Sendable, Encodable, Equatable {
+enum DeliveryDisposition: String, CaseIterable, Sendable, Encodable, Equatable {
     case completed
     case notStarted = "not_started"
     case mayHaveCompleted = "may_have_completed"

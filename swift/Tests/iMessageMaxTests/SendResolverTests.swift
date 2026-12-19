@@ -121,11 +121,29 @@ final class SendResolverTests: XCTestCase {
         XCTAssertEqual(candidates.map(\.handle), ["+15555550199"])
     }
 
-    func testFullNameMatchIgnoresCaseSpacingAndHyphens() {
-        XCTAssertTrue(SendResolver.isFullName("  zed   STRANGER ", of: "Zed Stranger"))
-        XCTAssertTrue(SendResolver.isFullName("Mary Jane Watson", of: "Mary-Jane Watson"))
-        XCTAssertFalse(SendResolver.isFullName("Zed", of: "Zed Stranger"))
-        XCTAssertFalse(SendResolver.isFullName("Sam", of: "Samira"))
+    func testFullNameMatchIgnoresCaseSpacingAndHyphens() async throws {
+        let fixture = try makeResolverFixture()
+        let contacts = ContactResolver(seedCache: ["+15555550199": "Mary-Jane Watson", "sam@example.com": "Samira"])
+        let resolver = SendResolver(db: fixture.database(), resolver: contacts)
+        guard case .success(let target) = await resolver.resolve(.recipient("  Mary   Jane WATSON ")) else {
+            return XCTFail("A complete name should resolve despite formatting differences")
+        }
+        XCTAssertEqual(target.recipientHandle, "+15555550199")
+        guard case .ambiguous(_, .partialNameNewHandle) = await resolver.resolve(.recipient("Sam")) else {
+            return XCTFail("A prefix must not start a new conversation")
+        }
+    }
+
+    func testMixedCaseEmailHistoryRanksAmbiguousContacts() async throws {
+        let fixture = try makeResolverFixture()
+        try fixture.insertHandle(rowId: 3, handle: "Zed@Example.com")
+        try fixture.insertMessage(rowId: 2, guid: "email", date: 2000, isFromMe: false, handleId: 3)
+        let contacts = ContactResolver(seedCache: ["zed@example.com": "Zed Jones", "+15555550123": "Nick Jones"])
+        let resolver = SendResolver(db: fixture.database(), resolver: contacts)
+        guard case .ambiguous(let candidates, .multipleMatches) = await resolver.resolve(.recipient("Jones")) else {
+            return XCTFail("Recency should never resolve an ambiguous name")
+        }
+        XCTAssertEqual(candidates.map(\.handle), ["zed@example.com", "+15555550123"])
     }
 
     func testOneContactWithTwoHandlesIsAmbiguous() async throws {
@@ -342,7 +360,7 @@ final class SendResolverTests: XCTestCase {
                 )
             }
             let resolver = SendResolver(db: fixture.database(), resolver: ContactResolver(seedCache: seed))
-            return try await countQueries {
+            return await countQueries {
                 guard case .ambiguous(let found, .multipleMatches) = await resolver.resolve(.recipient("Jo")) else {
                     return XCTFail("Expected ambiguous name resolution")
                 }

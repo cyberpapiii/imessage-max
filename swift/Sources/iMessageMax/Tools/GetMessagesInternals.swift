@@ -39,7 +39,7 @@ extension GetMessagesTool {
     }
 
     func queryMessages(
-        chatId: Int,
+        chatId: Int64,
         sinceApple: Int64?,
         beforeApple: Int64?,
         cursor: TimelineCursor?,
@@ -48,26 +48,16 @@ extension GetMessagesTool {
         contains: String?,
         has: String?
     ) throws -> [MessageRecord] {
+        let schema = try db.schema()
         let query = QueryBuilder()
-            .selectMessages(try db.schema())
+            .selectMessages(schema)
             .from("message m")
             .join("chat_message_join cmj ON m.ROWID = cmj.message_id")
             .joinMessageHandles()
             .where("cmj.chat_id = ?", chatId)
             .where(SQLFragments.notReaction())
 
-        if let since = sinceApple {
-            query.where("m.date >= ?", since)
-        }
-
-        if let before = beforeApple {
-            query.where("m.date <= ?", before)
-        }
-
-        if let cursor {
-            let older = cursor.predicate(descending: true)
-            query.where(older.sql, params: older.params)
-        }
+        query.dates(since: sinceApple, before: beforeApple)
 
         if let sender {
             query.where(sender)
@@ -82,11 +72,19 @@ extension GetMessagesTool {
             query.where(has)
         }
 
-        query.orderBy("m.date DESC", "m.ROWID DESC")
+        query.timeline(.recentFirst, after: cursor)
             .limit(limit)
 
         let (sql, params) = query.build()
 
+        // A complete page within the newest global window is also the complete
+        // first page for this chat. Sparse chats fall through to the full query.
+        if schema.hasDateIndex, cursor == nil, beforeApple == nil, sender == nil, contains == nil, has == nil {
+            query.where("cmj.message_id IN (SELECT ROWID FROM message ORDER BY date DESC, ROWID DESC LIMIT 512)")
+            let (recent, bindings) = query.build()
+            let rows = try db.query(recent, params: bindings) { MessageRecord($0) }
+            if rows.count == limit { return rows }
+        }
         return try db.query(sql, params: params) { MessageRecord($0) }
     }
 
