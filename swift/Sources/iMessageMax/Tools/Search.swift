@@ -1,11 +1,6 @@
 import Foundation
 import MCP
 
-enum SearchSort: String {
-    case recentFirst = "recent_first"
-    case oldestFirst = "oldest_first"
-}
-
 enum SearchFormat: String {
     case flat = "flat"
     case groupedByChat = "grouped_by_chat"
@@ -79,24 +74,15 @@ struct SearchFlatResponse: Codable {
     let more: Bool
     let cursor: String?
     let filteredHidden: Int?
+    var countIncomplete: Bool? = nil
     var partial: Bool? = nil
     var searchedTo: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case results, total, more, cursor, partial
         case filteredHidden = "filtered_hidden"
+        case countIncomplete = "filtered_hidden_incomplete"
         case searchedTo = "searched_to"
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(results, forKey: .results)
-        try container.encode(total, forKey: .total)
-        try container.encode(more, forKey: .more)
-        try container.encodeIfPresent(cursor, forKey: .cursor)
-        try container.encodeIfPresent(partial, forKey: .partial)
-        try container.encodeIfPresent(searchedTo, forKey: .searchedTo)
-        try container.encodeIfPresent(filteredHidden, forKey: .filteredHidden)
     }
 }
 
@@ -108,6 +94,7 @@ struct SearchGroupedResponse: Codable {
     let more: Bool
     let cursor: String?
     let filteredHidden: Int?
+    var countIncomplete: Bool? = nil
     var partial: Bool? = nil
     var searchedTo: String? = nil
 
@@ -115,20 +102,8 @@ struct SearchGroupedResponse: Codable {
         case chats, total, query, more, cursor, partial
         case chatCount = "chat_count"
         case filteredHidden = "filtered_hidden"
+        case countIncomplete = "filtered_hidden_incomplete"
         case searchedTo = "searched_to"
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(chats, forKey: .chats)
-        try container.encode(total, forKey: .total)
-        try container.encode(chatCount, forKey: .chatCount)
-        try container.encodeIfPresent(query, forKey: .query)
-        try container.encode(more, forKey: .more)
-        try container.encodeIfPresent(cursor, forKey: .cursor)
-        try container.encodeIfPresent(partial, forKey: .partial)
-        try container.encodeIfPresent(searchedTo, forKey: .searchedTo)
-        try container.encodeIfPresent(filteredHidden, forKey: .filteredHidden)
     }
 }
 
@@ -142,6 +117,7 @@ enum SearchTool {
         let inputSchema: Value = .object([
             "type": "object",
             "properties": .object([
+                "detail": SchemaType.detail.toValue(),
                 "query": .object([
                     "type": "string",
                     "description": "Text to search for (optional if you provide filters)"
@@ -192,6 +168,7 @@ enum SearchTool {
                 "limit": .object([
                     "type": "integer",
                     "description": "Maximum results to return (\(limit.defaultAndMax))",
+                    "minimum": .int(limit.range.lowerBound), "maximum": .int(limit.range.upperBound),
                     "default": .int(limit.defaultValue)
                 ]),
                 "sort": .object([
@@ -228,30 +205,13 @@ enum SearchTool {
         return ToolDefinition(
             name: "search",
             description: """
-                Full-text search across messages. Use it when you know the topic or phrase but not which conversation it appeared in.
-                Results include chat ids for follow-up tool calls and chat names for user-facing summaries. When you explain results to the user, refer to chats by name, not by id.
-
-                Search features:
-                - Multi-word: "costa rica trip" matches ANY word by default
-                - match_all: true requires ALL words to be present
-                - fuzzy: true handles typos ("costarcia" finds "costa rica")
-                - A search that runs out of time before it fills the page returns what it found with partial: true, searched_to (the oldest message time it reached, or the newest with oldest_first), more: true and a cursor. Call again with the cursor to search further back.
-
-                Time filters (since/before):
-                - Relative: "30min", "24h", "7d", "2w", "3mo" (a bare "m" is refused: write "min" or "mo")
-                - Natural: "yesterday", "last tuesday", "2 weeks ago", "this month"
-                - ISO: "2024-01-15T10:30:00Z"
-
-                Examples:
-                - search(query: "launch timeline"): matches any of these words
-                - search(query: "launch timeline", match_all: true): must have both words
-                - search(query: "volcno", fuzzy: true): finds "volcano" despite the typo
-                - search(from_person: "me", since: "last monday"): my messages since Monday
-                - search(has: "link", in_chat: "chat123"): links in one chat, after narrowing down
-                - search(unanswered: true): questions I sent that got no reply
+                Find messages across chats by topic or filters. Show people chat names and use ids for follow-up calls.
+                Words match any by default. Use match_all for all words or fuzzy for typos.
+                On partial results, searched_to marks progress. Continue with cursor while more is true.
+                If filtered_hidden_incomplete is true, the hidden count is unavailable or incomplete.
                 """,
             inputSchema: inputSchema,
-            outputSchema: OutputSchema.object,
+            outputSchema: OutputSchema.search,
             annotations: Tool.Annotations(
                 title: "Search Messages",
                 readOnlyHint: true,
@@ -260,6 +220,7 @@ enum SearchTool {
                 openWorldHint: false
             )
         ) { arguments in
+            let minimal = try ResponseDetail.read(arguments) == .minimal
             let query = arguments?["query"]?.stringValue
             let fromPerson = arguments?["from_person"]?.stringValue
             let inChat = arguments?["in_chat"]?.stringValue
@@ -291,6 +252,7 @@ enum SearchTool {
                 sort: sort,
                 format: format,
                 includeContext: includeContext,
+                minimal: minimal,
                 unanswered: unanswered,
                 unansweredHours: unansweredHours,
                 matchAll: matchAll,
@@ -317,6 +279,7 @@ enum SearchTool {
         sort: String = "recent_first",
         format: String = "flat",
         includeContext: Bool = false,
+        minimal: Bool = false,
         unanswered: Bool = false,
         unansweredHours: Int = IntArgument.unansweredHours.defaultValue,
         matchAll: Bool = false,
@@ -328,8 +291,8 @@ enum SearchTool {
     ) async throws -> String {
         let hasFilter = fromPerson != nil || inChat != nil || isGroup != nil ||
                         has != nil || since != nil || before != nil || unanswered
-        let hasQuery = query != nil &&
-                       !(query?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+        let words = SearchWords(query, matchAll: matchAll, fuzzy: fuzzy)
+        let hasQuery = words?.hasTerms == true
 
         if !hasQuery && !hasFilter {
             throw ToolFailure("invalid_query", "Provide a query or at least one filter")
@@ -337,188 +300,59 @@ enum SearchTool {
 
         let clampedLimit = Self.limit.clamp(limit)
         let clampedUnansweredHours = IntArgument.unansweredHours.clamp(unansweredHours)
-        let sortOrder = SearchSort(rawValue: sort) ?? .recentFirst
+        let sortOrder = TimelineOrder(rawValue: sort) ?? .recentFirst
         let responseFormat = SearchFormat(rawValue: format) ?? .flat
-
-        let fetchLimit = (hasQuery || unanswered) ? max(500, clampedLimit * 10) : clampedLimit
 
         let senderFilter = await SenderFilter.resolve(fromPerson, resolver: resolver)
         let chatFilter = try inChat.map { try ChatIdentifier.resolve($0, db: db) }
 
-        let searchWords: [String]
-        if hasQuery, let searchQuery = query?.trimmingCharacters(in: .whitespaces).lowercased(), !searchQuery.isEmpty {
-            let words = searchQuery.split(separator: " ")
-                .map(String.init)
-                .filter { $0.count >= 2 }
-            searchWords = words.isEmpty ? [searchQuery] : words
-        } else {
-            searchWords = []
-        }
-
-        let schema = try db.schema()
-        func fetch(inChat: Int64?, includeFiltered: Bool, cursor: TimelineCursor?) throws -> [MessageInChat] {
-            let (sql, params) = buildQuery(
-                query: query,
-                fromPerson: senderFilter,
-                inChat: inChat,
-                isGroup: isGroup,
-                has: has,
-                since: since,
-                before: before,
-                cursor: cursor,
-                limit: fetchLimit,
-                sort: sortOrder,
-                unanswered: unanswered,
-                terms: searchWords,
-                matchAll: matchAll,
-                fuzzy: fuzzy,
-                includeFiltered: includeFiltered,
-                schema: schema
-            )
-            return try db.query(sql, params: params, map: MessageInChat.init)
-        }
-
-        let confirmsInSwift = (hasQuery && !searchWords.isEmpty) || unanswered
-        func matchesWords(_ text: String?) -> Bool {
-            guard let text = text?.lowercased() else { return false }
-
-            let textWords = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-                .map(String.init)
-
-            if matchAll {
-                return searchWords.allSatisfy { searchWord in
-                    wordMatches(searchWord: searchWord, in: text, textWords: textWords, fuzzy: fuzzy)
-                }
-            } else {
-                return searchWords.contains { searchWord in
-                    wordMatches(searchWord: searchWord, in: text, textWords: textWords, fuzzy: fuzzy)
-                }
-            }
-        }
-
-        func confirmed(_ candidates: [MessageInChat], limit: Int) throws -> [MessageInChat] {
-            var rows = candidates
-            if hasQuery, !searchWords.isEmpty {
-                rows = rows.filter { matchesWords($0.message.text) }
-            }
-
-            if unanswered {
-                rows = try UnansweredHeuristics.filterUnanswered(
-                    db: db,
-                    rows: rows,
-                    hours: clampedUnansweredHours,
-                    limit: limit,
-                    text: \.message.text,
-                    date: \.message.date,
-                    chatId: \.chatId
-                )
-            }
-            return Array(rows.prefix(limit))
-        }
-
-        func hiddenChatsWithMatch() throws -> Int {
-            func hiddenQuery(columns: String = "DISTINCT c.ROWID") -> (String, [Any]) {
-                filteredHiddenQuery(
-                    query: query,
-                    fromPerson: senderFilter,
-                    inChat: chatFilter,
-                    isGroup: isGroup,
-                    has: has,
-                    since: since,
-                    before: before,
-                    unanswered: unanswered,
-                    terms: searchWords,
-                    matchAll: matchAll,
-                    fuzzy: fuzzy,
-                    columns: columns
-                )
-            }
-            if confirmsInSwift, !unanswered {
-                let (sql, params) = hiddenQuery(columns: "c.ROWID, m.text, m.attributedBody")
-                var matched = Set<Int64>()
-                _ = try db.query(sql, params: params) { row in
-                    let chatId = row.int(0)
-                    guard !matched.contains(chatId) else { return }
-                    let text = MessageTextExtractor.extract(text: row.string(1), attributedBody: row.blob(2))
-                    if matchesWords(text) { matched.insert(chatId) }
-                }
-                return matched.count
-            }
-            let (sql, params) = hiddenQuery()
-            let candidates = try db.query(sql, params: params) { $0.int(0) }
-            guard confirmsInSwift else { return candidates.count }
-            var count = 0
-            for chatId in candidates {
-                var resumeAfter: TimelineCursor?
-                while true {
-                    let page = try fetch(
-                        inChat: chatId, includeFiltered: true, cursor: resumeAfter
-                    )
-                    if try !confirmed(page, limit: 1).isEmpty {
-                        count += 1
-                        break
-                    }
-                    guard page.count >= fetchLimit, let last = page.last?.message, let date = last.date else { break }
-                    resumeAfter = TimelineCursor(date: date, messageId: last.id)
-                }
-            }
-            return count
-        }
-
-        let filteredHidden = try ChatScope(named: chatFilter, includeFiltered: includeFiltered)
-            .filteredHidden(firstPage: cursor == nil, count: hiddenChatsWithMatch)
-
-        // Rows checked in Swift (a query, or unanswered) can fail the check a
-        // page at a time, so keep paging until the page is full, the
-        // messages run out, or the time budget is spent (088 #37: a fuzzy
-        // or many-word search checked 500 rows and answered total 0).
-        let deadline = ContinuousClock.now + scanBudget
-        var resumeAt = cursor.flatMap(TimelineCursor.decode)
-        var rows: [MessageInChat] = []
-        var lastPage: [MessageInChat] = []
-        while true {
-            let page = try fetch(inChat: chatFilter, includeFiltered: includeFiltered, cursor: resumeAt)
-            rows += try confirmed(page, limit: clampedLimit - rows.count)
-            lastPage = page
-            guard confirmsInSwift, rows.count < clampedLimit, page.count >= fetchLimit,
-                  let last = page.last?.message, let date = last.date,
-                  ContinuousClock.now < deadline else { break }
-            resumeAt = TimelineCursor(date: date, messageId: last.id)
-        }
-        let nextCursor = TimelineCursor.next(
-            kept: rows.map(\.message), limit: clampedLimit,
-            fetched: lastPage.map(\.message), fetchLimit: fetchLimit
+        let filters = SearchFilters(
+            words: words, sender: senderFilter, isGroup: isGroup, has: has,
+            since: since.flatMap { AppleTime.parse($0) }, before: before.flatMap { AppleTime.parse($0) },
+            unansweredHours: unanswered ? clampedUnansweredHours : nil
         )
-        // A short page with a cursor means the budget ran out mid-scan.
-        let stop = rows.count < clampedLimit && nextCursor != nil
-            ? SearchScanStop(searchedTo: TimeUtils.formatISO(AppleTime.toDate(lastPage.last?.message.date)))
-            : nil
+        let scope = ChatScope(named: chatFilter, includeFiltered: includeFiltered)
+        let scan = SearchScan(db: db, schema: try db.schema(), filters: filters, sort: sortOrder, pageSize: clampedLimit)
+        let deadline = ContinuousClock.now + scanBudget
+        let (rows, nextCursor, stop) = try scan.results(
+            scope: scope, cursor: cursor.flatMap(TimelineCursor.decode), deadline: deadline
+        )
+        let filteredHidden: Int?
+        var countIncomplete = false
+        do {
+            filteredHidden = try scope.filteredHidden(firstPage: cursor == nil) {
+                try Database.$deadline.withValue(deadline) {
+                    try scan.hiddenChatCount(until: deadline)
+                }
+            }
+        } catch is Database.DeadlineExceeded {
+            filteredHidden = nil
+            countIncomplete = true
+        }
 
-        let jsonString: String
         if responseFormat == .groupedByChat {
-            jsonString = try await buildGroupedResponse(
+            return try await buildGroupedResponse(
                 db: db,
                 rows: rows,
                 query: query,
                 nextCursor: nextCursor,
                 resolver: resolver,
                 filteredHidden: filteredHidden,
-                stop: stop
+                countIncomplete: countIncomplete, stop: stop
             )
         } else {
-            jsonString = try await buildFlatResponse(
+            return try await buildFlatResponse(
                 db: db,
                 rows: rows,
                 query: query,
                 nextCursor: nextCursor,
                 includeContext: includeContext,
+                minimal: minimal,
                 resolver: resolver,
                 filteredHidden: filteredHidden,
-                stop: stop
+                countIncomplete: countIncomplete, stop: stop
             )
         }
-
-        return jsonString
     }
 
 }

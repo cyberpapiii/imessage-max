@@ -29,8 +29,9 @@ actor DualEraStdio {
         }
     }
 
-    func start() async throws {
+    func start(server: Server? = nil) async throws {
         try await base.connect()
+        try await server?.start(transport: legacy)
         let upstream = await base.receive()
         let base = self.base
         let catalog = self.catalog
@@ -62,7 +63,7 @@ actor DualEraStdio {
                                 transport: "stdio",
                                 version: message?.params?["protocolVersion"] as? String ?? "legacy"
                             )
-                            continuation.yield(data)
+                            continuation.yield(message?.legacyPayload(data) ?? data)
                             continue
                         }
                         let call = inFlight.start(message.kind == .request ? message.requestKey : nil) {
@@ -74,6 +75,9 @@ actor DualEraStdio {
                             }
                         }
                     }
+                    // The bridge has disconnected. Stop the SDK before EOF
+                    // to avoid its sleeping error-reply drain on launchd.
+                    if base is SocketTransport { await server?.stop() }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)

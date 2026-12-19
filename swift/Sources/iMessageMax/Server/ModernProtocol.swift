@@ -1,7 +1,5 @@
-// Modern-era (MCP 2026-07-28) dispatcher. The pinned swift-sdk supports only
-// the legacy initialize/session protocol, so this file implements the
-// stateless per-request era, independent of transport. `JSONRPCMessage.era`
-// selects the era, and HTTP header validation stays in HTTPTransport.
+// Keep per-request dispatch independent of the SDK handshake server.
+// The two lanes share a listener, and Plug sends modern headers on legacy requests.
 import Foundation
 import IMessageMaxContract
 import MCP
@@ -28,6 +26,9 @@ enum ModernDispatcher {
             return .accepted
         }
 
+        guard message.version == "2.0", id is String || (id is NSNumber && CFGetTypeID(id as CFTypeRef) != CFBooleanGetTypeID()) else {
+            return error(NSNull(), .invalidRequest, "Expected JSON-RPC 2.0 and a string or numeric id")
+        }
         let meta = message.meta ?? [:]
 
         guard let requestedVersion = meta[ModernMetaKey.protocolVersion] as? String else {
@@ -43,10 +44,14 @@ enum ModernDispatcher {
             )
         }
 
-        guard meta[ModernMetaKey.clientCapabilities] != nil else {
+        guard meta[ModernMetaKey.clientCapabilities] is [String: Any] else {
             return error(id, .invalidParams, "Missing required _meta field \(ModernMetaKey.clientCapabilities)")
         }
 
+        if meta[ModernMetaKey.clientInfo] != nil,
+           message.clientName == nil || message.clientInfo?["version"] as? String == nil {
+            return error(id, .invalidParams, "clientInfo needs a name and version")
+        }
         EraLog.modern(message, transport: transport, version: requestedVersion)
 
         switch method {
@@ -89,7 +94,7 @@ enum ModernDispatcher {
         guard let name = message.toolName else {
             return error(id, .invalidParams, "Missing required parameter: name")
         }
-        guard !message.hasMalformedToolArguments else {
+        guard !message.hasMalformedToolArguments, !(message.params?["arguments"] is NSNull) else {
             return error(id, .invalidParams, "Invalid parameter: arguments must be an object")
         }
 

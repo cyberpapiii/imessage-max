@@ -17,7 +17,6 @@ final class KeepAwake: @unchecked Sendable {
         var held = false
     }
 
-    /// Creates and releases the power assertion. Tests replace it.
     struct Assertions: Sendable {
         var create: @Sendable () -> IOPMAssertionID?
         var release: @Sendable (IOPMAssertionID) -> Void

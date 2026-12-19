@@ -59,7 +59,7 @@ enum DiagnoseTool {
                 name when talking to users.
                 """,
             inputSchema: inputSchema,
-            outputSchema: OutputSchema.object,
+            outputSchema: OutputSchema.diagnose,
             annotations: Tool.Annotations(
                 title: "Diagnose",
                 readOnlyHint: true,

@@ -550,7 +550,7 @@ private func serversWithSlowMethod(
             return min(count, answers.count - 1)
         }
         let (source, delay) = answers[index]
-        await server.withMethodHandler(TestSlowMethod.self) { _ in
+        await server.setHandler(for: TestSlowMethod.self) { _, _ in
             await rendezvous?.arrive()
             try await Task.sleep(for: delay)
             return .init(source: source)

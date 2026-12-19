@@ -38,7 +38,7 @@ final class StructuredContentValueTests: XCTestCase {
         }
     }
 
-    func testDataURLStringsStillBecomeData() throws {
+    func testDataURLStringsMatchTheSDKDecoder() throws {
         try assertMatchesDecoder("{\"v\":\"data:text/plain;base64,aGVsbG8=\"}")
     }
 

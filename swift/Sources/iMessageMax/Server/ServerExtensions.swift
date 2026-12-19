@@ -25,6 +25,15 @@ struct SchemaType {
         }
     }
 
+    static var detail: SchemaType { string(description: "Minimal skips enrichment. Default standard.", enumValues: ["standard", "minimal"]) }
+
+    static func bounded(_ argument: IntArgument) -> SchemaType {
+        SchemaType {
+            .object(["type": "integer", "minimum": .int(argument.range.lowerBound),
+                     "maximum": .int(argument.range.upperBound), "default": .int(argument.defaultValue)])
+        }
+    }
+
     static func integer(description: String) -> SchemaType {
         SchemaType {
             .object([
@@ -57,7 +66,8 @@ struct SchemaType {
 enum InputSchema {
     static func object(
         properties: [String: SchemaType],
-        required: [String] = []
+        required: [String] = [],
+        constraints: [Value] = []
     ) -> Value {
         var propsValue: [String: Value] = [:]
         for (key, schemaType) in properties {
@@ -69,6 +79,7 @@ enum InputSchema {
             "properties": .object(propsValue),
         ]
 
+        if !constraints.isEmpty { schema["allOf"] = .array(constraints) }
         if !required.isEmpty {
             schema["required"] = .array(required.map { .string($0) })
         }
@@ -77,7 +88,49 @@ enum InputSchema {
     }
 }
 
+enum ResponseDetail: String {
+    case standard, minimal
+
+    static func read(_ args: [String: Value]?) throws -> Self {
+        guard let raw = args?["detail"] else { return .standard }
+        guard let name = raw.stringValue, let detail = Self(rawValue: name) else {
+            throw ToolFailure("invalid_detail", "Use standard or minimal for detail")
+        }
+        return detail
+    }
+}
+
 enum OutputSchema {
+    private static func schema(_ fields: [String: String], optional: [String: String] = [:],
+                               choices: [String: [String]] = [:]) -> Value {
+        let properties = fields.merging(optional) { type, _ in type }.mapValues { type -> Value in
+            if type == "array" { return ["type": "array", "items": ["type": "object"]] }
+            return ["type": .string(type)]
+        }
+        let enums = choices.mapValues { Value.object(["type": "string", "enum": .array($0.map(Value.string))]) }
+        return ["type": "object", "required": .array(fields.keys.sorted().map(Value.string)),
+                "properties": .object(properties.merging(enums) { _, choice in choice })]
+    }
+
+    static let history = schema(["chat": "object", "people": "object", "messages": "array",
+                                 "sessions": "array", "more": "boolean"], optional: ["cursor": "string"])
+    static let search = schema(["total": "integer", "more": "boolean"],
+                               optional: ["results": "array", "chats": "array", "cursor": "string",
+                                          "partial": "boolean", "filtered_hidden_incomplete": "boolean"])
+    static let send = schema(["status": "string", "disposition": "string", "retry_safe": "boolean"],
+                             choices: ["status": SendStatus.allCases.map(\.rawValue),
+                                       "disposition": DeliveryDisposition.allCases.map(\.rawValue)])
+    static let diagnose = schema(["version": "string", "process_id": "integer", "status": "string",
+                                  "database": "object", "contacts": "object", "capabilities": "object"])
+
+    static func inbox(wait: Bool) -> Value {
+        var fields = ["messages": "array", "next_rowid": "integer", "has_more": "boolean",
+                      "current_rowid": "integer", "since_rowid": "integer", "stalled": "boolean"]
+        if wait { fields["status"] = "string" }
+        return schema(fields, optional: ["cursor_reset": "boolean"],
+                      choices: wait ? ["status": ["messages", "timeout", "stopping"]] : [:])
+    }
+
     static let object: Value = .object([
         "type": .string("object"),
     ])
@@ -85,21 +138,21 @@ enum OutputSchema {
 
 extension Tool.Content {
     static func plainText(_ text: String) -> Self {
-        .text(text: text, annotations: nil, _meta: nil)
+        .text(text)
     }
 
-    static func plainImage(data: String, mimeType: String) -> Self {
-        .image(data: data, mimeType: mimeType, annotations: nil, _meta: nil)
+    static func plainImage(data: Data, mimeType: String) -> Self {
+        .image(data, mimeType: mimeType)
     }
 }
 
 extension Server {
     func registerToolHandlers(_ catalog: ToolCatalog) async {
-        self.withMethodHandler(ListTools.self) { _ in
+        self.setHandler(for: ListTools.self) { _, _ in
             ListTools.Result(tools: catalog.tools)
         }
 
-        self.withMethodHandler(CallTool.self) { params in
+        self.setHandler(for: CallTool.self) { params, _ in
             switch await ToolCallDispatch.execute(name: params.name, arguments: params.arguments, lane: .legacyStdio, catalog: catalog) {
             case .unknownTool:
                 throw ToolCallDispatch.unknownToolError(params.name)
@@ -117,7 +170,7 @@ extension Server {
     /// The cases follow the same order as `Value.init(from:)`. Booleans come
     /// before numbers, and integers come before doubles. JSONSerialization
     /// flags which kind of number the text held, the same distinction the
-    /// decoder makes by trying `Int` first. Data URLs still become `.data`.
+    /// decoder makes by trying `Int` first. Data URLs remain strings on the wire.
     nonisolated static func structuredValue(from object: Any) -> Value? {
         switch object {
         case is NSNull:
@@ -134,9 +187,6 @@ extension Server {
             }
             return .int(int)
         case let string as String:
-            if Data.isDataURL(string: string), case let (mimeType, data)? = Data.parseDataURL(string) {
-                return .data(mimeType: mimeType, data)
-            }
             return .string(string)
         case let array as [Any]:
             var values: [Value] = []

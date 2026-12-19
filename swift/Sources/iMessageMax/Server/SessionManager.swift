@@ -15,6 +15,7 @@ actor SessionManager {
         let messageContinuation: AsyncThrowingStream<Data, Error>.Continuation
         /// Seconds on `SessionManager.uptime`, not wall-clock time.
         var lastActivity: TimeInterval
+        var users = 0
         var serverTask: Task<Void, Never>?
 
         init(
@@ -91,7 +92,7 @@ actor SessionManager {
     }
 
     func createSession(
-        protocolVersion: String = LegacyProtocol.latest
+        protocolVersion: String = LegacyProtocol.latest, inUse: Bool = false
     ) async -> SessionCreationResult {
         if sessions.count >= maxSessions {
             await reclaimIdleSessions()
@@ -138,9 +139,14 @@ actor SessionManager {
         }
 
         session.serverTask = Task {
-            await server.waitUntilCompleted()
+            do {
+                try await server.waitUntilFinished()
+            } catch {
+                if !Task.isCancelled { Log.warning("Legacy session transport ended unexpectedly") }
+            }
         }
 
+        session.users = inUse ? 1 : 0
         sessions[sessionId] = session
         return .created(session)
     }
@@ -159,19 +165,26 @@ actor SessionManager {
         await responseHandler?(sessionId, data)
     }
 
-    func validate(sessionId: String) async -> Bool {
+    func validate(sessionId: String, acquire: Bool = false) async -> Bool {
         guard let session = sessions[sessionId] else {
             return false
         }
 
         let now = now()
-        if now - session.lastActivity > sessionTimeout {
+        if session.users == 0 && now - session.lastActivity > sessionTimeout {
             await terminateSession(sessionId: sessionId)
             return false
         }
 
+        if acquire { session.users += 1 }
         session.lastActivity = now
         return true
+    }
+
+    func release(_ sessionId: String) {
+        guard let session = sessions[sessionId] else { return }
+        session.users -= 1
+        session.lastActivity = now()
     }
 
     func touch(sessionId: String) {
@@ -200,8 +213,8 @@ actor SessionManager {
         guard let session = sessions.removeValue(forKey: sessionId) else { return }
 
         session.serverTask?.cancel()
-        session.messageContinuation.finish()
-
+        // Explicit stop precedes EOF. SDK 1.0 otherwise races pending
+        // error replies against its own sleeping drain timer.
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await session.server.stop() }
             group.addTask { await AsyncTimeout.sleep(.seconds(2)) }
@@ -209,6 +222,7 @@ actor SessionManager {
             group.cancelAll()
         }
 
+        session.messageContinuation.finish()
         await sessionTerminationHandler?(sessionId)
     }
 
@@ -233,12 +247,13 @@ actor SessionManager {
     private func reclaimIdleSessions() async {
         let now = now()
         let idleIds = sessions.filter { _, session in
-            now - session.lastActivity > reclaimableIdle
+            session.users == 0 && now - session.lastActivity > reclaimableIdle
         }.map(\.key)
         guard !idleIds.isEmpty else { return }
 
         Log.info("Session cap of \(maxSessions) reached: closing \(idleIds.count) sessions idle over \(Int(reclaimableIdle)) s")
         for id in idleIds {
+            guard let session = sessions[id], session.users == 0, now - session.lastActivity > reclaimableIdle else { continue }
             await terminateSession(sessionId: id)
         }
     }
@@ -246,16 +261,17 @@ actor SessionManager {
     /// The session that has gone longest without a request. Ties go to the
     /// lower id so the choice is stable.
     private func leastRecentlyActive() -> MCPSessionState? {
-        sessions.values.min { ($0.lastActivity, $0.id) < ($1.lastActivity, $1.id) }
+        sessions.values.filter { $0.users == 0 }.min { ($0.lastActivity, $0.id) < ($1.lastActivity, $1.id) }
     }
 
     func cleanupExpiredSessions() async {
         let now = now()
         let expiredIds = sessions.filter { _, session in
-            now - session.lastActivity > sessionTimeout
+            session.users == 0 && now - session.lastActivity > sessionTimeout
         }.map(\.key)
 
         for id in expiredIds {
+            guard let session = sessions[id], session.users == 0, now - session.lastActivity > sessionTimeout else { continue }
             await terminateSession(sessionId: id)
         }
     }

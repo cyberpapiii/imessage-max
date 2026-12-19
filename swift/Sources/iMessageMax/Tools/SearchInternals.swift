@@ -1,182 +1,16 @@
 import Foundation
 
 extension SearchTool {
-    enum Chats {
-        case listed(ChatScope)
-        case hiddenMembership(inChat: Int64?)
-    }
-
-    static func applySearchFilters(
-        to builder: QueryBuilder,
-        query: String?,
-        fromPerson: SenderFilter?,
-        chats: Chats,
-        isGroup: Bool?,
-        has: String?,
-        since: String?,
-        before: String?,
-        cursor: TimelineCursor?,
-        sort: SearchSort,
-        unanswered: Bool,
-        terms: [String],
-        matchAll: Bool,
-        fuzzy: Bool
-    ) {
-        switch chats {
-        case .listed(let scope):
-            scope.read(builder)
-            builder
-                .leftJoin(MessageRecord.senderJoin)
-                .where(SQLFragments.notReaction())
-        case .hiddenMembership(let inChat):
-            // CROSS JOIN fixes SQLite's loop order. It visits the chats the
-            // predicate selects first, then only their messages by rowid.
-            builder
-                .from("""
-                    chat c
-                    CROSS JOIN chat_message_join cmj ON cmj.chat_id = c.ROWID
-                    CROSS JOIN message m ON m.ROWID = cmj.message_id
-                    """)
-                .leftJoin(MessageRecord.senderJoin)
-                .where(SQLFragments.notReaction())
-                .where(SQLFragments.hiddenChat())
-            if let inChat {
-                builder.where("c.ROWID = ?", inChat)
-            }
-        }
-
-        if let query, !query.isEmpty {
-            let prefilterCap = 8
-            if fuzzy || terms.isEmpty || (!matchAll && terms.count > prefilterCap) {
-                builder.where("(m.text IS NOT NULL OR m.attributedBody IS NOT NULL)")
-            } else {
-                let matches = terms.prefix(prefilterCap).map { SQLFragments.textMayContain($0) }
-                let joiner = matchAll ? " AND " : " OR "
-                builder.where(
-                    "(\(matches.map(\.sql).joined(separator: joiner)))",
-                    params: matches.flatMap(\.bindings)
-                )
-            }
-        }
-
-        if let sinceStr = since, let sinceTs = AppleTime.parse(sinceStr) {
-            builder.where("m.date >= ?", sinceTs)
-        }
-
-        if let beforeStr = before, let beforeTs = AppleTime.parse(beforeStr) {
-            builder.where("m.date <= ?", beforeTs)
-        }
-
-        if let cursor {
-            let after = cursor.predicate(descending: sort == .recentFirst)
-            builder.where(after.sql, params: after.params)
-        }
-
-        if let sender = unanswered ? .me : fromPerson {
-            builder.where(sender)
-        }
-
-        if let isGroup {
-            builder.where(isGroup ? SQLFragments.isGroup() : SQLFragments.isDirect())
-        }
-
-        if let has = SQLFragments.has(has) {
-            builder.where(has)
-        }
-    }
-
-    static func buildQuery(
-        query: String?,
-        fromPerson: SenderFilter?,
-        inChat: Int64?,
-        isGroup: Bool?,
-        has: String?,
-        since: String?,
-        before: String?,
-        cursor: TimelineCursor?,
-        limit: Int,
-        sort: SearchSort,
-        unanswered: Bool,
-        terms: [String] = [],
-        matchAll: Bool = false,
-        fuzzy: Bool = false,
-        includeFiltered: Bool = false,
-        schema: SchemaCapabilities = .assumed
-    ) -> (String, [Any]) {
-        let builder = QueryBuilder()
-            .selectMessages(schema, MessageInChat.chatColumns)
-        applySearchFilters(
-            to: builder,
-            query: query,
-            fromPerson: fromPerson,
-            chats: .listed(ChatScope(named: inChat, includeFiltered: includeFiltered)),
-            isGroup: isGroup,
-            has: has,
-            since: since,
-            before: before,
-            cursor: cursor,
-            sort: sort,
-            unanswered: unanswered,
-            terms: terms,
-            matchAll: matchAll,
-            fuzzy: fuzzy
-        )
-        builder.leftJoin(MessageRecord.otherHandleJoin)
-
-        if sort == .oldestFirst {
-            builder.orderBy("m.date ASC", "m.ROWID ASC")
-        } else {
-            builder.orderBy("m.date DESC", "m.ROWID DESC")
-        }
-
-        builder.limit(limit)
-
-        return builder.build()
-    }
-
-    static func filteredHiddenQuery(
-        query: String?,
-        fromPerson: SenderFilter?,
-        inChat: Int64?,
-        isGroup: Bool?,
-        has: String?,
-        since: String?,
-        before: String?,
-        unanswered: Bool,
-        terms: [String],
-        matchAll: Bool,
-        fuzzy: Bool,
-        columns: String = "DISTINCT c.ROWID"
-    ) -> (String, [Any]) {
-        let builder = QueryBuilder()
-            .select(columns)
-        applySearchFilters(
-            to: builder,
-            query: query,
-            fromPerson: fromPerson,
-            chats: .hiddenMembership(inChat: inChat),
-            isGroup: isGroup,
-            has: has,
-            since: since,
-            before: before,
-            cursor: nil,
-            sort: .recentFirst,
-            unanswered: unanswered,
-            terms: terms,
-            matchAll: matchAll,
-            fuzzy: fuzzy
-        )
-        return builder.build()
-    }
-
     static func buildFlatResponse(
         db: Database,
         rows: [MessageInChat],
         query: String?,
         nextCursor: String?,
         includeContext: Bool,
+        minimal: Bool = false,
         resolver: ContactResolver,
         filteredHidden: Int?,
+        countIncomplete: Bool = false,
         stop: SearchScanStop? = nil
     ) async throws -> String {
         var results: [SearchResult] = []
@@ -188,7 +22,7 @@ extension SearchTool {
         }
 
         let records = rows.map(\.message) + windows.values.flatMap { $0.before + $0.after }
-        let annotations = try MessageAnnotations.load(for: records, include: [.reactions, .replies], db: db)
+        let annotations = minimal ? .none : try MessageAnnotations.load(for: records, include: [.reactions, .replies], db: db)
         let renderer = MessageRenderer(
             annotations: annotations,
             labels: await SenderLabels.displayNames(
@@ -207,7 +41,7 @@ extension SearchTool {
                 chat: chatByID[searchRow.chatId],
                 from: message.from,
                 excerpt: makeExcerpt(text: message.text, query: query),
-                ago: message.ago,
+                ago: minimal ? nil : message.ago,
                 ts: message.ts,
                 contextBefore: nil,
                 contextAfter: nil,
@@ -232,6 +66,7 @@ extension SearchTool {
             more: nextCursor != nil,
             cursor: nextCursor,
             filteredHidden: filteredHidden,
+            countIncomplete: countIncomplete ? true : nil,
             partial: stop.map { _ in true },
             searchedTo: stop?.searchedTo
         )
@@ -245,6 +80,7 @@ extension SearchTool {
         nextCursor: String?,
         resolver: ContactResolver,
         filteredHidden: Int?,
+        countIncomplete: Bool = false,
         stop: SearchScanStop? = nil
     ) async throws -> String {
         let page = try await ChatPage.build(
@@ -294,6 +130,7 @@ extension SearchTool {
             more: nextCursor != nil,
             cursor: nextCursor,
             filteredHidden: filteredHidden,
+            countIncomplete: countIncomplete ? true : nil,
             partial: stop.map { _ in true },
             searchedTo: stop?.searchedTo
         )
@@ -331,55 +168,4 @@ extension SearchTool {
         let suffix = start + excerpt.count < normalized.count ? "..." : ""
         return withWindowPrefix(prefix + excerpt + suffix)
     }
-
-    static func wordMatches(searchWord: String, in text: String, textWords: [String], fuzzy: Bool) -> Bool {
-        if text.contains(searchWord) {
-            return true
-        }
-
-        if fuzzy {
-            let maxDistance = searchWord.count <= 4 ? 1 : 2
-
-            for textWord in textWords {
-                if abs(textWord.count - searchWord.count) > maxDistance {
-                    continue
-                }
-                if levenshteinDistance(searchWord, textWord) <= maxDistance {
-                    return true
-                }
-            }
-        }
-
-        return false
-    }
-
-    static func levenshteinDistance(_ s1: String, _ s2: String) -> Int {
-        let m = s1.count
-        let n = s2.count
-
-        if m == 0 { return n }
-        if n == 0 { return m }
-
-        let chars1 = Array(s1)
-        let chars2 = Array(s2)
-
-        var prevRow = Array(0...n)
-        var currRow = Array(repeating: 0, count: n + 1)
-
-        for i in 1...m {
-            currRow[0] = i
-            for j in 1...n {
-                let cost = chars1[i - 1] == chars2[j - 1] ? 0 : 1
-                currRow[j] = min(
-                    prevRow[j] + 1,
-                    currRow[j - 1] + 1,
-                    prevRow[j - 1] + cost
-                )
-            }
-            swap(&prevRow, &currRow)
-        }
-
-        return prevRow[n]
-    }
-
 }

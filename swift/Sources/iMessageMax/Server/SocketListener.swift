@@ -407,7 +407,7 @@ struct LogThrottle: Sendable {
 ///   session stops reading, and the peer's writes back up in the kernel.
 /// - `send` queues the bytes on the channel and returns. A peer that
 ///   leaves more than `maxUnsentBytes` unread is disconnected.
-/// - A line over LineFramer.maxMessageBytes disconnects the peer.
+/// - A line over JSONRPCMessage.maxRequestBytes disconnects the peer.
 /// - `disconnect` keeps flushing queued writes while the peer keeps
 ///   taking bytes: it closes once `flushTimeout` passes with no progress,
 ///   or `maxFlushDuration` after it began, so a peer that stops reading,
@@ -526,7 +526,7 @@ actor SocketTransport: Transport {
     /// ENOTCONN once disconnect or abort has run, and ENOBUFS when this
     /// send would leave more than `maxUnsentBytes` unwritten, after
     /// aborting the connection.
-    nonisolated func send(_ data: Data) async throws {
+    nonisolated func send(_ data: Data, options: TransportSendOptions) async throws {
         var bytes = data
         bytes.append(0x0A)
         let size = bytes.count
@@ -626,7 +626,7 @@ actor SocketTransport: Transport {
         case .success(nil):
             break
         case .failure(let error):
-            Log.warning("socket message over \(LineFramer.maxMessageBytes) bytes; closing the connection")
+            Log.warning("socket message over \(JSONRPCMessage.maxRequestBytes) bytes; closing the connection")
             finishReading(.failed(MCPError.transportError(error)))
             abort()
         }
@@ -704,24 +704,18 @@ actor SocketTransport: Transport {
     }
 }
 
-/// Splits a byte stream into messages at "\n". Pure, so tests cover partial
-/// lines, empty lines and the size cap without a socket.
 struct LineFramer: Sendable {
-    /// The same cap the HTTP lane puts on one request body.
-    static let maxMessageBytes = HTTPRequestParsing.maxRequestBodyBytes
-
     struct Oversized: Error {}
 
     private var pending = Data()
 
-    /// Returns every complete, non-empty line in order. Throws when the
-    /// unterminated tail grows past the cap.
     mutating func append(_ bytes: some Sequence<UInt8>) throws(Oversized) -> [Data] {
         var scan = pending.count
         pending.append(contentsOf: bytes)
         var lines: [Data] = []
         var start = 0
         while let newline = pending[scan...].firstIndex(of: 0x0A) {
+            guard newline - start <= JSONRPCMessage.maxRequestBytes else { throw Oversized() }
             if newline > start {
                 lines.append(pending.subdata(in: start..<newline))
             }
@@ -731,7 +725,7 @@ struct LineFramer: Sendable {
         if start > 0 {
             pending.removeSubrange(0..<start)
         }
-        guard pending.count <= Self.maxMessageBytes else { throw Oversized() }
+        guard pending.count <= JSONRPCMessage.maxRequestBytes else { throw Oversized() }
         return lines
     }
 }

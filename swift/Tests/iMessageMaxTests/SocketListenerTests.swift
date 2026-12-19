@@ -10,15 +10,7 @@ final class SocketListenerTests: XCTestCase {
     private var listeners: [SocketListener] = []
     private var clients: [Int32] = []
 
-    private let echo: SocketListener.Serve = { transport in
-        do {
-            try await transport.connect()
-            for try await message in await transport.receive() {
-                try await transport.send(message)
-            }
-        } catch {}
-        await transport.disconnect()
-    }
+    private let echo = socketEcho
 
     override func setUpWithError() throws {
         folder = try makeShortTempFolder()
@@ -201,7 +193,7 @@ final class SocketListenerTests: XCTestCase {
         let reader = try client()
         let fd = reader.fd
         Thread.detachNewThread {
-            _ = writeUntilError(fd, Array(repeating: 0x61, count: LineFramer.maxMessageBytes + 1))
+            _ = writeUntilError(fd, Array(repeating: 0x61, count: JSONRPCMessage.maxRequestBytes + 1))
         }
 
         XCTAssertNil(try reader.nextLine(), "the peer reads EOF")
@@ -492,14 +484,20 @@ final class LineFramerTests: XCTestCase {
 
     func testUnterminatedTailOverTheCapThrows() {
         var framer = LineFramer()
-        let oversized = [UInt8](repeating: 0x61, count: LineFramer.maxMessageBytes + 1)
+        let oversized = [UInt8](repeating: 0x61, count: JSONRPCMessage.maxRequestBytes + 1)
         XCTAssertThrowsError(try framer.append(oversized))
+    }
+
+    func testTerminatorDoesNotExemptTheLastChunkFromTheLimit() throws {
+        var framer = LineFramer()
+        _ = try framer.append(Data(repeating: 0x61, count: JSONRPCMessage.maxRequestBytes))
+        XCTAssertThrowsError(try framer.append([0x61, 0x0A]))
     }
 
     func testMessageAtTheCapIsAccepted() throws {
         var framer = LineFramer()
-        let atCap = [UInt8](repeating: 0x61, count: LineFramer.maxMessageBytes)
+        let atCap = [UInt8](repeating: 0x61, count: JSONRPCMessage.maxRequestBytes)
         XCTAssertEqual(try framer.append(atCap), [])
-        XCTAssertEqual(try framer.append([0x0A]).first?.count, LineFramer.maxMessageBytes)
+        XCTAssertEqual(try framer.append([0x0A]).first?.count, JSONRPCMessage.maxRequestBytes)
     }
 }

@@ -68,19 +68,8 @@ final class SearchToolTests: XCTestCase {
             CREATE INDEX cmj_message ON chat_message_join(message_id);
             CREATE INDEX message_date ON message(date);
             """)
-        let (sql, params) = SearchTool.filteredHiddenQuery(
-            query: "zebra",
-            fromPerson: nil,
-            inChat: nil,
-            isGroup: nil,
-            has: nil,
-            since: nil,
-            before: nil,
-            unanswered: false,
-            terms: ["zebra"],
-            matchAll: false,
-            fuzzy: false
-        )
+        let filters = SearchFilters(words: SearchWords("zebra", matchAll: false, fuzzy: false))
+        let (sql, params) = filters.hidden().select("c.ROWID, m.text, m.attributedBody").build()
         let plan = try fixture.database().query("EXPLAIN QUERY PLAN " + sql, params: params) { row in
             row.string(3) ?? ""
         }

@@ -10,18 +10,6 @@ final class MessageWatcher: @unchecked Sendable {
         var late = false
     }
 
-    struct FileIdentity: Equatable {
-        let device: UInt64
-        let inode: UInt64
-
-        init?(path: String) {
-            var st = stat()
-            guard stat(path, &st) == 0 else { return nil }
-            self.device = UInt64(bitPattern: Int64(st.st_dev))
-            self.inode = UInt64(st.st_ino)
-        }
-    }
-
     private let databasePath: String
     private let debounce: DispatchTimeInterval
     private let fallbackInterval: DispatchTimeInterval
@@ -29,9 +17,11 @@ final class MessageWatcher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "imessage-max.watcher")
 
     private var sources: [String: DispatchSourceFileSystemObject] = [:]
-    private var identities: [String: FileIdentity?] = [:]
+    private var identities: [String: DatabaseFileIdentity?] = [:]
     private var debounceTimer: DispatchSourceTimer?
     private var fallbackTimer: DispatchSourceTimer?
+    private var lastIdentity: DatabaseFileIdentity?
+    private let onReset: @Sendable (Int64) -> Void
     private var lastMax: Int64?
     private var pollFailing = false
     private var running = false
@@ -45,11 +35,13 @@ final class MessageWatcher: @unchecked Sendable {
         databasePath: String,
         debounce: DispatchTimeInterval = .milliseconds(250),
         fallbackInterval: DispatchTimeInterval = .seconds(5),
+        onReset: @escaping @Sendable (Int64) -> Void = { _ in },
         onNewRows: @escaping @Sendable (NewRows) -> Void
     ) {
         self.databasePath = databasePath
         self.debounce = debounce
         self.fallbackInterval = fallbackInterval
+        self.onReset = onReset
         self.onNewRows = onNewRows
     }
 
@@ -98,7 +90,7 @@ final class MessageWatcher: @unchecked Sendable {
 
     private func refreshFileSources() {
         for filePath in watchedPaths {
-            let identity = FileIdentity(path: filePath)
+            let identity = DatabaseFileIdentity(path: filePath)
             if identities[filePath] != nil, identities[filePath]! == identity { continue }
             sources[filePath]?.cancel()
             sources[filePath] = identity.flatMap { _ in makeSource(path: filePath) }
@@ -161,8 +153,16 @@ final class MessageWatcher: @unchecked Sendable {
             pollFailing = false
             Log.info("MessageWatcher reading chat.db again")
         }
+        let identity = DatabaseFileIdentity(path: databasePath)
+        let replaced = lastIdentity != nil && identity != nil && identity != lastIdentity
+        lastIdentity = identity
         guard let previous = lastMax else {
             lastMax = maxRowid
+            return
+        }
+        if replaced || maxRowid < previous {
+            lastMax = maxRowid
+            onReset(maxRowid)
             return
         }
         guard maxRowid != previous else { return }

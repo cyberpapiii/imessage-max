@@ -70,15 +70,7 @@ enum SharedMessages {
                     sharedSummary: SummaryPreviewFormatter.sharedSummary(for: attachmentTypes),
                     ts: TimeUtils.formatISO(date),
                     ago: TimeUtils.formatCompactRelative(date),
-                    attachments: attachments.map { attachment in
-                        SharedAttachmentSummary(
-                            id: AttachmentIdentifier.format(attachment.id),
-                            type: attachment.type.rawValue,
-                            name: attachment.name,
-                            available: attachment.available,
-                            sizeHuman: attachment.sizeHuman
-                        )
-                    }
+                    attachments: attachments
                 )
             )
         }
@@ -145,24 +137,12 @@ enum SharedMessages {
             query.where(sender)
         }
 
-        if let since, let sinceTs = AppleTime.parse(since) {
-            query.where("m.date >= ?", sinceTs)
-        }
-
-        if let before, let beforeTs = AppleTime.parse(before) {
-            query.where("m.date <= ?", beforeTs)
-        }
-
-        if let cursor {
-            let after = cursor.predicate(descending: sort == .recentFirst)
-            query.where(after.sql, params: after.params)
-        }
-
+        query.dates(since: since.flatMap { AppleTime.parse($0) }, before: before.flatMap { AppleTime.parse($0) })
         switch sort {
         case .recentFirst:
-            query.orderBy("m.date DESC", "m.ROWID DESC")
+            query.timeline(.recentFirst, after: cursor)
         case .oldestFirst:
-            query.orderBy("m.date ASC", "m.ROWID ASC")
+            query.timeline(.oldestFirst, after: cursor)
         case .largestFirst:
             query.orderBy("max_attachment_size DESC", "m.date DESC", "m.ROWID DESC")
         }
@@ -171,23 +151,19 @@ enum SharedMessages {
         return query.build()
     }
 
-    typealias AttachmentSummary = (
-        id: Int64, type: AttachmentType, name: String?, available: Bool, sizeHuman: String?
-    )
-
-    static func attachments(
+    private static func attachments(
         db: Database,
         messageIds: [Int64],
         typeFilter: String?,
         allowedRoots: [String] = AttachmentPathPolicy.defaultRoots
-    ) throws -> [Int64: [AttachmentSummary]] {
+    ) throws -> [Int64: [SharedAttachmentSummary]] {
         try MessageAnnotations.attachmentsByMessage(db: db, messageIds: messageIds, ofType: typeFilter)
             .mapValues { attachments in
                 attachments.map { attachment in
                     let path = attachment.filename
                     let validatedPath = path.flatMap { AttachmentPathPolicy.validatedPath($0, allowedRoots: allowedRoots) }
-                    return (
-                        id: attachment.id,
+                    return SharedAttachmentSummary(
+                        id: AttachmentIdentifier.format(attachment.id),
                         type: AttachmentType.from(mimeType: attachment.mimeType, uti: attachment.uti),
                         name: path.map { ($0 as NSString).lastPathComponent },
                         available: validatedPath.map { FileManager.default.fileExists(atPath: $0) } ?? false,

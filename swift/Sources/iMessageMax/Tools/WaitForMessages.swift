@@ -51,19 +51,9 @@ struct WaitForMessagesTool: Sendable {
         return ToolDefinition(
             name: "wait_for_messages",
             description: """
-                Wait for new messages, then return them. Use it to wait for a reply ("tell me when Sam replies") \
-                in one call instead of polling get_messages_since. It returns as soon as at least one new message \
-                matches the filters, or when timeout seconds pass with none (status "timeout"). By default only \
-                messages from other people count; pass include_from_me: true to count my own too. Reactions and \
-                old history that syncs in late do not count.
-                The response has the same shape as get_messages_since, plus status. To keep waiting, call again \
-                with since_rowid set to the returned next_rowid: nothing that arrived in between is missed. Omit \
-                since_rowid to wait for messages after this call starts. status "stopping" means the server is \
-                restarting or quitting; call again with next_rowid.
-
-                Examples:
-                - wait_for_messages(from_person: "Sam"): the next message Sam sends, in any chat
-                - wait_for_messages(chat_id: "chat123", since_rowid: 234000): anything new in that chat after the cursor
+                Wait for a reply without polling. Omit since_rowid to start now. Excludes reactions, late history
+                and your own sends unless include_from_me is true. Returns a get_messages_since page plus status.
+                On timeout, stopping or cursor_reset resume with next_rowid.
                 """,
             inputSchema: InputSchema.object(
                 properties: [
@@ -73,10 +63,10 @@ struct WaitForMessagesTool: Sendable {
                     "include_from_me": .boolean(description: "Also count messages I send (default false)"),
                     "include_filtered": .boolean(description: "Include chats Messages.app has filtered as junk or unknown senders (default false)"),
                     "timeout": .integer(description: "Seconds to wait (\(timeout.defaultAndMax))"),
-                    "limit": .integer(description: "Maximum messages to return (\(GetMessagesSinceTool.limit.defaultAndMax))"),
+                    "limit": .bounded(GetMessagesSinceTool.limit),
                 ]
             ),
-            outputSchema: OutputSchema.object,
+            outputSchema: OutputSchema.inbox(wait: true),
             annotations: .init(
                 title: "Wait for Messages",
                 readOnlyHint: true,
@@ -106,6 +96,7 @@ struct WaitForMessagesTool: Sendable {
             case nil: !(args["include_from_me"]?.boolValue ?? false)
             }
         let deadline = ContinuousClock.now + .seconds(Self.timeout.read(args))
+        let generation = arrivals.generation
         let start: Int
         if let rowid = args["since_rowid"]?.intValue, rowid >= 0 {
             start = rowid
@@ -124,13 +115,21 @@ struct WaitForMessagesTool: Sendable {
         var draining = false
         while true {
             let page = try await since.read(query)
+            if arrivals.generation != generation || page.cursorReset == true {
+                let reset = GetMessagesSinceResponse(
+                    sinceRowid: start, messages: [], nextRowid: page.currentRowid, hasMore: false,
+                    currentRowid: page.currentRowid, stalled: false, filteredHidden: 0, cursorReset: true
+                )
+                return Self.response(.timeout, reset, since: start)
+            }
             if !page.messages.isEmpty { return Self.response(.messages, page, since: start) }
             if draining { return Self.response(.stopping, page, since: start) }
             let remaining = deadline - ContinuousClock.now
             if remaining <= .zero { return Self.response(.timeout, page, since: start) }
             query.sinceRowid = page.nextRowid
             let wait = page.stalled ? min(remaining, Self.stalledRecheck) : remaining
-            switch await arrivals.wait(above: Int64(page.currentRowid), timeout: wait) {
+            Database.currentCall?.releaseReader()
+            switch await arrivals.wait(above: Int64(page.currentRowid), timeout: wait, generation: generation) {
             case .arrived, .deadline:
                 continue
             case .draining:

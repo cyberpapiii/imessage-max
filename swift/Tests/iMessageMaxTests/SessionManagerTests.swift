@@ -5,6 +5,17 @@ import Synchronization
 
 final class SessionManagerTests: XCTestCase {
 
+    func testBusySessionSurvivesCapacityPressure() async throws {
+        let manager = SessionManager(catalog: makeTestCatalog(), configuration: .init(maxSessions: 1))
+        guard case .created(let session) = await manager.createSession(inUse: true) else { return XCTFail() }
+        guard case .atCapacity = await manager.createSession() else { return XCTFail("Evicted active work") }
+        let valid = await manager.validate(sessionId: session.id)
+        XCTAssertTrue(valid)
+        await manager.release(session.id)
+        guard case .created(let next) = await manager.createSession() else { return XCTFail() }
+        await manager.terminateSession(sessionId: next.id)
+    }
+
     func testConcurrentCreatesNeverExceedTheCap() async throws {
         let manager = SessionManager(
             catalog: makeTestCatalog(),
@@ -106,8 +117,7 @@ final class SessionManagerTests: XCTestCase {
         do {
             try await session.server.notify(
                 Message<InitializedNotification>(
-                    method: InitializedNotification.name,
-                    params: Empty()
+                    Empty()
                 )
             )
             XCTFail("Server.stop() should drop the transport so notify fails")
@@ -180,8 +190,7 @@ final class SessionManagerTests: XCTestCase {
 
         let delivered = await manager.notifyAllSessions(
             Message<NewMessagesNotification>(
-                method: NewMessagesNotification.name,
-                params: .init(max_rowid: 42)
+                .init(max_rowid: 42)
             )
         )
         XCTAssertEqual(delivered, 2)

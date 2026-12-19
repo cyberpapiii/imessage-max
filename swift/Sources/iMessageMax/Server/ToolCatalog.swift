@@ -12,14 +12,14 @@ struct ToolDefinition: Sendable {
         description: String,
         inputSchema: Value,
         outputSchema: Value? = nil,
-        annotations: Tool.Annotations = nil,
+        annotations: Tool.Annotations = .init(),
         handler: @escaping ToolHandler
     ) {
         self.tool = Tool(
             name: name,
-            title: annotations.title,
             description: description,
             inputSchema: inputSchema,
+            title: annotations.title,
             annotations: annotations,
             outputSchema: outputSchema,
             icons: IconMetadata.toolIcons
@@ -53,7 +53,8 @@ final class ToolCatalog: @unchecked Sendable {
         liveInbox: @escaping @Sendable () -> Bool = { false },
         http: @escaping HTTPEndpointProbe = { nil },
         keepAwake: KeepAwake? = nil,
-        arrivals: MessageArrivals = MessageArrivals()
+        arrivals: MessageArrivals = MessageArrivals(),
+        reservations: SendReservations? = nil
     ) {
         self.init([
             FindChatTool.definition(db: database, resolver: resolver),
@@ -63,13 +64,14 @@ final class ToolCatalog: @unchecked Sendable {
             GetActiveConversations.definition(db: database, resolver: resolver),
             GetMessagesTool.definition(db: database, resolver: resolver),
             GetMessagesSinceTool.definition(db: database, resolver: resolver),
+            ChangeFeed.definition(db: database),
             WaitForMessagesTool.definition(db: database, resolver: resolver, arrivals: arrivals),
             GetContext.definition(db: database, resolver: resolver),
             SearchTool.definition(db: database, resolver: resolver),
             GetUnread.definition(db: database, resolver: resolver),
             ListAttachments.definition(db: database, resolver: resolver),
             GetAttachment.definition(db: database, resolver: resolver),
-            SendTool.definition(db: database, resolver: resolver, access: access),
+            SendTool.definition(db: database, resolver: resolver, access: access, reservations: reservations),
             DiagnoseTool.definition(
                 db: database, resolver: resolver, access: access, liveInbox: liveInbox, http: http, keepAwake: keepAwake),
         ])

@@ -18,7 +18,7 @@ enum DocumentText {
         let pages: Int?
     }
 
-    /// Plain and rich files are read whole, so a larger one is refused.
+    /// Bound document input and accumulated PDF text.
     static let maxReadBytes = 32 * 1024 * 1024
 
     /// Messages records a UTI for most attachments; the file extension covers the rest.
@@ -47,6 +47,8 @@ enum DocumentText {
 
     static func extract(path: String, format: Format) throws -> Extracted {
         let url = URL(fileURLWithPath: path)
+        try Task.checkCancellation()
+        try checkSize(url)
         switch format {
         case .pdf:
             guard let document = PDFDocument(url: url) else {
@@ -55,21 +57,32 @@ enum DocumentText {
             guard !document.isLocked else {
                 throw ToolFailure("processing_failed", "The PDF is password protected")
             }
-            let pages = (0..<document.pageCount).map { document.page(at: $0)?.string ?? "" }
-            let text = pages.count == 1
-                ? pages[0]
-                : pages.enumerated().map { "[page \($0.offset + 1)]\n\($0.element)" }.joined(separator: "\n\n")
-            let hasText = pages.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            guard document.pageCount <= 2_000 else {
+                throw ToolFailure("processing_failed", "Split the PDF into documents of at most 2000 pages")
+            }
+            var text = ""
+            var hasText = false
+            var remaining = maxReadBytes
+            for index in 0..<document.pageCount {
+                try Task.checkCancellation()
+                let page = autoreleasepool { document.page(at: index)?.string ?? "" }
+                let prefix = document.pageCount == 1 ? "" : (index == 0 ? "" : "\n\n") + "[page \(index + 1)]\n"
+                remaining -= prefix.utf8.count + page.utf8.count
+                guard remaining >= 0 else {
+                    throw ToolFailure("processing_failed", "Extracted PDF text exceeds 32 MiB")
+                }
+                hasText = hasText || page.contains { !$0.isWhitespace }
+                text += prefix
+                text += page
+            }
             return Extracted(text: hasText ? text : "", pages: document.pageCount)
 
         case .plain:
-            try checkSize(url)
             var encoding = String.Encoding.utf8
             let text = try (try? String(contentsOf: url, usedEncoding: &encoding)) ?? String(decoding: Data(contentsOf: url), as: UTF8.self)
             return Extracted(text: text, pages: nil)
 
         case .rich(let documentType):
-            try checkSize(url)
             do {
                 let string = try NSAttributedString(url: url, options: [.documentType: documentType], documentAttributes: nil)
                 return Extracted(text: string.string, pages: nil)

@@ -9,6 +9,54 @@ final class ModernDispatcherTests: XCTestCase {
     private var definitions: [ToolDefinition] = []
     private var catalog: ToolCatalog { ToolCatalog(definitions) }
 
+    func testNativeStatelessServerMatchesDiscoveryAndToolPayloads() async throws {
+        registerFakeTool(named: "example") { _ in [.plainText(#"{"ok":true}"#)] }
+        let native = Server(info: Version.serverInfo, instructions: Version.instructions,
+                            capabilities: Version.serverCapabilities,
+                            configuration: .init(protocolVersions: MCP.Version.stateless))
+        await native.registerToolHandlers(catalog)
+        let (stream, input) = AsyncThrowingStream<Data, Error>.makeStream()
+        let output = Mutex<[Data]>([])
+        let transport = LegacyLaneTransport(inbound: stream) { reply in output.withLock { $0.append(reply) } }
+        try await native.start(transport: transport)
+        defer { input.finish() }
+        let probes: [(Data, [String])] = [
+            (discoverPayload(), ["supportedVersions", "instructions"]),
+            (modernRequest(method: "tools/list"), ["tools"]),
+            (modernRequest(method: "tools/call", extraParams: ["name": "example", "arguments": [:]]),
+             ["content", "structuredContent"])
+        ]
+        for (request, fields) in probes {
+            input.yield(request)
+            let received = await eventually { output.withLock { !$0.isEmpty } }
+            guard received else { XCTFail("SDK did not answer"); break }
+            let data = output.withLock { $0.removeFirst() }
+            let raw = try json(data)
+            let actual = try XCTUnwrap(raw["result"] as? [String: Any], "\(raw["error"] ?? "missing result")")
+            let expected = try result(from: await dispatch(request))
+            for key in fields {
+                let value = try XCTUnwrap(expected[key] as? NSObject)
+                XCTAssertEqual(value, actual[key] as? NSObject, key)
+            }
+        }
+        await native.stop()
+    }
+
+    func testMalformedModernEnvelopes() async throws {
+        for id: Any in [true, NSNull(), ["invalid"]] {
+            var payload = try json(discoverPayload())
+            payload["id"] = id
+            let reply = await dispatch(try payloadData(payload))
+            XCTAssertEqual(try error(from: reply)["code"] as? Int, -32600)
+        }
+        var payload = try json(discoverPayload())
+        var meta = modernMeta()
+        meta[ModernMetaKey.clientCapabilities] = "tools"
+        payload["params"] = ["_meta": meta]
+        let reply = await dispatch(try payloadData(payload))
+        XCTAssertEqual(try error(from: reply)["code"] as? Int, -32602)
+    }
+
     func testModernMessageDetection() throws {
         XCTAssertTrue(isModern(try json(discoverPayload())))
         XCTAssertTrue(

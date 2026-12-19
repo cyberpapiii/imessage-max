@@ -155,25 +155,18 @@ final class DualEraStdioTests: XCTestCase {
 
     func testInitializeWithModernMetaStaysLegacy() async throws {
         let base = FakeBaseTransport()
-        let dual = DualEraStdio(base: base, catalog: catalog)
-        try await dual.start()
-
-        let downstream = await dual.legacy.receive()
-        var iterator = downstream.makeAsyncIterator()
-
-        let initializeWithModernMeta = Data(modernBody(method: "initialize", params: #""protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"tests","version":"1.0"}"#).utf8)
-        await base.feed(initializeWithModernMeta)
-
-        let forwarded = try await iterator.next()
-        XCTAssertEqual(
-            forwarded, initializeWithModernMeta,
-            "initialize must pass through verbatim to the legacy lane even with modern _meta"
-        )
-
-        let sentCount = await base.sentCount()
-        XCTAssertEqual(sentCount, 0, "the dispatcher must never answer initialize directly")
-
-        await dual.stop()
+        let tools = catalog
+        let service = Task { try await ServerStartup.serveStdio(base: base, catalog: tools) }
+        let params = #""protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"tests","version":"1.0"}"#
+        await base.feed(Data(modernBody(method: "initialize", params: params).utf8))
+        let data = try await base.waitForFirstSend()
+        await base.endInput()
+        try await service.value
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let result = try XCTUnwrap(reply["result"] as? [String: Any])
+        XCTAssertEqual(reply["id"] as? Int, 1)
+        XCTAssertEqual(result["protocolVersion"] as? String, "2025-11-25")
+        XCTAssertNil(reply["error"])
     }
 
     func testUnparseableLinePassesThroughToLegacyLane() async throws {
@@ -371,7 +364,7 @@ private actor FakeBaseTransport: Transport {
         continuation.finish()
     }
 
-    func send(_ data: Data) async throws {
+    func send(_ data: Data, options: TransportSendOptions) async throws {
         sendAttempts += 1
         defer { wakeWaiters() }
         if shouldFailNextSend {

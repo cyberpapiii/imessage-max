@@ -8,7 +8,18 @@ struct AttachmentContent {
     let blocks: [Tool.Content]
 
     func toolContent() throws -> [Tool.Content] {
-        [.plainText(try FormatUtils.encodeJSON(metadata))] + blocks
+        // Leave room for JSON escaping and metadata in the 16 MiB socket output queue.
+        var remaining = 12 * 1024 * 1024
+        for block in blocks {
+            try Task.checkCancellation()
+            if case .image(let data, _, _, _) = block {
+                remaining -= 4 * ((data.count + 2) / 3)
+                guard remaining >= 0 else {
+                    throw ToolFailure("processing_failed", "Combined images exceed 12 MiB. Request a smaller variant.")
+                }
+            }
+        }
+        return [.plainText(try FormatUtils.encodeJSON(metadata))] + blocks
     }
 }
 
@@ -68,7 +79,8 @@ struct AttachmentMetadataSummary: Encodable {
     }
 }
 
-struct GetAttachment {
+struct GetAttachment: Sendable {
+    private let media = MediaFlights()
     private let db: Database
     private let imageProcessor: ImageProcessor
     private let resolver: ContactResolver
@@ -84,6 +96,7 @@ struct GetAttachment {
     }
 
     static func definition(db: Database, resolver: ContactResolver) -> ToolDefinition {
+        let tool = GetAttachment(db: db, resolver: resolver)
         let inputSchema: Value = .object([
             "type": "object",
             "properties": .object([
@@ -131,7 +144,6 @@ struct GetAttachment {
                 offset: TextRequest.offsetArgument.read(arguments),
                 maxChars: TextRequest.maxCharsArgument.read(arguments)
             )
-            let tool = GetAttachment(db: db, resolver: resolver)
             return try await tool.execute(attachmentId: attachmentId, variant: variant, text: text).toolContent()
         }
     }
@@ -197,14 +209,16 @@ struct GetAttachment {
         }
         let fileURL = URL(fileURLWithPath: expandedPath)
 
-        if !FileManager.default.fileExists(atPath: expandedPath) {
-            if let downloaded = await tryDownloadFromiCloud(url: fileURL) {
-                if !downloaded {
-                    throw ToolFailure(code: "attachment_offloaded", body: AttachmentFailure(error: "attachment_offloaded", message: "The attachment is stored in iCloud, and a download has started. Try again in a few seconds.", filename: fileURL.lastPathComponent, downloadStarted: true))
-                }
-            } else {
-                throw ToolFailure(code: "attachment_offloaded", body: AttachmentFailure(error: "attachment_offloaded", message: Self.offloadedMessage, filename: fileURL.lastPathComponent, downloadStarted: false))
-            }
+        let availability = await availability(of: fileURL)
+        guard availability == .available else {
+            let started = availability == .downloading
+            let message = started
+                ? "The attachment is stored in iCloud, and a download has started. Try again in a few seconds."
+                : Self.offloadedMessage
+            throw ToolFailure(code: "attachment_offloaded", body: AttachmentFailure(
+                error: "attachment_offloaded", message: message, filename: fileURL.lastPathComponent,
+                downloadStarted: started
+            ))
         }
 
         let attachmentType = AttachmentType.from(
@@ -220,7 +234,14 @@ struct GetAttachment {
             totalBytes: attachment.totalBytes,
             displayName: attachment.transferName ?? (expandedPath as NSString).lastPathComponent
         )
-        let typed = try await content(of: file, variant: imageVariant, text: text)
+        let typed: TypedAttachmentContent
+        if file.type != .audio, let key = MediaFlights.Key(file, imageVariant, text) {
+            typed = try await media.render(key) {
+                try await content(of: file, variant: imageVariant, text: text)
+            }
+        } else {
+            typed = try await content(of: file, variant: imageVariant, text: text)
+        }
         let chat = try await resolveAttachmentChat(rowId: rowId)
 
         return AttachmentContent(
@@ -264,10 +285,10 @@ struct GetAttachment {
             let pages = DocumentText.renderPages(
                 path: file.path,
                 maxPages: Self.scannedPagesShown,
-                maxDimension: variant.maxDimension ?? ImageVariant.vision.maxDimension ?? 1568
+                maxDimension: variant.maxDimension ?? ImageVariant.visionDimension
             )
             let blocks = pages.compactMap(imageProcessor.jpeg).map {
-                Tool.Content.plainImage(data: $0.data.base64EncodedString(), mimeType: "image/\($0.format)")
+                Tool.Content.plainImage(data: $0.data, mimeType: "image/\($0.format)")
             }
             let window = TextWindow(pages: extracted.pages, chars: 0, offset: nil, nextOffset: nil, renderedPages: blocks.count)
             return TypedAttachmentContent(detail: window, blocks: blocks)
@@ -280,7 +301,7 @@ struct GetAttachment {
         guard let result = imageProcessor.process(at: file.path, variant: variant) else {
             throw ToolFailure("processing_failed", "Failed to process image")
         }
-        return .plainImage(data: result.data.base64EncodedString(), mimeType: "image/\(result.format)")
+        return .plainImage(data: result.data, mimeType: "image/\(result.format)")
     }
 
     static func unsupported(_ file: AttachmentFile, _ message: String) -> ToolFailure {
@@ -317,38 +338,29 @@ struct GetAttachment {
         )[row.0]
     }
 
-    private func tryDownloadFromiCloud(url: URL) async -> Bool? {
+    private enum Availability {
+        case available, downloading, offloaded
+    }
+
+    private func availability(of url: URL) async -> Availability {
+        let files = FileManager.default
+        if files.fileExists(atPath: url.path) { return .available }
         do {
-            let resourceValues = try url.resourceValues(forKeys: [
-                .isUbiquitousItemKey,
-                .ubiquitousItemDownloadingStatusKey
+            let values = try url.resourceValues(forKeys: [
+                .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey
             ])
-
-            guard resourceValues.isUbiquitousItem == true else {
-                return nil
-            }
-
-            if let status = resourceValues.ubiquitousItemDownloadingStatus {
-                if status == .current {
-                    return true
-                } else if status == .downloaded {
-                    return true
-                }
-            }
-
-            try FileManager.default.startDownloadingUbiquitousItem(at: url)
-
-            for _ in 0..<10 {
-                await AsyncTimeout.sleep(.milliseconds(500))
-                if FileManager.default.fileExists(atPath: url.path) {
-                    return true
-                }
-            }
-
-            return false
-
+            guard values.isUbiquitousItem == true else { return .offloaded }
+            let status = values.ubiquitousItemDownloadingStatus
+            if status == .current || status == .downloaded { return .available }
+            try files.startDownloadingUbiquitousItem(at: url)
         } catch {
-            return nil
+            return .offloaded
         }
+
+        for _ in 0..<10 {
+            await AsyncTimeout.sleep(.milliseconds(500))
+            if files.fileExists(atPath: url.path) { return .available }
+        }
+        return .downloading
     }
 }

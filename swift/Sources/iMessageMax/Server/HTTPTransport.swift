@@ -34,7 +34,6 @@ actor HTTPTransport {
     private let catalog: ToolCatalog
     private let setupPermissions: SetupPermissionService
     private let pendingRequests: PendingRequestRegistry
-    private let inFlightToolCalls = InFlightRequests<PendingRequestRegistry.Key>()
     private var isConnected = false
     private var routingConfigured = false
     private var serverTask: Task<Void, Error>?
@@ -204,8 +203,7 @@ actor HTTPTransport {
     func notifyNewMessages(maxRowid: Int64, late: Bool = false) async -> Int {
         await sessionManager.notifyAllSessions(
             Message<NewMessagesNotification>(
-                method: NewMessagesNotification.name,
-                params: .init(max_rowid: maxRowid, late: late ? true : nil)
+                .init(max_rowid: maxRowid, late: late ? true : nil)
             )
         )
     }
@@ -234,7 +232,7 @@ actor HTTPTransport {
 
     private func handlePost(request: Request) async throws -> Response {
         guard let contentType = request.headers[.contentType],
-            contentType.contains("application/json")
+            contentType.components(separatedBy: ";")[0].trimmingCharacters(in: .whitespaces).lowercased() == "application/json"
         else {
             return errorResponse(.unsupportedMediaType, "Invalid Content-Type, expected application/json")
         }
@@ -249,7 +247,7 @@ actor HTTPTransport {
         switch try await HTTPRequestParsing.collectBodyDrainingOverflow(
             request.body,
             declaredLength: request.headers[.contentLength].flatMap(Int.init),
-            maxBytes: HTTPRequestParsing.maxRequestBodyBytes,
+            maxBytes: JSONRPCMessage.maxRequestBytes,
             drainLimit: HTTPRequestParsing.overLimitDrainBytes,
             deadline: configuration.bodyReadDeadline
         ) {
@@ -284,7 +282,7 @@ actor HTTPTransport {
 
         if message.isInitialize {
             let version = LegacyProtocol.negotiate(message.params?["protocolVersion"] as? String)
-            switch await sessionManager.createSession(protocolVersion: version) {
+            switch await sessionManager.createSession(protocolVersion: version, inUse: true) {
             case .created(let session):
                 sessionId = session.id
                 responseHeaders[.mcpSessionId] = sessionId
@@ -305,7 +303,7 @@ actor HTTPTransport {
             guard let requestSessionId = request.headers[.mcpSessionId] else {
                 return errorResponse(.badRequest, "Missing Mcp-Session-Id header")
             }
-            guard await sessionManager.validate(sessionId: requestSessionId) else {
+            guard await sessionManager.validate(sessionId: requestSessionId, acquire: true) else {
                 return errorResponse(.notFound, "Invalid or expired session. Please re-initialize.")
             }
             sessionId = requestSessionId
@@ -318,6 +316,12 @@ actor HTTPTransport {
             )
         }
 
+        let result = await dispatchLegacy(message, requestData: requestData, sessionId: sessionId, responseHeaders: responseHeaders)
+        await sessionManager.release(sessionId)
+        return result
+    }
+
+    private func dispatchLegacy(_ message: JSONRPCMessage, requestData: Data, sessionId: String, responseHeaders: HTTPFields) async -> Response {
         switch message.kind {
         case .request:
             guard let requestId = message.requestKey else {
@@ -327,10 +331,10 @@ actor HTTPTransport {
             if message.method == "tools/call", let toolName = message.toolName, !message.hasMalformedToolArguments {
                 return await legacyToolCallResponse(message: message, name: toolName, key: key, headers: responseHeaders)
             }
-            return await forwardRequest(requestData, message: message, key: key, headers: responseHeaders)
+            return await forwardRequest(message.legacyPayload(requestData), message: message, key: key, headers: responseHeaders)
         case .notification, .response:
             if let cancelled = message.cancelledRequestKey {
-                inFlightToolCalls.cancel(PendingRequestRegistry.Key(sessionId: sessionId, requestId: cancelled))
+                await pendingRequests.cancelTool(PendingRequestRegistry.Key(sessionId: sessionId, requestId: cancelled))
             }
             guard await sessionManager.routeMessage(sessionId: sessionId, data: requestData) else {
                 return errorResponse(.notFound, "Session no longer valid")
@@ -350,24 +354,12 @@ actor HTTPTransport {
     private func forwardRequest(
         _ requestData: Data, message: JSONRPCMessage, key: PendingRequestRegistry.Key, headers: HTTPFields
     ) async -> Response {
-        guard !inFlightToolCalls.isInFlight(key) else { return idInUseResponse(message) }
-        let sessionId = key.sessionId, id = key.requestId
         do {
-            let responseData = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-                Task {
-                    guard await self.pendingRequests.store(sessionId: sessionId, id: id, continuation: continuation) else {
-                        continuation.resume(throwing: DuplicateRequestId())
-                        return
-                    }
-                    let routed = await self.sessionManager.routeMessage(sessionId: sessionId, data: requestData)
-                    if !routed, let pending = await self.pendingRequests.remove(sessionId: sessionId, id: id)
-                    {
-                        pending.resume(throwing: MCPError.connectionClosed)
-                    }
-                }
+            let responseData = try await pendingRequests.forward(key) { [sessionManager] in
+                await sessionManager.routeMessage(sessionId: key.sessionId, data: requestData)
             }
             return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(data: responseData)))
-        } catch is DuplicateRequestId {
+        } catch is PendingRequestRegistry.DuplicateRequestId {
             return idInUseResponse(message)
         } catch {
             Log.error("Request handling failed: \(error)")
@@ -382,14 +374,11 @@ actor HTTPTransport {
         let arguments = message.toolArguments
         let catalog = self.catalog
         let sessionId = key.sessionId
-        guard await !pendingRequests.isPending(sessionId: sessionId, id: key.requestId),
-            let call = inFlightToolCalls.startUnlessInFlight(key, {
-                await ToolCallDispatch.execute(name: name, arguments: arguments, lane: .legacyHTTP(session: sessionId), catalog: catalog)
-            })
-        else {
+        guard let execution = await pendingRequests.runTool(key, operation: {
+            await ToolCallDispatch.execute(name: name, arguments: arguments, lane: .legacyHTTP(session: sessionId), catalog: catalog)
+        }) else {
             return idInUseResponse(message)
         }
-        let execution = await inFlightToolCalls.finish(call)
 
         let body: Data
         switch execution {
@@ -495,7 +484,7 @@ actor HTTPTransport {
         let connectionId = connectionInfo.id
         let sseManager = self.sseManager
         let sessionManager = self.sessionManager
-        guard await sessionManager.validate(sessionId: sessionId) else {
+        guard await sessionManager.validate(sessionId: sessionId, acquire: true) else {
             await sseManager.unregister(connectionId: connectionId)
             return errorResponse(.notFound, "Invalid or expired session. Please re-initialize.")
         }
@@ -514,6 +503,7 @@ actor HTTPTransport {
                     try await writer.finish(nil)
                 } catch {}
                 await sseManager.unregister(connectionId: connectionId)
+                await sessionManager.release(sessionId)
             }
         )
     }
@@ -539,17 +529,16 @@ actor HTTPTransport {
         }
 
         if message.kind == .response, let key = message.requestKey,
-            let pending = await pendingRequests.remove(sessionId: sessionId, id: key)
+            await pendingRequests.respond(.init(sessionId: sessionId, requestId: key), data: data)
         {
-            pending.resume(returning: data)
-        } else {
-            let event = SSEEvent(
-                id: UUID().uuidString,
-                event: "message",
-                data: String(data: data, encoding: .utf8) ?? ""
-            )
-            await sseManager.broadcast(sessionId: sessionId, event: event.formatted())
+            return
         }
+        let event = SSEEvent(
+            id: UUID().uuidString,
+            event: "message",
+            data: String(data: data, encoding: .utf8) ?? ""
+        )
+        await sseManager.broadcast(sessionId: sessionId, event: event.formatted())
     }
 
     private func handleSetupPermission(request: Request) async throws -> Response {
@@ -642,17 +631,12 @@ actor HTTPTransport {
     }
 }
 
-private struct DuplicateRequestId: Error {}
-
-/// What the first bind attempt found.
 enum BindOutcome: Sendable, Equatable {
     case listening
     /// Another process holds the port. The transport keeps retrying.
     case portInUse
 }
 
-/// The waits between bind attempts while the port is taken: doubling from
-/// `initial`, capped at `maximum`.
 struct BindRetry: Sendable {
     var initial: Duration = .seconds(1)
     var maximum: Duration = .seconds(30)
@@ -729,7 +713,7 @@ private struct HTTPListenerService: Service {
                 }
             }
             attempt += 1
-            try? await cancelWhenGracefulShutdown { await AsyncTimeout.sleep(delay) }
+            await cancelWhenGracefulShutdown { await AsyncTimeout.sleep(delay) }
         }
     }
 }

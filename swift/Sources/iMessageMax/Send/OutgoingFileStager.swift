@@ -31,13 +31,9 @@ struct OutgoingFileStager: Sendable {
 
     func openSource(_ filePath: String) throws -> Source {
         let basename = (filePath as NSString).lastPathComponent
-        guard let lexical = SecurePath.absoluteLexicalPath(filePath) else {
-            throw SendError.invalidParams("The attachment path for '\(basename)' must be absolute or start with ~/.")
-        }
-        if SecurePath.hasSymlinkComponent(lexical) {
-            throw SendError.invalidParams("Attachment '\(basename)' is a symbolic link, or a folder in its path is one. Pass the real path.")
-        }
         do {
+            guard let lexical = SecurePath.absoluteLexicalPath(filePath) else { throw AttachmentSource.Failure.notAbsolute }
+            if SecurePath.hasSymlinkComponent(lexical) { throw AttachmentSource.Failure.symlink }
             return Source(path: lexical, handle: try AttachmentSource.openFile(at: lexical))
         } catch AttachmentSource.Failure.symlink {
             throw SendError.invalidParams("Attachment '\(basename)' is a symbolic link, or a folder in its path is one. Pass the real path.")

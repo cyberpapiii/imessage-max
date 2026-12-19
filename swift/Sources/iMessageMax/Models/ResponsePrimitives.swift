@@ -39,7 +39,7 @@ struct MatchInfo: Codable {
 
 struct SharedAttachmentSummary: Codable {
     let id: String
-    let type: String
+    let type: AttachmentType
     let name: String?
     let available: Bool
     let sizeHuman: String?
