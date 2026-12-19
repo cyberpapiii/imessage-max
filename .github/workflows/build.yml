@@ -55,7 +55,9 @@ jobs:
 
   build:
     runs-on: macos-26
-    timeout-minutes: 15
+    # A cold debug build, serial tests and a separate optimized build
+    # exceeded 15 minutes on macos-26 (run 50526549939).
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: swift
