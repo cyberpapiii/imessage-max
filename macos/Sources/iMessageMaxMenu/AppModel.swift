@@ -254,24 +254,19 @@ final class AppModel {
     }
     let access = clientAccess
     let writes = clientWrites
-    let present = (try? await Self.offMainActor { Client.all.filter { $0.detect(context) } }) ?? []
-    var found: [(ClientID, String, ClientLink)] = []
-    for client in present {
+    var found: [ClientRow] = []
+    for client in await Client.detected(in: context) {
       let link = if let access { await client.link(context, access) } else { ClientLink.notConnected }
-      found.append((client.id, client.name, link))
+      found.append(ClientRow(id: client.id, name: client.name, link: link))
     }
     guard writes == clientWrites else { return }
-    clients = found.map { id, name, link in
-      var row = ClientRow(id: id, name: name, link: link)
-      if let previous = clients.first(where: { $0.id == id })?.activity {
-        if case .waiting = previous, link == .connected {
-          row.activity = .idle
-        } else {
-          row.activity = previous
-        }
-      }
-      return row
+    for index in found.indices {
+      let row = found[index]
+      guard let previous = clients.first(where: { $0.id == row.id }) else { continue }
+      if case .waiting = previous.activity, row.link == .connected { continue }
+      found[index].activity = previous.activity
     }
+    clients = found
     clientsScanned = true
     settleConnectIfConnected()
   }

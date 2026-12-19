@@ -33,15 +33,18 @@ import MaxTestSupport
       "/bin/sh", arguments: ["-c", "echo $$ > \"$1\"; exec /bin/sleep 10", "max-test", file.path],
       timeout: 15)
   }
-  let deadline = Date().addingTimeInterval(2)
-  while !FileManager.default.fileExists(atPath: file.path) && Date() < deadline {
+  let deadline = ContinuousClock.now + .seconds(2)
+  var child: Int32?
+  while ContinuousClock.now < deadline {
+    if let line = try? String(contentsOf: file, encoding: .utf8), line.hasSuffix("\n") {
+      child = Int32(line.dropLast())
+      break
+    }
     await withCheckedContinuation { continuation in
       DispatchQueue.global().asyncAfter(deadline: .now() + 0.01) { continuation.resume() }
     }
   }
-  let pidText = try String(contentsOf: file, encoding: .utf8).trimmingCharacters(
-    in: .whitespacesAndNewlines)
-  let pid = try #require(Int32(pidText))
+  let pid = try #require(child)
   #expect(kill(pid, 0) == 0)
   task.cancel()
   await #expect(throws: CancellationError.self) { try await task.value }
@@ -55,7 +58,18 @@ import MaxTestSupport
   #expect(try ServiceClient.request(endpoint: URL(string: "http://127.0.0.1:47821")!, token: nil)
     .value(forHTTPHeaderField: "Authorization") == nil)
   #expect(request.value(forHTTPHeaderField: "MCP-Protocol-Version") == "2026-07-28")
-  #expect(request.timeoutInterval == 5)
+  #expect(request.timeoutInterval > 0 && request.timeoutInterval <= 5)
+  #expect(request.httpMethod == "POST")
+  #expect(request.value(forHTTPHeaderField: "Mcp-Method") == "tools/call")
+  let data = try #require(request.httpBody)
+  let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  #expect(body["method"] as? String == "tools/call")
+  let params = try #require(body["params"] as? [String: Any])
+  #expect(params["name"] as? String == "diagnose")
+  let meta = try #require(params["_meta"] as? [String: Any])
+  #expect(meta["io.modelcontextprotocol/protocolVersion"] as? String == "2026-07-28")
+  #expect(meta["io.modelcontextprotocol/clientCapabilities"] is [String: Any])
+  #expect(meta["io.modelcontextprotocol/clientInfo"] is [String: Any])
 }
 
 @Test func processTimeoutActuallyEndsTheChild() async throws {

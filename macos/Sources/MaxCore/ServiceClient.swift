@@ -22,9 +22,12 @@ public struct ServiceClient: Sendable {
     return token.isEmpty ? nil : token
   }
 
-  static func authorize(_ request: inout URLRequest, token: String?) {
-    guard let token else { return }
-    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+  private static func post(_ url: URL, token: String?, timeout: TimeInterval) -> URLRequest {
+    var request = URLRequest(url: url, timeoutInterval: timeout)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    return request
   }
 
   public static func permissionRequest(endpoint: URL, permission: SetupPermission, token: String?)
@@ -33,13 +36,10 @@ public struct ServiceClient: Sendable {
     let url = SetupPermissionRoute.pathComponents.reduce(endpoint) {
       $0.appendingPathComponent($1)
     }
-    var request = URLRequest(url: url, timeoutInterval: 120)
-    request.httpMethod = "POST"
-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    var request = post(url, token: token, timeout: 120)
     request.setValue(
       SetupPermissionRoute.headerValue, forHTTPHeaderField: SetupPermissionRoute.header)
     request.httpBody = try JSONEncoder().encode([SetupPermissionRoute.bodyKey: permission.rawValue])
-    authorize(&request, token: token)
     return request
   }
 
@@ -75,16 +75,17 @@ public struct ServiceClient: Sendable {
     return reply
   }
 
+  private static let requestID = 1
+
   public static func request(endpoint: URL, token: String?) throws -> URLRequest {
-    var request = URLRequest(url: endpoint, timeoutInterval: 5)
-    request.httpMethod = "POST"
-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    let method = "tools/call"
+    var request = post(endpoint, token: token, timeout: 5)
     request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
     request.setValue(ModernMCP.protocolVersion, forHTTPHeaderField: MCPHeader.protocolVersion)
-    request.setValue("tools/call", forHTTPHeaderField: MCPHeader.method)
+    request.setValue(method, forHTTPHeaderField: MCPHeader.method)
     request.setValue(DiagnoseResult.toolName, forHTTPHeaderField: MCPHeader.name)
     request.httpBody = try JSONSerialization.data(withJSONObject: [
-      "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+      "jsonrpc": "2.0", "id": requestID, "method": method,
       "params": [
         "name": DiagnoseResult.toolName, "arguments": [:],
         "_meta": [
@@ -94,7 +95,6 @@ public struct ServiceClient: Sendable {
         ],
       ],
     ])
-    authorize(&request, token: token)
     return request
   }
 
@@ -113,7 +113,7 @@ public struct ServiceClient: Sendable {
 
   public static func decode(_ data: Data) throws -> DiagnoseResult {
     guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-      envelope["jsonrpc"] as? String == "2.0", envelope["id"] as? Int == 1,
+      envelope["jsonrpc"] as? String == "2.0", envelope["id"] as? Int == requestID,
       envelope["error"] == nil, let result = envelope["result"] as? [String: Any],
       result["isError"] as? Bool != true
     else { throw CoreError.invalidResponse }
@@ -135,7 +135,6 @@ public struct ServiceClient: Sendable {
   }
 }
 
-/// What the helper said to a diagnose request.
 public enum DiagnoseReply: Sendable, Equatable {
   case answered(DiagnoseResult)
   /// HTTP 401: something listens and rejects this app's token.
