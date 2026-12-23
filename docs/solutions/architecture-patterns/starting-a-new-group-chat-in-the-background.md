@@ -11,7 +11,7 @@ tags: [send, group-chat, accessibility, messages-app]
 
 # Starting a new group chat in the background
 
-Status: the steps up to the final Return key are proven on macOS 27.3. No message was sent, so the send itself, and the new chat's row in chat.db, are not.
+Status: proven once on macOS 27.3 with a prototype, on 2026-12-23. One message to two reserved fictional numbers created one new group (`chat.style` 43, both handles) while another app stayed in front. The message row had `error` 4, as expected for numbers nobody has. The numbers have no iMessage, so the group was SMS. Not in the product yet.
 
 ## What cannot work
 
@@ -23,14 +23,15 @@ Status: the steps up to the final Return key are proven on macOS 27.3. No messag
 
 1. Open `messages://open?addresses=<a>,<b>&body=<text>` without activating Messages. It opens an unsent new message with every address resolved and the body filled in. The front app keeps focus.
 2. Through Accessibility, find the text fields with the identifiers `To:` and `messageBodyField`. `AXValue` of the body reads and writes any text, line breaks and emoji included.
-3. Post the key with `CGEvent.postToPid`, from an `NSEvent` made with the Messages window's number. A key event with no window number is dropped. The body must hold real focus: a letter arrived only after the field was clicked once, and `AXFocused` read true before that too, so it proves nothing.
+3. Give the body real focus: post a window-focus record to Messages with SkyLight's private `SLPSPostEventRecordTo`, then post a mouse click on the field with `CGEvent.postToPid`. Neither moves the pointer or activates Messages. In a six-step trial, no key arrived after `AXPress`, `AXFocused`, `AXMain`, the click alone or the focus record alone. `AXFocused` reads true either way, so it proves nothing.
+4. Post Return with `CGEvent.postToPid`, from an `NSEvent` made with the Messages window's number.
+5. Check chat.db for a new outgoing row in a group that holds exactly these handles.
 
-Letters and Backspace arrived while another app was in front.
+Before Return, type one letter, read the body, and take the letter out. This caught the missing focus on the first attempt, so nothing went out.
 
 ## Open before building it
 
-- Whether Return sends, and how the new chat appears in chat.db.
-- The field took keys after a click by a separate tool. Whether `AXPress` alone gives it focus in a newly launched Messages is untested.
+- A group of iMessage users, and one that mixes iMessage and SMS.
 - Messages with no window, minimized, on another Space, or behind a locked screen.
 - It needs an Accessibility grant for iMessage Max, which nothing else needs.
 - It replaces whatever conversation the Messages window shows. It must not run while the user is in Messages or has a draft there.
