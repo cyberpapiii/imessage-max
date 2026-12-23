@@ -1,7 +1,7 @@
 import MCP
 
-/// Reads a cursor argument. A cursor the tool did not make is an error,
-/// because starting over would hand the client the first page again.
+/// A cursor the tool did not make is an error, because starting over would
+/// hand the client the first page again.
 enum CursorArgument {
     static func text(_ arguments: [String: Value]?, tool: String) throws -> String? {
         guard let value = arguments?["cursor"], !value.isNull else { return nil }

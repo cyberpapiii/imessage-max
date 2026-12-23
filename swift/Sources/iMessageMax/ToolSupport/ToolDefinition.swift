@@ -5,7 +5,6 @@ typealias ToolHandler = @Sendable ([String: Value]?) async throws -> [Tool.Conte
 
 struct ToolDefinition: Sendable {
     let tool: Tool
-    /// Bounds how many calls of this tool, and of others on the same gate, run at once.
     let gate: WorkGate?
     let handler: ToolHandler
 
