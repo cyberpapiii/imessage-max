@@ -47,6 +47,11 @@ public enum ServiceDefaults {
   /// diagnose reports this word while Messages is closed. It sits beside the
   /// token file, like `stayStoppedFileName`.
   public static let automationAnswerFileName = "automation-answer"
+
+  /// Where the user's Messages window opens next, kept here while a private
+  /// copy of Messages saves its own position in the same setting. All servers
+  /// of a user share the setting, so this is always in the standard folder.
+  public static let windowPositionFileName = "messages-window-position"
   /// The Unix socket stdio bridges connect to. The helper creates it, mode
   /// 0600, in its 0700 app-support folder.
   public static let socketPath = "Library/Application Support/iMessage Max/mcp.sock"

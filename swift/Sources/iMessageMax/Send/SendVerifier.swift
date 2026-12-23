@@ -94,6 +94,18 @@ struct SendVerifier: Sendable {
         return (.notFound, nil)
     }
 
+    /// Whether chat.db has the text to these people, in any chat and state,
+    /// leaving out rows that belong to another send.
+    func hasRecord(handles: [String], afterRowId: Int64, expectedText: String) -> Bool {
+        let expected = expectedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let people = ParticipantChats(handleGroups: handles.map { [$0] }, unresolved: [])
+        let groups = (try? people.chats(db: db, isGroup: true, noOneElse: true, order: .recent, limit: 10)) ?? []
+        return (groups.map { .chat($0.id) } + handles.map(Scope.handle)).contains { scope in
+            let rows = (try? candidateRows(scope, afterRowId: afterRowId)) ?? []
+            return rows.contains { textMatches(row: $0, expected: expected) && !claims.isClaimed($0.rowId) }
+        }
+    }
+
     private enum Scope {
         case chat(Int64)
         case handle(String)

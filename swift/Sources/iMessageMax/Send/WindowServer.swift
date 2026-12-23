@@ -11,33 +11,63 @@ struct WindowServer: @unchecked Sendable {
         var showing: Set<UInt64> = []
         /// Ordinary desktops, grouped by display, in Mission Control order.
         var byDisplay: [[UInt64]] = []
+        /// The display of each group: its UUID, or "Main" when all displays
+        /// share their desktops.
+        var displays: [String] = []
 
-        /// A desktop nobody is looking at, on the same display as `home` when
-        /// there is one. The last is the least likely to be one the user
-        /// switches to next.
-        func spare(near home: UInt64?) -> UInt64? {
-            func hidden(_ desktops: [UInt64]) -> UInt64? { desktops.last { !showing.contains($0) } }
-            if let home, let display = byDisplay.first(where: { $0.contains(home) }), let desktop = hidden(display) {
-                return desktop
+        /// A desktop nobody is looking at. The last is the least likely to be
+        /// one the user switches to next.
+        var spare: UInt64? {
+            byDisplay.lazy.compactMap { desktops in desktops.last { !showing.contains($0) } }.first
+        }
+
+        func bounds(ofDisplayWith desktop: UInt64) -> CGRect? {
+            let active = Self.activeDisplays()
+            let name = byDisplay.firstIndex { $0.contains(desktop) }.map { displays[$0] }
+            let match = active.first { id in
+                CGDisplayCreateUUIDFromDisplayID(id).map {
+                    CFUUIDCreateString(nil, $0.takeRetainedValue()) as String == name
+                } ?? false
             }
-            return byDisplay.lazy.compactMap(hidden).first
+            // Shared desktops span the displays. The one furthest right has
+            // no other beside its right edge.
+            return match.map(CGDisplayBounds) ?? active.map(CGDisplayBounds).max { $0.maxX < $1.maxX }
         }
 
-        /// The desktop the user is on, or the first one behind a full-screen app.
-        var ordinaryShowing: UInt64? {
-            let ordinary = byDisplay.joined()
-            return ordinary.first(where: showing.contains) ?? ordinary.first
+        /// Where a window shows only a sliver on the display of `desktop`.
+        func corner(onDisplayWith desktop: UInt64) -> CGRect? {
+            bounds(ofDisplayWith: desktop).map { Self.corner(on: $0, among: Self.activeDisplays().map(CGDisplayBounds)) }
         }
 
-        init(showing: Set<UInt64> = [], byDisplay: [[UInt64]] = []) {
-            self.showing = showing
-            self.byDisplay = byDisplay
+        /// The bottom right corner, or the bottom left when another display
+        /// is to the right and would show the rest of the window.
+        static func corner(on display: CGRect, among all: [CGRect]) -> CGRect {
+            // macOS keeps this much of Messages on the screen.
+            let titleBar: CGFloat = 52
+            let size = CGSize(width: SavedPosition.copyWidth, height: min(display.height * 0.9, 1000).rounded())
+            let corners = [display.maxX - 1, display.minX - size.width + 1].map {
+                CGRect(origin: CGPoint(x: $0, y: display.maxY - titleBar), size: size)
+            }
+            func spill(_ corner: CGRect) -> CGFloat {
+                all.filter { $0 != display }.map { $0.intersection(corner) }.reduce(0) { $0 + $1.width * $1.height }
+            }
+            return spill(corners[0]) <= spill(corners[1]) ? corners[0] : corners[1]
         }
+
+        fileprivate static func activeDisplays() -> [CGDirectDisplayID] {
+            var active = [CGDirectDisplayID](repeating: 0, count: 16)
+            var count: UInt32 = 0
+            CGGetActiveDisplayList(UInt32(active.count), &active, &count)
+            return Array(active.prefix(Int(count)))
+        }
+
+        init() {}
 
         /// `CGSCopyManagedDisplaySpaces`' answer.
         init(displays: [[String: Any]]) {
             func id(_ space: [String: Any]?) -> UInt64? { (space?["id64"] as? NSNumber)?.uint64Value }
             showing = Set(displays.compactMap { id($0["Current Space"] as? [String: Any]) })
+            self.displays = displays.map { $0["Display Identifier"] as? String ?? "" }
             byDisplay = displays.map { display in
                 (display["Spaces"] as? [[String: Any]] ?? [])
                     .filter { ($0["type"] as? NSNumber)?.intValue == 0 }.compactMap(id)
@@ -138,11 +168,21 @@ struct WindowServer: @unchecked Sendable {
         return windowID(window, &number) == .success && number != 0 ? number : nil
     }
 
-    func hasWindowOnScreen(_ pid: pid_t) -> Bool {
+    func bounds(ofWindow window: UInt32) -> CGRect? {
+        let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], window) as? [[String: Any]]
+        guard let bounds = info?.first?[kCGWindowBounds as String] as? NSDictionary else { return nil }
+        return CGRect(dictionaryRepresentation: bounds)
+    }
+
+    func showsMoreThanSliver(_ pid: pid_t) -> Bool {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        return windows.contains {
-            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
-                && ($0[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0
+        let displays = Desktops.activeDisplays().map(CGDisplayBounds)
+        return windows.contains { window in
+            guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
+                  let bounds = (window[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:))
+            else { return false }
+            return displays.contains { $0.intersection(bounds).width > 2 }
         }
     }
 }

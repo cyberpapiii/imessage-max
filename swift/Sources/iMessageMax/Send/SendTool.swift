@@ -213,7 +213,15 @@ struct SendTool: Sendable {
             return .error("Cannot read chat.db to check a new group, so nothing was sent. Run diagnose.")
         }
         var transportError: String? = nil
-        if case .failure(let failure) = await groupStarter.start(handles: group.handles, text: text) {
+        if case .failure(let failure) = await groupStarter.start(
+            handles: group.handles, text: text,
+            watchForRecord: { [verifier] in
+                let last = try? verifier.baseline()
+                return {
+                    guard let last else { return false }
+                    return verifier.hasRecord(handles: group.handles, afterRowId: last, expectedText: text)
+                }
+            }) {
             transportError = ClientErrorMessages.sanitized(failure.error)
             guard failure.disposition == .mayHaveCompleted else { return .error(transportError ?? "") }
         }

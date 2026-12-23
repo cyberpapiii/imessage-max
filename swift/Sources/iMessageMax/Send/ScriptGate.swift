@@ -13,9 +13,16 @@ typealias ScriptExecutor = @Sendable (_ script: String, _ arguments: [String]) -
 /// runs and fails as `messagesAppUnavailable`, which the send reports as not
 /// started.
 final class ScriptGate: Sendable {
-    static let shared = ScriptGate(slots: 4, waitLimit: .seconds(60))
+    static let shared = ScriptGate(slots: 4, waitLimit: .seconds(60)) { script, arguments in
+        // Messages may have quit while the script waited for its slot, and the
+        // script would start it with its window.
+        guard MessagesLauncher.isRunning || MessagesLauncher.ensureRunningHidden(reason: "a script")
+        else { return .failure(.messagesAppUnavailable) }
+        return Osascript.run(script, arguments: arguments)
+    }
 
     private let slots: DispatchSemaphore
+    private let count: Int
     private let waitLimit: DispatchTimeInterval
     private let execute: ScriptExecutor
 
@@ -25,6 +32,7 @@ final class ScriptGate: Sendable {
         execute: @escaping ScriptExecutor = { Osascript.run($0, arguments: $1) }
     ) {
         self.slots = DispatchSemaphore(value: slots)
+        count = slots
         self.waitLimit = waitLimit
         self.execute = execute
     }
@@ -36,5 +44,19 @@ final class ScriptGate: Sendable {
         }
         defer { slots.signal() }
         return execute(script, arguments)
+    }
+
+    /// Runs `body` while no script runs. A script names Messages by its
+    /// bundle id, so with two copies running it could reach the one that is
+    /// about to quit. One caller at a time. nil when scripts kept running.
+    func withoutScripts<T>(_ body: () -> T) -> T? {
+        var held = 0
+        defer { for _ in 0..<held { slots.signal() } }
+        let deadline = DispatchTime.now() + waitLimit
+        while held < count {
+            guard slots.wait(timeout: deadline) == .success else { return nil }
+            held += 1
+        }
+        return body()
     }
 }

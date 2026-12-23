@@ -50,10 +50,13 @@ final class GroupStartTests: XCTestCase {
         func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: 0.002) }
     }
 
+    private func start(_ window: FakeWindow, cancelled: Bool = false) -> GroupStart {
+        GroupStart(window: window, isCancelled: { cancelled }, times: .init(settle: 0.02, load: 0.05, key: 0.05, send: 0.05))
+    }
+
     private func run(_ window: FakeWindow, cancelled: Bool = false) -> GroupStartProblem? {
         do throws(GroupStartProblem) {
-            let start = GroupStart(window: window, isCancelled: { cancelled }, times: .init(settle: 0.02, load: 0.05, key: 0.05, send: 0.05))
-            try start.run(handles: Self.people, text: window.text)
+            try start(window, cancelled: cancelled).run(handles: Self.people, text: window.text)
             return nil
         } catch { return error }
     }
@@ -64,7 +67,7 @@ final class GroupStartTests: XCTestCase {
         XCTAssertEqual(run(window, cancelled: cancelled), problem, line: line)
         XCTAssertFalse(window.steps.contains("return"), "\(window.steps)", line: line)
         XCTAssertEqual(window.steps.last, "close", line: line)
-        XCTAssertEqual(window.steps.contains("clear"), window.steps.contains("load"), "a draft is left behind", line: line)
+        XCTAssertTrue((window.draft ?? "").isEmpty, "a draft is left behind", line: line)
     }
 
     func testReturnIsPressedOnceAfterTheTypingCheck() {
@@ -73,12 +76,129 @@ final class GroupStartTests: XCTestCase {
         XCTAssertEqual(window.steps, ["open", "load", "keyboard", "letter", "delete", "return", "close"])
     }
 
-    func testAnUnsentDraftOfTheUsersIsLeftAlone() {
+    /// The link has not arrived, so the box still shows the user's own draft.
+    func testADraftThatIsNotOursIsNeverCleared() {
         let window = FakeWindow()
         window.draft = "half a thought"
-        XCTAssertEqual(run(window), .draftInMessages)
-        XCTAssertEqual(window.steps, ["open", "close"])
+        window.chips = []
+        window.loadsText = { _ in "half a thought" }
+        XCTAssertNotNil(run(window))
         XCTAssertEqual(window.draft, "half a thought")
+        XCTAssertFalse(window.steps.contains("clear"))
+    }
+
+    func testTheUsersArrivalLeadsToAnotherTryAndOneReturn() throws {
+        func attempts(_ windows: [FakeWindow]) -> GroupStartProblem? {
+            var next = windows.makeIterator()
+            do throws(GroupStartProblem) {
+                try GroupStart.avoidingTheUser { () throws(GroupStartProblem) in
+                    let window = next.next()!
+                    try start(window).run(handles: Self.people, text: window.text)
+                }
+                return nil
+            } catch { return error }
+        }
+        func returns(_ windows: [FakeWindow]) -> Int { windows.flatMap(\.steps).filter { $0 == "return" }.count }
+        func disturbed() -> FakeWindow { let window = FakeWindow(); window.disturbedAt = "letter"; return window }
+
+        let once = [disturbed(), FakeWindow()]
+        XCTAssertNil(attempts(once))
+        XCTAssertEqual(returns(once), 1)
+
+        let always = [disturbed(), disturbed(), disturbed()]
+        XCTAssertEqual(attempts(always), .messagesInUse)
+        XCTAssertEqual(returns(always), 0)
+
+        // Return may have worked, so a second try could send twice.
+        let unanswered = [FakeWindow(), FakeWindow()]
+        unanswered[0].takesReturn = false
+        XCTAssertEqual(attempts(unanswered), .notAcknowledged)
+        XCTAssertEqual(returns(unanswered), 1)
+    }
+
+    func testTheRecordIsWatchedFromReturnOnAndNotBefore() throws {
+        let window = FakeWindow()
+        var stepsBefore: [[String]] = []
+        var group = start(window)
+        group.willPressReturn = { stepsBefore.append(window.steps) }
+        try group.run(handles: Self.people, text: window.text)
+        XCTAssertEqual(stepsBefore, [["open", "load", "keyboard", "letter", "delete"]])
+
+        let stopped = FakeWindow()
+        stopped.takesKeys = false
+        group = start(stopped)
+        group.willPressReturn = { XCTFail("Return was never pressed") }
+        XCTAssertThrowsError(try group.run(handles: Self.people, text: stopped.text))
+    }
+
+    func testTheWindowOpensInACornerNoOtherDisplayShows() {
+        let main = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let right = CGRect(x: 1728, y: 0, width: 1920, height: 1080)
+        func corner(_ display: CGRect, _ all: [CGRect]) -> CGRect { WindowServer.Desktops.corner(on: display, among: all) }
+        XCTAssertEqual(corner(main, [main]).origin, CGPoint(x: 1727, y: 1065))
+        XCTAssertEqual(corner(right, [main, right]).minX, right.maxX - 1)
+        let beside = corner(main, [main, right])
+        XCTAssertEqual(beside.maxX, 1, "it would show on the display to the right")
+        XCTAssertTrue(beside.intersection(right).isEmpty)
+    }
+
+    func testTheWindowPositionIsWrittenTheWayAppKitReadsIt() {
+        let saved = PrivateMessages.savedFrame(CGRect(x: 1727, y: 1116, width: 852, height: 1000), mainHeight: 1117)
+        XCTAssertTrue(saved.hasPrefix("1727 -999 852 1000 0 0 "), saved)
+        XCTAssertTrue(saved.hasSuffix(" 1117 "), saved)
+    }
+
+    /// Both copies of Messages save their window position in one setting.
+    func testTheUsersWindowPositionComesBack() throws {
+        final class Setting: @unchecked Sendable { var value: String?; var copyIsRunning = false }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let setting = Setting()
+        let file = folder.appendingPathComponent("position")
+        let saved = SavedPosition(
+            file: file, read: { setting.value }, write: { setting.value = $0 }, isCopyRunning: { setting.copyIsRunning })
+        let users = "352 -63 852 1068 0 0 1728 1084 "
+        let corner = "1727 -948 853 1000 0 0 1728 1084 "
+
+        // Another server's copy still runs, so its corner stays until it quits.
+        setting.value = users
+        saved.remember()
+        setting.value = corner
+        setting.copyIsRunning = true
+        saved.remember()
+        saved.putBack()
+        XCTAssertEqual(setting.value, corner)
+        setting.copyIsRunning = false
+        saved.putBack()
+        XCTAssertEqual(setting.value, users)
+        XCTAssertFalse(saved.needsPuttingBack)
+
+        // The user moved their own window meanwhile.
+        saved.remember()
+        setting.value = "10 10 900 900 0 0 1728 1084 "
+        saved.putBack()
+        XCTAssertEqual(setting.value, "10 10 900 900 0 0 1728 1084 ")
+
+        // There was none before, and macOS moved the copy out of the corner.
+        setting.value = nil
+        saved.remember()
+        setting.value = "875 0 853 1000 0 0 1728 1084 "
+        XCTAssertTrue(saved.needsPuttingBack)
+        saved.putBack()
+        XCTAssertNil(setting.value)
+
+        // A copy that started late saves its position after the others quit.
+        setting.value = users
+        saved.remember()
+        saved.putBack()
+        setting.value = corner
+        saved.putBack()
+        XCTAssertEqual(setting.value, users)
+    }
+
+    func testAProcessIsKnownByItsArguments() {
+        XCTAssertEqual(PrivateMessages.arguments(of: getpid()), CommandLine.arguments)
+        XCTAssertNil(PrivateMessages.arguments(of: -1))
     }
 
     func testAWindowThatCannotOpenIsNotTouched() {
@@ -178,14 +298,11 @@ final class GroupStartTests: XCTestCase {
             ["Current Space": space(1), "Spaces": [space(1), space(2), space(3)]],
             ["Current Space": space(9, 4), "Spaces": [space(8), space(9, 4)]],
         ])
-        XCTAssertEqual(two.spare(near: 2), 3)
-        XCTAssertEqual(two.spare(near: 8), 8)
-        XCTAssertEqual(two.spare(near: nil), 3)
-        XCTAssertEqual(two.ordinaryShowing, 1)
+        XCTAssertEqual(two.spare, 3)
         let one = WindowServer.Desktops(displays: [["Current Space": space(1), "Spaces": [space(1)]]])
-        XCTAssertNil(one.spare(near: 1))
+        XCTAssertNil(one.spare)
         let fullScreen = WindowServer.Desktops(displays: [["Current Space": space(9, 4), "Spaces": [space(1), space(9, 4)]]])
-        XCTAssertEqual(fullScreen.spare(near: 1), 1)
-        XCTAssertNil(WindowServer.Desktops(displays: []).spare(near: nil))
+        XCTAssertEqual(fullScreen.spare, 1)
+        XCTAssertNil(WindowServer.Desktops(displays: []).spare)
     }
 }

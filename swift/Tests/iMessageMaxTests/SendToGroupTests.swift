@@ -270,7 +270,9 @@ final class StubGroupStarter: GroupStarting, @unchecked Sendable {
 
     func write() throws -> Result<Void, SendFailure> { try result() }
 
-    func start(handles: [String], text: String) async -> Result<Void, SendFailure> {
+    func start(
+        handles: [String], text: String, watchForRecord: @escaping RecordWatch
+    ) async -> Result<Void, SendFailure> {
         calls.update { $0.append(handles) }
         do { return try result() } catch {
             XCTFail("\(error)")
