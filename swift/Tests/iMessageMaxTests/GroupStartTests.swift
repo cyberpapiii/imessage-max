@@ -186,7 +186,14 @@ final class GroupStartTests: XCTestCase {
         XCTAssertTrue(saved.needsPuttingBack)
         saved.putBack()
         XCTAssertNil(setting.value)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+
+        // A copy that started late saves its position after the others quit.
+        setting.value = users
+        saved.remember()
+        saved.putBack()
+        setting.value = corner
+        saved.putBack()
+        XCTAssertEqual(setting.value, users)
     }
 
     func testAProcessIsKnownByItsArguments() {

@@ -198,16 +198,13 @@ struct SavedPosition: Sendable {
     /// position that the user's Messages saved last stays.
     func putBack() {
         guard needsPuttingBack, !isCopyRunning() else { return }
-        if let current = read(), Self.isTheCopys(current) {
-            let kept = (try? Data(contentsOf: file)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-            write(kept.isEmpty ? nil : kept)
-        }
-        try? FileManager.default.removeItem(at: file)
+        // The file stays, because a copy that starts late can still save its
+        // own position after this.
+        let kept = (try? Data(contentsOf: file)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        write(kept.isEmpty ? nil : kept)
     }
 
-    var needsPuttingBack: Bool {
-        FileManager.default.fileExists(atPath: file.path) || read().map(Self.isTheCopys) ?? false
-    }
+    var needsPuttingBack: Bool { read().map(Self.isTheCopys) ?? false }
 
     static func isTheCopys(_ position: String) -> Bool {
         let numbers = position.split(separator: " ").compactMap { Double($0) }
