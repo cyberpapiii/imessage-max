@@ -31,6 +31,6 @@
 	<key>ExitTimeOut</key>
 	<integer>20</integer>
 	<key>ProcessType</key>
-	<string>Standard</string>
+	<string>Interactive</string>
 </dict>
 </plist>

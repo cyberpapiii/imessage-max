@@ -36,11 +36,12 @@ struct ParticipantChats {
         db: Database,
         chatPredicate: String? = nil,
         isGroup: Bool? = nil,
+        noOneElse: Bool = false,
         order: Order,
         limit: Int
     ) throws -> [Chat] {
         guard !matchesNothing else { return [] }
-        let (filter, params) = whereClause(chatPredicate: chatPredicate, isGroup: isGroup)
+        let (filter, params) = whereClause(chatPredicate: chatPredicate, isGroup: isGroup, noOneElse: noOneElse)
         let ordering: String
         var orderParams: [Any] = []
         switch order {
@@ -62,7 +63,7 @@ struct ParticipantChats {
         }
     }
 
-    private func whereClause(chatPredicate: String?, isGroup: Bool?) -> (String, [Any]) {
+    private func whereClause(chatPredicate: String?, isGroup: Bool?, noOneElse: Bool) -> (String, [Any]) {
         var clauses: [String] = []
         var params: [Any] = []
         for group in handleGroups {
@@ -72,6 +73,15 @@ struct ParticipantChats {
                             WHERE \(HandleLookup.matches(group)))
                 """)
             params += group.map { $0 as Any }
+        }
+        if noOneElse {
+            let everyone = handleGroups.flatMap { $0 }
+            clauses.append("""
+                NOT EXISTS (SELECT 1 FROM chat_handle_join other
+                            JOIN handle oh ON oh.ROWID = other.handle_id
+                            WHERE other.chat_id = c.ROWID AND NOT (\(HandleLookup.matches(everyone, alias: "oh"))))
+                """)
+            params += everyone.map { $0 as Any }
         }
         if let isGroup {
             clauses.append(isGroup ? SQLFragments.isGroup() : SQLFragments.isDirect())

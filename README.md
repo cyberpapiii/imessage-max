@@ -518,16 +518,18 @@ Send a message or file attachment (requires Automation permission for Messages.a
 ```text
 send(to="Contact A", text="Checking in")
 send(chat_id="chat123", text="Please use the latest draft")
+send(participants=["Contact A", "Contact B"], text="See you both at 7")
 send(chat_id="chat123", file_paths=["/path/save-the-date.jpg"])
 send(to="Contact A", file_paths=["/path/reference.png"], text="Sharing the file here")
 ```
 
 Rules:
-- Exactly one of `to` or `chat_id`
+- Exactly one of `to`, `chat_id` or `participants`
 - At least one of `text` or `file_paths`
 - If you pass both, `send` sends the files first and the text last
 - `to` takes a contact name, a phone number, or an email. A name must match exactly one number or email in Contacts. A name that matches more, even two handles of one contact, returns `ambiguous` with the candidates and sends nothing. `find_contact` lists them
 - A phone number or email that Messages has never seen starts a new conversation, and so does the full name of a contact whose one handle is such a handle. A partial name ("Sam" for Samira Khan) whose one match Messages has never seen returns `ambiguous` with that candidate, so the agent can check with the user first. The response `message` then says "Messages had no conversation with <handle> before this send." A number written without a country code is read in the Mac's region, and one that cannot be read that way is refused
+- `participants` takes the people in an existing group, leaving you out, and sends to the group that holds exactly them. When several groups fit, or a name fits several contacts, it returns `ambiguous` with `groups` (each with its `chat_id`, name, people and last message) or `candidates`, and sends nothing. It does not start a new group
 
 Attachment paths must be absolute or start with `~/`. `send` checks the
 path one component at a time and refuses it if any component is a symbolic

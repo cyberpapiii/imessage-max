@@ -33,6 +33,8 @@ final class ServiceFilesContractTests: XCTestCase {
         XCTAssertNotEqual(KeepRunning.relaunchExitCode, 0)
         XCTAssertEqual(plist["ThrottleInterval"] as? Int, 10,
                        "kickstart -k waits out the throttle, and a restart must finish inside the companion's wait")
+        XCTAssertEqual(plist["ProcessType"] as? String, "Interactive",
+                       "a daemon's default priority leaves a list_chats waiting seconds for a CPU on a busy Mac")
         XCTAssertNil(plist["StandardErrorPath"], "launchd does not expand ~; the helper opens its own log")
         // launchd SIGKILLs a job that outlives ExitTimeOut, 5 s by default,
         // and a kill relaunches it even with Keep running off. The drain's

@@ -84,8 +84,8 @@ final class SendResolverTests: XCTestCase {
             XCTFail("Unexpected failure: \(message)")
         case .success:
             XCTFail("Unexpected success")
-        case .ambiguous(_, .partialNameNewHandle):
-            XCTFail("Unexpected partial-name refusal")
+        case .ambiguous(_, .partialNameNewHandle), .ambiguous(_, .severalGroups):
+            XCTFail("Unexpected reason")
         case .ambiguous(let candidates, .multipleMatches):
             XCTAssertEqual(candidates.count, 2)
             XCTAssertEqual(candidates[0].handle, "+15555550123")
