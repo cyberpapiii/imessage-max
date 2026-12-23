@@ -449,7 +449,7 @@ actor HTTPTransport {
         guard let sessionId = request.headers[.mcpSessionId] else {
             return errorResponse(.badRequest, "Missing Mcp-Session-Id header")
         }
-        guard await sessionManager.validate(sessionId: sessionId) else {
+        guard let lease = await SSELease.take(sessionId: sessionId, streams: sseManager, sessions: sessionManager) else {
             return errorResponse(.notFound, "Invalid or expired session. Please re-initialize.")
         }
 
@@ -459,31 +459,19 @@ actor HTTPTransport {
         responseHeaders[.connection] = "keep-alive"
         responseHeaders[.mcpSessionId] = sessionId
 
-        let connectionInfo = SSEConnectionInfo(sessionId: sessionId)
-        let channel = await sseManager.register(info: connectionInfo)
-        let connectionId = connectionInfo.id
-        let sseManager = self.sseManager
-        let sessionManager = self.sessionManager
-        guard await sessionManager.validate(sessionId: sessionId, acquire: true) else {
-            await sseManager.unregister(connectionId: connectionId)
-            return errorResponse(.notFound, "Invalid or expired session. Please re-initialize.")
-        }
-
         return Response(
             status: .ok,
             headers: responseHeaders,
             body: .init { writer in
                 do {
-                    for await event in channel.stream {
+                    for await event in lease.events {
                         try await writer.write(ByteBuffer(string: event))
-                        await sessionManager.touch(sessionId: sessionId)
+                        await lease.touch()
                     }
                     // Hummingbird ends the response only on finish. Without
                     // this call, a server-side close left the client's stream open.
                     try await writer.finish(nil)
                 } catch {}
-                await sseManager.unregister(connectionId: connectionId)
-                await sessionManager.release(sessionId)
             }
         )
     }
@@ -608,6 +596,52 @@ actor HTTPTransport {
             headers: [.contentType: "application/json"],
             body: .init(byteBuffer: ByteBuffer(data: JSONRPC.error(id: id, code: code, message: message)))
         )
+    }
+}
+
+/// One SSE stream's registration and its hold on the session. Only the
+/// response body holds it, and its deinit gives both back, because
+/// Hummingbird drops the body without running it when the client left before
+/// the head was written.
+private final class SSELease: Sendable {
+    let events: AsyncStream<String>
+    private let connection: SSEConnectionInfo
+    private let streams: SSEConnectionManager
+    private let sessions: SessionManager
+
+    private init(
+        events: AsyncStream<String>, connection: SSEConnectionInfo,
+        streams: SSEConnectionManager, sessions: SessionManager
+    ) {
+        self.events = events
+        self.connection = connection
+        self.streams = streams
+        self.sessions = sessions
+    }
+
+    /// nil when the session is unknown or has expired. Registers first, so a
+    /// session that ends in between closes the stream too.
+    static func take(
+        sessionId: String, streams: SSEConnectionManager, sessions: SessionManager
+    ) async -> SSELease? {
+        let connection = SSEConnectionInfo(sessionId: sessionId)
+        let channel = await streams.register(info: connection)
+        guard await sessions.validate(sessionId: sessionId, acquire: true) else {
+            await streams.unregister(connectionId: connection.id)
+            return nil
+        }
+        return SSELease(events: channel.stream, connection: connection, streams: streams, sessions: sessions)
+    }
+
+    func touch() async {
+        await sessions.touch(sessionId: connection.sessionId)
+    }
+
+    deinit {
+        Task { [connection, streams, sessions] in
+            await streams.unregister(connectionId: connection.id)
+            await sessions.release(connection.sessionId)
+        }
     }
 }
 

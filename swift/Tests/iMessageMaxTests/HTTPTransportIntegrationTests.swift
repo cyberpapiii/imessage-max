@@ -508,6 +508,33 @@ final class HTTPTransportIntegrationTests: XCTestCase {
         }
     }
 
+    /// Hummingbird drops a response without running its body when the client
+    /// left before the head was written.
+    func testAStreamWhoseBodyNeverRunsReleasesItsSession() async throws {
+        var configuration = HTTPTransport.Configuration.test
+        configuration.maxSessions = 1
+        let transport = makeTestTransport(configuration: configuration)
+        let app = await transport.application()
+
+        try await app.test(TestingSetup.router) { client in
+            var headers: HTTPFields = [.accept: "text/event-stream"]
+            headers[.mcpSessionId] = try await client.initializeSession()
+            let request = Request(
+                head: .init(method: .get, scheme: "http", authority: "localhost", path: "/", headerFields: headers),
+                body: .init(buffer: ByteBuffer())
+            )
+            let status = await transport.handleGet(request: request).head.status
+            XCTAssertEqual(status, .ok)
+
+            var next = HTTPResponse.Status.serviceUnavailable
+            for _ in 0..<100 where next != .ok {
+                next = try await client.post(initializeBody(id: 2)).head.status
+                if next != .ok { await AsyncTimeout.sleep(.milliseconds(20)) }
+            }
+            XCTAssertEqual(next, .ok, "the abandoned stream still holds the only session")
+        }
+    }
+
     /// At the cap a new client gets a session, and the client of the least
     /// recently active one gets 404 and starts again (088 #33).
     func testSecondSessionAtCapacityClosesTheOldestOne() async throws {
