@@ -229,12 +229,11 @@ final class DualEraStdioTests: XCTestCase {
             _ = await iterator.next()
             await base.feed(Data(cancel.utf8))
 
-            let sent = try await base.waitForFirstSend()
-            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: sent) as? [String: Any])
+            await base.endInput()
+            await dual.drain()
             XCTAssertLessThan(clock.now - begin, .seconds(5), "the call ran on after \(cancel)")
-            XCTAssertEqual(reply["id"] as? Int, 5)
-            XCTAssertEqual((reply["result"] as? [String: Any])?["isError"] as? Bool, true, "\(reply)")
-            await dual.stop()
+            let sent = await base.sentCount()
+            XCTAssertEqual(sent, 0, "a request its client withdrew gets no reply")
         }
     }
 
@@ -255,6 +254,20 @@ final class DualEraStdioTests: XCTestCase {
         }
     }
 
+    /// `echo '<request>' | imessage-max` ends its input at once.
+    func testEveryRequestIsAnsweredWhenInputEndsRightAfterIt() async throws {
+        for _ in 1...20 {
+            let replies = try await repliesUntilEndOfInput([
+                initializeBody(id: 1, protocolVersion: "2025-11-25"),
+                #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                #"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+                #"{"jsonrpc":"2.0","id":3,"method":"no/such","params":{}}"#,
+                modernBody(id: 4, method: "server/discover"),
+            ], catalog: catalog)
+            XCTAssertEqual(Set(replies.compactMap { $0["id"] as? Int }), [1, 2, 3, 4], "\(replies)")
+        }
+    }
+
     func testMalformedLegacyToolCallsAreRefusedAndLogged() async throws {
         let log = Log.Capture()
         let replies = try await Log.$capture.withValue(log) {
@@ -272,7 +285,7 @@ final class DualEraStdioTests: XCTestCase {
         XCTAssertTrue(calls.contains { $0.hasPrefix("call tool=probe lane=legacy-stdio outcome=invalid_params ms=") }, "\(calls)")
     }
 
-    func testALegacyRequestReusingARunningCallsIdIsRefused() async throws {
+    func testARequestReusingARunningCallsIdIsRefused() async throws {
         let (started, startedSink) = AsyncStream<Void>.makeStream()
         let base = FakeBaseTransport()
         let catalog = ToolCatalog([waitForCancelTool(started: startedSink)])
@@ -284,7 +297,8 @@ final class DualEraStdioTests: XCTestCase {
 
         await base.feed(Data(call.utf8))
         await base.feed(Data(#"{"jsonrpc":"2.0","id":5,"method":"tools/list","params":{}}"#.utf8))
-        await base.waitForSent(2)
+        await base.feed(Data(modernBody(id: 5, method: "server/discover").utf8))
+        await base.waitForSent(3)
         for data in await base.sentMessages() {
             let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             XCTAssertEqual(reply["id"] as? Int, 5)
@@ -299,7 +313,7 @@ final class DualEraStdioTests: XCTestCase {
         await base.endInput()
         try await service.value
         let sent = await base.sentCount()
-        XCTAssertEqual(sent, 2, "a call its client withdrew gets no reply")
+        XCTAssertEqual(sent, 3, "a call its client withdrew gets no reply")
     }
 
     func testACallThatOutlastsTheEndOfInputBoundIsCancelledAndAnswered() async throws {
