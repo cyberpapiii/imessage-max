@@ -11,7 +11,39 @@ tags: [send, group-chat, accessibility, messages-app]
 
 # Starting a new group chat in the background
 
-Status: proven once on macOS 27.3 with a prototype, on 2026-12-23. One message to two reserved fictional numbers created one new group (`chat.style` 43, both handles) while another app stayed in front. The message row had `error` 4, as expected for numbers nobody has. The numbers have no iMessage, so the group was SMS. Not in the product yet.
+Status: a route that shows nothing is proven on macOS 27.3 up to the Return key, with SIP on (2026-12-23). Eight runs in a row built the draft with both people and the text right, and typed and removed one letter. In each, sampling about every 5 ms found no visible Messages window, no desktop switch, and the user's front app and focused window unchanged. Return has not been pressed on this route. It did send on the older, visible route: one message to two fictional numbers made one new group (`chat.style` 43). Not in the product yet.
+
+## The route: run Messages on a desktop that is not showing
+
+Messages takes keys only once it believes it is active, and activating it orders its window in. So let it do that on a user desktop (Space type 0) other than the current one.
+
+1. Stop if Messages is active. Hide it, and keep the `AXUIElement` of its window. `AXWindows` is empty while the window is on a desktop that is not showing, but a reference taken earlier keeps working.
+2. `SLSProcessAssignToSpace(connection, pid, space)`, the private SkyLight call named for what the Dock's Assign To menu does. The window moves at once, while hidden. Check with `CGSCopySpacesForWindows` before going on.
+3. `unhide()`. The window opens on the other desktop.
+4. Send `imessage:open?addresses=<a>,<b>&body=<text>` as a GetURL Apple event to the pid. It fills in several people and the text.
+5. Read back every recipient and the body. Stop on any difference.
+6. Post the window-focus record with `SLPSPostEventRecordTo` (byte 0x8a = 1), then set `AXFocused` and press `messageBodyField`. The record alone was not enough. Keys posted with `CGEvent.postToPid` now arrive, and Edit > Send Message is enabled.
+7. Type one letter, see it in the body, remove it. Then Return, or Send Message (neither tried here).
+8. Post the record with byte 0x8a = 2, hide, confirm hidden through `AXHidden`, then assign the process back. Assigning back before it is hidden flashed the window once. `NSRunningApplication.isHidden` lags without a run loop.
+
+Post each key-up a second time with empty flags, as Beeper does. That may also cure the stuck comma described below.
+
+## Open before building it
+
+- The send itself on this route.
+- A Mac with one desktop has nowhere to put the window. Say so and send nothing.
+- Messages not running, or running with no window; a full-screen app in front; more than one display; a locked screen.
+- Whether assigning back leaves Messages tied to that desktop until it quits.
+- macOS 27.3 grants Accessibility per controlled app and starts on Ask First, so setup must lead people to Always for Messages (beeper/platform-imessage PR 246).
+- These are private calls. Look each up at run time, and refuse to start a group when one is missing.
+
+## Learned from other projects
+
+- beeper/platform-imessage (MIT) creates groups with SIP on. It parks the window in an unmanaged Space through SkyLight's bridge classes, and otherwise hides it behind its own window. On 27.3, creating that Space through the bridge returned nothing here. `CGSSpaceCreate` made one, but no call tried would move the Messages window into it.
+- cua-driver (MIT) can put app windows on a virtual display. Not tried: it adds a display to the user's Mac.
+- BlueBubbles needs SIP off to create groups.
+
+# Earlier routes, all visible
 
 ## What cannot work
 
@@ -31,7 +63,7 @@ Before Return, type one letter, read the body, and take the letter out. This cau
 
 ## The window must not show
 
-The owner requires that nothing appears on screen. No route tested meets that, so this is not built. Measured on 2026-12-23 by sampling the on-screen window list every 4 to 10 ms, with unsent drafts to fictional numbers.
+The owner requires that nothing appears on screen. No route in this section meets that. Measured on 2026-12-23 by sampling the on-screen window list every 4 to 10 ms, with unsent drafts to fictional numbers.
 
 The cause: Messages takes keys, Return included, only once it believes it is active. The focus record that makes it active also orders its window in. After that the window can be hidden again and keys keep arriving, so a run that starts with Messages already in that state looks clean. That made early results look better than they were.
 
@@ -52,7 +84,7 @@ Traps in the To field:
 - Typing can open a list of suggested contacts. It hides the rest of the window from Accessibility, and a stray key could pick a real person. `AXPress` on `PopoverDismissRegion` closes it.
 - The comma that confirms a recipient seems to stay held down. The next number is split into pieces, and later commas are ignored.
 
-## Also open, if a hidden route is ever found
+## Also open
 
 - A group of iMessage users, and one that mixes iMessage and SMS.
 - Messages with no window, minimized, on another Space, or behind a locked screen.
