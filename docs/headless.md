@@ -139,7 +139,7 @@ With Messages in iCloud on, macOS can keep older attachments only in iCloud. `ge
 
 ## One user per Mac
 
-The released app's helper always listens on port 47821. Run iMessage Max for one desktop user on each Mac. If a second user logs in with iMessage Max installed, their helper cannot bind the port and restarts every 10 seconds. Leave iMessage Max off in that user's Login Items, or do not log them in.
+The released app's helper always listens on port 47821. Run iMessage Max for one desktop user on each Mac. If a second user logs in with iMessage Max installed, their helper cannot take the port. It keeps running, serves only stdio clients (Codex, Claude Desktop) over that user's own socket, and logs `http=port_in_use`; HTTP clients such as Plug reach the first user's helper, which refuses the second user's token. It takes the port once the port is free. Leave iMessage Max off in that user's Login Items, or do not log them in.
 
 Each user's token lives in that user's `~/Library/Application Support/iMessage Max/token`. Run the SSH checks below as the iMessage Max user.
 
@@ -175,7 +175,7 @@ If the companion is running, brew quits and reopens it, and it also checks every
 Some updates also change the helper's launchd plist. launchd keeps the plist it loaded when the helper was registered, and only the app can load the new one. The helper still moves to the new binary on its own, then logs this warning:
 
 ```
-WARN This update changed the helper's launchd plist, and launchd still runs the helper under the old one. Open iMessage Max, or run: open "/Applications/iMessage Max.app" --args --register-helper
+WARN This update changed the helper's launchd plist, and launchd still runs the helper under the old one. Open iMessage Max, or quit it and run: open -n "/Applications/iMessage Max.app" --args --register-helper
 ```
 
 When you see it, open the app over Screen Sharing, or run the two commands below from SSH. A companion that is running does this by itself within a minute.
@@ -276,13 +276,15 @@ Each start logs one `Started version=… pid=… transport=http addr=127.0.0.1:4
 
 **The bridge says the user "is not logged in to this Mac's desktop".** Nobody has a desktop session for that user. Log in over Screen Sharing, or turn on automatic login, then disconnect without logging out.
 
-**`launchctl print` says "Could not find service".** Check `stat -f%Su /dev/console` first. If the user is logged in, someone used Stop iMessage Max…, which unloads the helper, or the helper is not registered. Run `open "/Applications/iMessage Max.app" --args --register-helper` (quit the companion first), or open the app over Screen Sharing and choose Start iMessage Max.
+**`launchctl print` says "Could not find service".** Check `stat -f%Su /dev/console` first. If the user is logged in, someone used Stop iMessage Max…, which unloads the helper, or the helper is not registered. Run `open -n "/Applications/iMessage Max.app" --args --register-helper` (quit the companion first), or open the app over Screen Sharing and choose Start iMessage Max.
 
 **The helper is loaded but not running, and `runs` does not climb.** It quit with Keep running off. Run the `--register-helper` command above, or open the app and choose Start iMessage Max. Also check that iMessage Max is on in System Settings → General → Login Items & Extensions.
 
-**`runs` climbs every 10 seconds.** The helper starts and exits. Read the end of the log. Common causes are another process on port 47821 (`lsof -nP -iTCP:47821 -sTCP:LISTEN`), often a second user's helper, and a token file with the wrong mode or owner. The token file must be mode 0600 and owned by the user.
+**`runs` climbs every 10 seconds.** The helper starts and exits. Read the end of the log. The `Startup failed:` line names the cause, such as a token file owned by another user or a folder the helper cannot use. The token file must be mode 0600 and owned by the user.
 
-**curl gets `Connection refused`.** Nothing listens on 47821. Work through the three cases above.
+**The log says `http=port_in_use`, or the bridge works and curl gets HTTP 401.** Another process holds port 47821, often a second user's helper. `runs` does not climb: the helper stays up, serves stdio clients, and tries the port again at least every 30 seconds. `sudo lsof -nP -iTCP:47821 -sTCP:LISTEN` names the process, another user's included. Quit it, and the helper takes the port.
+
+**curl gets `Connection refused`.** Nothing listens on 47821. Work through the cases above.
 
 **curl gets HTTP 401.** The token is wrong. Read it as the same user that runs the helper. The log shows one `auth=rejected` line per refused request.
 

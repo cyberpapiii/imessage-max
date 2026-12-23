@@ -30,8 +30,11 @@ Add the version's entry to `CHANGELOG.md`, then commit the bump.
 cd swift && make release-check
 ```
 
-This builds, runs the suite, and checks the version files. Before you tag,
-expect a "Not on a matching tag yet" line.
+This runs every check `build.yml` runs: the version files, shellcheck, the
+server, companion and contract tests, the shutdown tests against the release
+binary, and MCP conformance (which downloads the pinned runner with npm). It
+needs `shellcheck` (`brew install shellcheck`) and Node. Before you tag, expect
+a "Not on a matching tag yet" line.
 
 ## 3. Dry-run the release workflow
 
