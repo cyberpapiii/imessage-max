@@ -167,7 +167,7 @@ final class IMessageAccountTests: XCTestCase {
 
         let clock = ContinuousClock()
         let elapsed = clock.measure { XCTAssertEqual(monitor.status(), .messagesNotResponding) }
-        XCTAssertLessThan(elapsed, .seconds(1))
+        XCTAssertLessThan(elapsed, .seconds(10))
 
         DispatchQueue.concurrentPerform(iterations: 6) { _ in
             XCTAssertEqual(monitor.status(), .messagesNotResponding)

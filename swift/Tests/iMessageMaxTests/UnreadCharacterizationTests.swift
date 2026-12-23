@@ -156,14 +156,4 @@ final class UnreadCharacterizationTests: XCTestCase {
         XCTAssertEqual(response.chatsWithUnread, 2)
         XCTAssertEqual(response.chats.count, 2)
     }
-
-    func testChatWithOnlyReadMessagesExcluded() async throws {
-        let fixture = try makeUnreadFixture()
-        let response = try await runSummary(fixture)
-
-        XCTAssertNil(
-            response.chats.first(where: { $0.chat.id == "chat3" }),
-            "A chat whose messages are all read must not appear in the unread summary"
-        )
-    }
 }

@@ -50,34 +50,33 @@ final class AppleTimeParseTests: XCTestCase {
         XCTAssertEqual(plainDate, expected, "ISO input without fractional seconds must round-trip exactly")
     }
 
-    func testNaturalKeywords() throws {
-        let keywords = [
-            "yesterday", "today",
-            "this week", "this month", "this year",
-            "last week", "last month", "last year",
-        ]
-        for keyword in keywords {
-            XCTAssertNotNil(AppleTime.parse(keyword), "\(keyword) should parse")
+    func testThisPeriodAndNamedDaysStartAtTheirFirstMidnight() throws {
+        let calendar = Calendar.current
+        let (today, parsed) = try onOneDay { _ in
+            try ["today", "yesterday", "this week", "this month", "this year"].map { ($0, try parsedDate($0)) }
         }
-
-        let (startOfDay, today) = try onOneDay { _ in try parsedDate("today") }
-        XCTAssertEqual(
-            today.timeIntervalSince1970, startOfDay.timeIntervalSince1970, accuracy: tolerance,
-            "today should be the start of the current day"
-        )
-
-        let (startOfToday, yesterday) = try onOneDay { _ in try parsedDate("yesterday") }
-        let startOfYesterday = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: startOfToday))
-        XCTAssertEqual(
-            yesterday.timeIntervalSince1970, startOfYesterday.timeIntervalSince1970, accuracy: tolerance,
-            "yesterday should be the start of the previous day"
-        )
+        let expected = [
+            "today": today,
+            "yesterday": calendar.date(byAdding: .day, value: -1, to: today),
+            "this week": calendar.dateInterval(of: .weekOfYear, for: today)?.start,
+            "this month": calendar.dateInterval(of: .month, for: today)?.start,
+            "this year": calendar.dateInterval(of: .year, for: today)?.start,
+        ]
+        for (input, date) in parsed {
+            XCTAssertEqual(date, try XCTUnwrap(expected[input] ?? nil), input)
+        }
     }
 
-    func testNDaysAgo() throws {
-        for input in ["3 days ago", "2 weeks ago", "1 month ago"] {
-            let date = try parsedDate(input)
-            XCTAssertLessThan(date, Date(), "\(input) should be in the past")
+    func testLastPeriodAndNAgoCountBackFromToday() throws {
+        let table: [(input: String, unit: Calendar.Component, back: Int)] = [
+            ("last week", .day, 7), ("last month", .month, 1), ("last year", .year, 1),
+            ("1 day ago", .day, 1), ("3 days ago", .day, 3), ("2 weeks ago", .day, 14), ("5 months ago", .month, 5),
+        ]
+        let calendar = Calendar.current
+        let (today, parsed) = try onOneDay { _ in try table.map { try parsedDate($0.input) } }
+        for (row, date) in zip(table, parsed) {
+            let expected = try XCTUnwrap(calendar.date(byAdding: row.unit, value: -row.back, to: today))
+            XCTAssertEqual(calendar.startOfDay(for: date), calendar.startOfDay(for: expected), row.input)
         }
     }
 

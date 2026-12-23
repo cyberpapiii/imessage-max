@@ -207,8 +207,15 @@ final class GetMessagesSinceToolTests: XCTestCase {
         }
         let floor = try await ids(limit: 0)
         XCTAssertEqual(floor, ["msg_100"], "limit 0 clamps up to 1")
+
+        try fixture.execute("BEGIN")
+        for row in 200...700 {
+            try fixture.insertMessage(rowId: row, guid: "s-\(row)", text: "m\(row)", date: date(row), isFromMe: false, handleId: 1)
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+        }
+        try fixture.execute("COMMIT")
         let ceiling = try await ids(limit: 9999)
-        XCTAssertEqual(ceiling, ["msg_100", "msg_101", "msg_103", "msg_106", "msg_107"])
+        XCTAssertEqual(ceiling.count, 500, "506 messages are waiting")
     }
 
     func testQueryCountDoesNotGrowWithPageSize() async throws {

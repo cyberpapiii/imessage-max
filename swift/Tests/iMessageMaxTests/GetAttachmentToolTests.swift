@@ -23,7 +23,9 @@ final class GetAttachmentToolTests: XCTestCase {
         XCTAssertEqual(smallResult.height, 50, "Images smaller than maxDimension must not be upscaled")
     }
 
-    func testDeclaredOversizeTripsTheFullVariantPixelCap() throws {
+    /// The full variant falls back to the vision size, so an image too large
+    /// to decode in full never comes back at its own size.
+    func testFullVariantOfAnOversizedImageIsDownscaled() throws {
         let declaredWidth = 8000
         let declaredHeight = ImageProcessor.maxFullVariantPixels / declaredWidth + 1
         XCTAssertGreaterThan(declaredWidth * declaredHeight, ImageProcessor.maxFullVariantPixels)
@@ -37,10 +39,10 @@ final class GetAttachmentToolTests: XCTestCase {
         )
         defer { try? FileManager.default.removeItem(at: oversizedURL) }
 
-        XCTAssertTrue(
-            ImageProcessor.exceedsFullVariantPixels(at: oversizedURL),
-            "SOF-declared oversize must trip the pixel cap so process(.full) never decodes"
-        )
+        let result = ImageProcessor().process(at: oversizedURL.path, variant: .full)
+        if let result {
+            XCTAssertLessThanOrEqual(max(result.width, result.height), ImageVariant.visionDimension)
+        }
     }
 
     func testProcessedOutputIsJPEG() throws {

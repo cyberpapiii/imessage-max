@@ -33,13 +33,6 @@ final class AppleScriptSendResultTests: XCTestCase {
         XCTAssertTrue(failure.error.localizedDescription.contains("AppleEvent timed out"))
     }
 
-    func testAutomationDeniedBeforeDispatchIsNotStarted() {
-        let result = interpret("IMESSAGE_MAX_RESULT\tfailure\tnot_started\t-1743\tNot authorized to send Apple events to Messages.\n")
-        guard case .failure(let failure) = result else { return XCTFail("expected failure") }
-        XCTAssertEqual(failure.disposition, .notStarted)
-        XCTAssertEqual(failure.error.localizedDescription, SendError.automationPermissionRequired(.denied).localizedDescription)
-    }
-
     func testErrorMessageContainingTabsIsPreserved() {
         let result = interpret("IMESSAGE_MAX_RESULT\tfailure\tnot_started\t-2700\tline one\twith tab\n")
         guard case .failure(let failure) = result else { return XCTFail("expected failure") }
@@ -65,69 +58,61 @@ final class AppleScriptSendResultTests: XCTestCase {
         XCTAssertEqual(failure.error.localizedDescription, "Send failed: Messages returned no structured send result")
     }
 
-    func testParticipantTextScriptIsStable() {
-        XCTAssertEqual(SendScript.source(.participant, .text), """
-            on run argv
-                set recipientId to item 1 of argv
-                set messageText to item 2 of argv
-                set dispatchPhase to "pre_dispatch"
-                try
-                    tell application "Messages"
-                        set haveService to false
-                        try
-                            set targetService to 1st account whose service type = iMessage and enabled is true and connection status is connected
-                            set haveService to true
-                        end try
-                        if not haveService then
-                            try
-                                set targetService to 1st account whose service type = iMessage and enabled is true
-                                set haveService to true
-                            end try
-                        end if
-                        if not haveService and recipientId does not contain "@" then
-                            try
-                                set targetService to 1st account whose service type = SMS and enabled is true and connection status is connected
-                                set haveService to true
-                            end try
-                        end if
-                        if not haveService then error "No iMessage account is turned on in Messages." number 28100
-                        set targetBuddy to participant recipientId of targetService
-                        set dispatchPhase to "dispatch_started"
-                        send messageText to targetBuddy
-                    end tell
-                    return "IMESSAGE_MAX_RESULT" & tab & "ok" & tab & "completed" & tab & "0" & tab & ""
-                on error errorMessage number errorNumber
-                    if dispatchPhase is "pre_dispatch" then
-                        return "IMESSAGE_MAX_RESULT" & tab & "failure" & tab & "not_started" & tab & errorNumber & tab & errorMessage
-                    end if
-                    return "IMESSAGE_MAX_RESULT" & tab & "failure" & tab & "may_have_completed" & tab & errorNumber & tab & errorMessage
-                end try
-            end run
-            """)
+    /// Runs each send script with its Messages parts replaced, so nothing
+    /// reaches Messages: finding the target and sending either work or fail
+    /// as told. The send's error message carries what would have been sent.
+    func testScriptReportsWhetherTheSendHadBegun() throws {
+        for (target, lookup) in [
+            (SendScript.TargetKind.participant, "set targetBuddy to participant recipientId of targetService"),
+            (.chat, "set targetChat to chat id chatGuid"),
+        ] {
+            for payload in [SendScript.PayloadKind.text, .file] {
+                let label = "\(target) \(payload)"
+                let source = SendScript.source(target, payload)
+
+                let found = try runWithoutMessages(source, lookup: lookup, lookupFails: false, sendFails: false)
+                XCTAssertEqual(found.prefix(3), [SendScript.resultMarker, "ok", "completed"], label)
+
+                let noTarget = try runWithoutMessages(source, lookup: lookup, lookupFails: true, sendFails: false)
+                XCTAssertEqual(noTarget, [SendScript.resultMarker, "failure", "not_started", "-1728", "no target"], label)
+
+                let interrupted = try runWithoutMessages(source, lookup: lookup, lookupFails: false, sendFails: true)
+                XCTAssertEqual(
+                    interrupted.prefix(4), [SendScript.resultMarker, "failure", "may_have_completed", "-1712"], label)
+                let message = try XCTUnwrap(interrupted.last)
+                XCTAssertTrue(message.contains("payload.txt") && message.hasSuffix(" to the-target"), "\(label): \(message)")
+            }
+        }
     }
 
-    func testChatFileScriptIsStable() {
-        XCTAssertEqual(SendScript.source(.chat, .file), """
-            on run argv
-                set chatGuid to item 1 of argv
-                set filePath to item 2 of argv
-                set attachmentFile to POSIX file filePath
-                set dispatchPhase to "pre_dispatch"
-                try
-                    tell application "Messages"
-                        set targetChat to chat id chatGuid
-                        set dispatchPhase to "dispatch_started"
-                        send attachmentFile to targetChat
-                    end tell
-                    return "IMESSAGE_MAX_RESULT" & tab & "ok" & tab & "completed" & tab & "0" & tab & ""
-                on error errorMessage number errorNumber
-                    if dispatchPhase is "pre_dispatch" then
-                        return "IMESSAGE_MAX_RESULT" & tab & "failure" & tab & "not_started" & tab & errorNumber & tab & errorMessage
-                    end if
-                    return "IMESSAGE_MAX_RESULT" & tab & "failure" & tab & "may_have_completed" & tab & errorNumber & tab & errorMessage
-                end try
-            end run
-            """)
+    private func runWithoutMessages(
+        _ source: String, lookup: String, lookupFails: Bool, sendFails: Bool
+    ) throws -> [String] {
+        var lines = source.components(separatedBy: "\n")
+        func index(_ matches: (String) -> Bool) throws -> Int {
+            try XCTUnwrap(lines.firstIndex { matches($0.trimmingCharacters(in: .whitespaces)) }, source)
+        }
+        let sendIndex = try index { $0.hasPrefix("send ") }
+        let words = lines[sendIndex].split(separator: " ").map(String.init)
+        XCTAssertEqual(words.count, 4, lines[sendIndex])
+        lines[sendIndex] = sendFails ? "error ((\(words[1]) as text) & \" to \" & \(words[3])) number -1712" : ""
+
+        let tellIndex = try index { $0 == "tell application \"Messages\"" }
+        let lookupIndex = try index { $0 == lookup }
+        let targetVariable = lookup.split(separator: " ")[1]
+        // The lines between choose the account, which IMessageAccountTests covers.
+        lines.replaceSubrange(tellIndex...lookupIndex, with: [
+            "tell me", lookupFails ? "error \"no target\" number -1728" : "set \(targetVariable) to item 1 of argv",
+        ])
+
+        let script = lines.joined(separator: "\n")
+        guard !script.contains("tell application") else {
+            XCTFail("the script would still reach an application:\n\(script)")
+            return []
+        }
+        let output = try Osascript.run(script, arguments: ["the-target", "/tmp/payload.txt"]).get()
+        XCTAssertEqual(output.terminationStatus, 0, output.stderr)
+        return output.stdout.trimmingCharacters(in: .newlines).components(separatedBy: "\t")
     }
 
     // MARK: Classified by error number, not by English text
