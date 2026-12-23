@@ -44,10 +44,13 @@ Two traps in the message box: an empty one answers `kAXErrorNoValue`, not an emp
 
 `SLSProcessAssignToSpace(pid, 0)` ends the assignment and leaves the windows where they are, so Messages is not tied to a desktop afterwards.
 
+The installed helper, with the grant made in the app, sent one approved message to two fictional numbers through `send`: one new group, `confirmed` in 4.2 s, and no Messages window in 2,222 samples over 25 s.
+
+On 27.3 the grant is not where older macOS keeps it. The system TCC database holds `kTCCServiceAccessibilityPerTarget` for the app, while its `kTCCServiceAccessibility` row stays 0. Ask `AXIsProcessTrustedWithOptions` about Messages by name; do not judge by that row.
+
 ## Not tried
 
 - A full-screen app in front, more than one display, a locked screen, and macOS before 27.3.
-- The helper inside the installed app, with its own Accessibility grant.
 
 ## Learned from other projects
 

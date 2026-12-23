@@ -3,6 +3,7 @@ import Foundation
 import IMessageMaxContract
 import IOKit.ps
 import IOKit.pwr_mgt
+import Synchronization
 
 /// While the `keep-awake` file exists beside the token file, the helper holds
 /// a PreventUserIdleSystemSleep assertion, so the Mac does not sleep while
@@ -116,6 +117,10 @@ struct SleepSettings: Equatable, Sendable {
     /// `pmset disablesleep 1`.
     var sleepDisabled: Bool?
 
+    /// IOKit keeps a table behind these calls that it changes without a lock:
+    /// two diagnose calls at once crashed the helper.
+    private static let reading = Mutex(())
+
     /// Reads IOKit's power preferences. The two copy functions are what
     /// pmset reads; IOKit exports them but the SDK does not declare them, so
     /// they are looked up at run time and a missing one reads as unknown.
@@ -127,10 +132,12 @@ struct SleepSettings: Equatable, Sendable {
         }
         let source = IOPSCopyPowerSourcesInfo()
             .flatMap { IOPSGetProvidingPowerSourceType($0.takeRetainedValue())?.takeUnretainedValue() as String? }
-        return SleepSettings(
-            activePreferences: copy("IOPMCopyActivePMPreferences"),
-            systemSettings: copy("IOPMCopySystemPowerSettings"),
-            powerSource: source)
+        return reading.withLock { _ in
+            SleepSettings(
+                activePreferences: copy("IOPMCopyActivePMPreferences"),
+                systemSettings: copy("IOPMCopySystemPowerSettings"),
+                powerSource: source)
+        }
     }
 
     init(sleepMinutes: Int? = nil, sleepDisabled: Bool? = nil) {
