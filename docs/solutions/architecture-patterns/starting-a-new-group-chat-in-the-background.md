@@ -35,7 +35,7 @@ The owner requires that nothing appears on screen. The recipe above fails that: 
 
 - Opening the `messages://` link unhides Messages, through `NSWorkspace` with `hides` set and also as a GetURL Apple event sent straight to the process.
 - Parking the window off-screen does not hold. Messages, or the window server, puts it back on the display.
-- `NSRunningApplication.hide()`, then File > New Message through `AXPress`, kept the window off screen in five runs and showed it in two. The app's hidden flag stayed true in both, so the flag proves nothing. What differs between the runs is unknown.
+- `NSRunningApplication.hide()`, then File > New Message through `AXPress`, kept the window off screen in five runs and showed one in two (the first of those counted any on-screen Messages window, whatever its size). The app's hidden flag stayed true in both, so the flag proves nothing. What differs between the runs is unknown.
 - A hidden window still accepts the focus record, typed keys and `AXValue`.
 - Entering two recipients that way is not reliable yet. Typed digits and a comma made one correct recipient, then split the second number into pieces. In later runs the comma was ignored.
 
