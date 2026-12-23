@@ -61,7 +61,6 @@ final class PersonLookupTests: XCTestCase {
         }
     }
 
-    /// Without words to match, every contact would.
     func testPunctuationAloneMatchesNoContact() async {
         let resolver = ContactResolver(seedCache: ["+15550000001": "Jo Smith"])
         for query in ["--", " - ", "j-"] {

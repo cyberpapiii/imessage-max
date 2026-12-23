@@ -43,8 +43,6 @@ final class LogTests: XCTestCase {
         return { _ = dup2(saved, STDERR_FILENO) }
     }
 
-    /// Waits for `condition`, polling. The deadline only guards against a
-    /// hang; no assertion depends on how long the wait takes.
     private func waitUntil(_ what: String, _ condition: () -> Bool) throws {
         let deadline = Date().addingTimeInterval(30)
         while !condition() {
@@ -68,7 +66,6 @@ final class LogTests: XCTestCase {
             && current.st_ino == named.st_ino && current.st_dev == named.st_dev
     }
 
-    /// Writes `line` to stderr on its own thread until stopped.
     private final class LineWriter: Sendable {
         let line: String
         private let state = Mutex((written: 0, stop: false))
@@ -178,7 +175,6 @@ final class LogTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "after\n")
     }
 
-    /// 088 #31: the timer, not a test call, starts the check.
     func testTheRotationTimerRotates() throws {
         let restoreStandardError = keepStandardError()
         addTeardownBlock { Log.stopRotating() }
@@ -202,10 +198,8 @@ final class LogTests: XCTestCase {
         XCTAssertFalse(current.contains("before-\(token)"), current)
     }
 
-    /// A rotation while another thread writes loses no line and splits none
-    /// across the two files. Darwin's dup2 failed writes with EBADF during
-    /// the swap until `standardErrorSwap` covered it. The test fires the
-    /// check itself, so exactly one rotation runs, while the writer is busy.
+    /// Darwin's dup2 failed writes with EBADF during the swap until
+    /// `standardErrorSwap` covered it.
     func testARotationWhileWritingLosesAndSplitsNoLine() throws {
         let restoreStandardError = keepStandardError()
         addTeardownBlock { Log.stopRotating() }

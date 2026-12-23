@@ -2,11 +2,9 @@ import MCP
 import XCTest
 @testable import iMessageMax
 
-/// 088 #37 and #38: how far one search call reads, how it says where it
-/// stopped, and the case-insensitive attributedBody prefilter.
+/// 088 #37 and #38.
 final class SearchScanTests: XCTestCase {
-    /// One match, the oldest message, behind `fillers` newer rows that pass
-    /// no Swift check. Text lives only in attributedBody, as on recent macOS.
+    /// Text lives only in attributedBody, as on recent macOS.
     private func buriedMatchFixture(match: String, fillers: Int = 1_200) throws -> ToolTestDatabase {
         let fixture = try directChatFixture(name: "search-scan")
         try fixture.execute("BEGIN")
@@ -64,8 +62,6 @@ final class SearchScanTests: XCTestCase {
         XCTAssertNil(page["partial"], "every message was checked")
     }
 
-    /// Out of time, the answer says it is partial and where it stopped, and
-    /// the cursor carries on from there until the match turns up.
     func testASearchOutOfTimeSaysWhereItStoppedAndResumes() async throws {
         let fixture = try buriedMatchFixture(match: "the volcano erupted")
         var cursor: String?

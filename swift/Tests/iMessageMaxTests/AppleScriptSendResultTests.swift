@@ -180,8 +180,6 @@ final class AppleScriptSendResultTests: XCTestCase {
         XCTAssertTrue(error.localizedDescription.contains("Operation not permitted"), error.localizedDescription)
     }
 
-    /// A "Can't get" that names the attachment is about the file, not the
-    /// chat or person.
     func testMissingObjectNamingTheFileIsNotAMissingTarget() throws {
         let error = try XCTUnwrap(failure("-1728", "Impossible d’obtenir file \"photo.png\".", file: "photo.png")).error
         XCTAssertNotEqual(error.localizedDescription, missing.localizedDescription)

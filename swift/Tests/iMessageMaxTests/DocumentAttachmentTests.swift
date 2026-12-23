@@ -124,8 +124,7 @@ final class DocumentAttachmentTests: XCTestCase {
     }
 }
 
-/// A PDF whose pages hold one line of text each, or, for a nil page, only a
-/// filled rectangle, like a scan with no text layer.
+/// A nil page holds only a filled rectangle, like a scan with no text layer.
 private func makePDF(pages: [String?]) -> Data {
     let data = NSMutableData()
     var box = CGRect(x: 0, y: 0, width: 612, height: 792)

@@ -318,8 +318,6 @@ func makeTestSetupPermissions() -> SetupPermissionService {
     SetupPermissionService(contactsRequest: { (true, "authorized") }, automationRequest: { (true, "authorized") })
 }
 
-/// get_attachment's reply as a client reads it: the metadata JSON, then the
-/// images and texts that follow it.
 struct AttachmentReply {
     let metadata: [String: Any]
     let images: [(data: Data, mimeType: String)]

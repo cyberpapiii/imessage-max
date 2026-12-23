@@ -144,9 +144,6 @@ enum DiagnoseTool {
 
         let (automationOk, automationStatus) = await automationProbe()
 
-        // Only the database blocks every tool. Without Contacts names are
-        // missing and without Automation sends stop; each shows in its own
-        // capabilities, and a Mac that leaves Contacts off on purpose is ready.
         let overallStatus: DiagnoseStatus = dbOk ? .ready : .needsSetup
 
         let automation: Capability
@@ -163,8 +160,6 @@ enum DiagnoseTool {
         // would stop on the same refusal, or wait on a prompt nobody sees.
         let accountStatus: IMessageAccountStatus = automationOk ? (await accountProbe() ?? .notChecked) : .notChecked
         let account = accountStatus.capability
-        // Signed out, turned off or missing: Messages has nothing to send
-        // through, so the send capabilities say so in place of `supported`.
         let sendBlockedByAccount = automationOk && accountStatus.blocksSending
         let send = sendBlockedByAccount
             ? Capability(state: .degraded, note: account.note, fix: account.fix, detail: CapabilityKey.imessageAccount.rawValue)
@@ -264,8 +259,6 @@ enum DiagnoseTool {
         "This connection never receives \(NewMessagesNotification.name). Call wait_for_messages to "
         + "block until a new message arrives, or poll get_messages_since with the next_rowid it returns."
 
-    /// Only `HTTPTransport.notifyNewMessages` sends notifications, and only to
-    /// legacy HTTP sessions, so the answer depends on who asks.
     static func liveInbox(lane: ToolCallDispatch.Lane?, watcherLive: Bool) -> Capability {
         let detail: LiveInboxDetail = watcherLive ? .pollOnly : .watcherNotRunning
         guard case .legacyHTTP = lane else {

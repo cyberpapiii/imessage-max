@@ -220,8 +220,6 @@ final class HTTPTransportLiveSocketTests: XCTestCase {
         }
     }
 
-    /// connect() returns only once the bind has an outcome, and a taken port
-    /// is an outcome, not an error: the transport binds once it frees.
     func testConnectReportsATakenPortAndBindsOnceItFrees() async throws {
         let holder = try HeldPort()
         var configuration = HTTPTransport.Configuration.test
@@ -295,7 +293,6 @@ final class HTTPTransportLiveSocketTests: XCTestCase {
     }
 }
 
-/// A listener on a free loopback port, as another process would hold it.
 final class HeldPort {
     let port: Int
     private var fd: Int32

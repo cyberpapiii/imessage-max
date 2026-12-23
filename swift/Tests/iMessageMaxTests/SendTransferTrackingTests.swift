@@ -36,7 +36,7 @@ final class SendTransferTrackingTests: XCTestCase {
 
     /// The first send's dispatch waits for the other send to snapshot the
     /// transfers, which is the interleaving that made both read both
-    /// transfers. Each send must report its own transfer.
+    /// transfers.
     func testConcurrentSendsOfTheSameNameReadTheirOwnTransfers() async throws {
         let messages = FakeTransfers(
             existing: [("old", "failed")],
@@ -58,7 +58,6 @@ final class SendTransferTrackingTests: XCTestCase {
         XCTAssertEqual(Set(messages.statusQueries), ["t1", "t2"], "each send polls only the transfer it created")
     }
 
-    /// An earlier failed transfer of the same name is not this send's.
     func testEarlierTransferOfTheSameNameIsIgnored() throws {
         let messages = FakeTransfers(
             existing: [("old", "failed")],
@@ -86,8 +85,6 @@ final class SendTransferTrackingTests: XCTestCase {
     }
 }
 
-/// Messages' outgoing file transfers. A send adds one, with the status
-/// given for its recipient.
 private final class FakeTransfers: Sendable {
     private struct State {
         var transfers: [(id: String, status: String)]

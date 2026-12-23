@@ -18,7 +18,6 @@ struct SearchWords {
         self.fuzzy = fuzzy
     }
 
-    /// Matches `phrase` as one piece, spaces included.
     init?(phrase: String?) {
         guard let phrase, !phrase.isEmpty else { return nil }
         self.phrase = phrase
@@ -29,7 +28,6 @@ struct SearchWords {
 
     private static let termLimit = 8
 
-    // Dropping an OR term or requiring an exact fuzzy match would lose candidates.
     var scansAllText: Bool { !hasTerms || fuzzy || (!matchAll && terms.count > Self.termLimit) }
 
     func prefilter(_ builder: QueryBuilder) {
@@ -49,8 +47,6 @@ struct SearchWords {
         return matchAll ? terms.allSatisfy(found) : terms.contains(where: found)
     }
 
-    /// The part of `text` to show for a match: the whole query where it stands
-    /// as typed, otherwise the earliest word that matches.
     func firstMatch(in text: String) -> Range<String.Index>? {
         if let whole = locate(phrase, in: text, words: []) { return whole }
         let words = fuzzyWords(in: text)
@@ -74,7 +70,6 @@ struct SearchWords {
     }
 
     // Only cells within the edit budget of the diagonal can contribute.
-    // Keep two narrow bands even for very long words.
     static func within(_ limit: Int, _ term: String, _ word: String) -> Bool {
         let target = Array(word)
         let m = term.count, n = target.count

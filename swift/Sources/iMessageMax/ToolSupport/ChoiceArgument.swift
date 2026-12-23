@@ -1,7 +1,7 @@
 import MCP
 
-/// Reads an argument whose schema lists its values. Any other value is an
-/// error, never a silently different answer.
+/// A value the schema does not list is an error, never a silently different
+/// answer.
 enum ChoiceArgument {
     static func schema<Choice: CaseIterable & RawRepresentable<String>>(_: Choice.Type) -> Value {
         schema(Choice.allCases.map(\.rawValue))

@@ -4,8 +4,8 @@ import MCP
 enum FindContactTool {
     static let name = "find_contact"
     static let limit = IntArgument(name: "limit", defaultValue: 5, range: 1...25)
-    /// The contacts ranked by recency. A two-letter query on a large address
-    /// book matches thousands, and ranking reads chat.db for each handle.
+    /// A two-letter query on a large address book matches thousands of
+    /// contacts, and ranking looks up every handle of each one in chat.db.
     static let rankedContacts = 200
 
     static let description = """

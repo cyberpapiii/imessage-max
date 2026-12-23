@@ -435,8 +435,6 @@ final class SendResolverTests: XCTestCase {
         XCTAssertEqual(resolved.recipientHandle, "+15550000001")
     }
 
-    /// iMessage and SMS DMs with one person: the one with the newest message
-    /// wins, not the highest ROWID.
     func testDuplicateDMsPickTheOneWithTheNewestMessage() async throws {
         let fixture = try ToolTestDatabase(name: "send-duplicate-dm")
         try fixture.insertHandle(rowId: 1, handle: "+15550000001")

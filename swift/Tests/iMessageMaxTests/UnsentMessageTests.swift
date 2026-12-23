@@ -33,9 +33,8 @@ final class UnsentMessageTests: XCTestCase {
         XCTAssertNil(byId["msg_5"]?["unsent"])
     }
 
-    /// The columns missing, as on a Mac before Messages could unsend: the
-    /// row reads the way every tool showed it before this change, an edited
-    /// message with no text.
+    /// The columns are missing on a Mac before Messages could unsend, so the
+    /// row reads as an edited message with no text.
     func testWithoutTheUnsendColumnsAnUnsentRowIsABlankEdit() async throws {
         let fixture = try makeUnsendFixture()
         try fixture.execute("ALTER TABLE message DROP COLUMN message_summary_info")

@@ -311,7 +311,6 @@ enum ListChatsTool {
         }
     }
 
-    /// The row a page starts after, in its sort order.
     private enum PageStart {
         case recent(date: Int64, chatId: Int64)
         case mostActive(count: Int64, date: Int64, chatId: Int64)

@@ -18,7 +18,6 @@ func testSocketPath(in folder: String, name: String = "s.sock") throws -> Socket
     try SocketPath.resolve(override: "\(folder)/\(name)")
 }
 
-/// A blocking client connection, the way a bridge or a stale probe makes one.
 func connectClient(_ socket: SocketPath) throws -> Int32 {
     let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { throw POSIXError(.EIO) }
@@ -46,8 +45,6 @@ func writeLine(_ fd: Int32, _ line: String) {
     }
 }
 
-/// Reads newline-delimited lines from a blocking fd. Every read waits at
-/// most `timeout`, so a missing reply fails the test instead of hanging it.
 final class LineReader {
     let fd: Int32
     private var pending: [UInt8] = []

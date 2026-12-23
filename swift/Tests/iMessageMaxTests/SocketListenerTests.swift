@@ -321,7 +321,6 @@ final class SocketListenerTests: XCTestCase {
         }
 
         let overflow = try client()
-        // Closed on accept, so the write may meet a broken pipe.
         writeUntilError(overflow.fd, Array("one too many\n".utf8))
         XCTAssertNil(try overflow.nextLine(), "the connection past the cap reads EOF")
         try assertEchoes(live[1], "the others are still served")
@@ -330,7 +329,6 @@ final class SocketListenerTests: XCTestCase {
         let deadline = Date().addingTimeInterval(10)
         while true {
             let reader = try client()
-            // Until the slot frees, the helper closes this one on accept.
             writeUntilError(reader.fd, Array("a freed slot\n".utf8))
             if try reader.nextLine() == "a freed slot" { break }
             guard Date() < deadline else { return XCTFail("the closed connection never freed its slot") }

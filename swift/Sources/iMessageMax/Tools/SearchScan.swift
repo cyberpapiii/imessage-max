@@ -9,8 +9,6 @@ struct SearchFilters {
     var before: Int64?
     var unansweredHours: Int?
 
-    // Whitespace alone still asks SQLite for text-bearing rows when combined
-    // with another filter, but has no words to confirm in Swift.
     var termsToConfirm: SearchWords? {
         words?.hasTerms == true ? words : nil
     }
@@ -58,8 +56,6 @@ struct SearchFilters {
     }
 }
 
-/// How far one call may read through rows that fail the Swift check before it
-/// answers with what it has.
 struct ScanBudget {
     static let perCall: Duration = .seconds(3)
 
@@ -72,9 +68,7 @@ struct ScanBudget {
     }
 }
 
-/// Where a scan stopped when its budget ran out before it filled the page.
-/// `searchedTo` is the timestamp of the last message it checked; the cursor
-/// goes on from there.
+/// `searchedTo` is the timestamp of the last message the scan checked.
 struct SearchScanStop: Equatable {
     let searchedTo: String?
     let rowsRead: Int
@@ -92,7 +86,6 @@ struct SearchScan {
     let filters: SearchFilters
     let sort: TimelineOrder
     let pageSize: Int
-    /// Keeps only the first match in each chat.
     var onePerChat = false
 
     private static let newestWindow = 512
@@ -141,8 +134,6 @@ struct SearchScan {
         return matched
     }
 
-    // SQL narrows, Swift confirms, and a check that rejects whole SQL pages
-    // resumes from the last row until the page is full.
     private func page(scope: ChatScope, cursor: TimelineCursor?, limit resultLimit: Int, budget: ScanBudget) throws -> Page {
         if resultLimit <= Self.newestWindow, filters.mayStartAmongNewest(scope, schema: schema, sort: sort, cursor: cursor) {
             let (sql, params) = filters.listed(

@@ -3,9 +3,8 @@ import Foundation
 enum MessageTextExtractor {
     static let photoPlaceholder = "[Photo]"
 
-    /// Replaces \u{FFFC} (object replacement character, one per inline
-    /// attachment) with `photoPlaceholder`. Falls back to the attributedBody
-    /// typedstream when plain text is empty.
+    /// Messages puts one \u{FFFC} (object replacement character) in the text for
+    /// each inline attachment.
     static func extract(text: String?, attributedBody: Data?) -> String? {
         let raw = text.flatMap { $0.isEmpty ? nil : $0 } ?? attributedBody.flatMap(extractFromTypedstream)
         return raw?.replacingOccurrences(of: "\u{FFFC}", with: photoPlaceholder)
@@ -17,8 +16,7 @@ enum MessageTextExtractor {
     /// length follows, and 0x82 a little-endian 4-byte one (text of 32 KB or
     /// more). It then reads that many bytes as UTF-8 text.
     static func extractFromTypedstream(_ data: Data) -> String? {
-        // Re-base the data. Callers may pass a Data slice whose indices don't
-        // start at 0, and all the math below assumes zero-based absolute indexing.
+        // Callers may pass a Data slice whose indices don't start at 0.
         let data = data.startIndex == 0 ? data : Data(data)
 
         guard let nsStringRange = data.range(of: Data("NSString".utf8)) ??

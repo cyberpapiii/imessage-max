@@ -280,8 +280,8 @@ final class DiagnoseToolTests: XCTestCase {
         XCTAssertNotNil(result.capabilities["perm_contacts"]?.fix)
     }
 
-    /// Only the database decides the top-level status. A Mac that leaves
-    /// Contacts off, or has no Automation yet, is still ready to read.
+    /// A Mac that leaves Contacts off, or has no Automation yet, is still
+    /// ready to read.
     func testOverallStatusFollowsTheDatabaseOnly() async throws {
         for (contacts, automation) in [
             (PermissionStatus.denied, PermissionStatus.denied), (.notDetermined, .notDetermined),
@@ -303,8 +303,6 @@ final class DiagnoseToolTests: XCTestCase {
         XCTAssertEqual(blocked.status, .needsSetup)
     }
 
-    /// Automation never asked: sends stop before reaching Messages, so the
-    /// agent must show the fix instead of trying.
     func testAutomationNotDeterminedIsPermissionGatedWithTheAppFix() async throws {
         for holder in [DiagnoseToolTests.inApp, DiagnoseToolTests.bareExecutable] {
             let result = try await DiagnoseTool.execute(

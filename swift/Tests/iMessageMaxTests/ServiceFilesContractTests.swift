@@ -82,7 +82,6 @@ final class ServiceFilesContractTests: XCTestCase {
         XCTAssertEqual(direct, [], "run a check through its make target, so release-check has it too")
     }
 
-    /// Raising the package floor must also raise what the app and the cask ask for.
     func testMinimumMacOSVersionIsTheSameEverywhere() throws {
         let plist = try XCTUnwrap(
             PropertyListSerialization.propertyList(
