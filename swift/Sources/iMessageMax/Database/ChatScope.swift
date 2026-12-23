@@ -21,6 +21,9 @@ struct ChatScope {
         named.map(String.init) ?? SQLFragments.homeChat(of: messageId, preferShown: hidesChats)
     }
 
+    /// CROSS JOIN fixes SQLite's loop order to the chat, then its join rows by
+    /// chat_message_join's primary key, then each message by rowid. A named
+    /// chat therefore never scans every message to check each one's chats.
     static func readMemberships(_ query: QueryBuilder) {
         query.from("""
             chat c
@@ -29,13 +32,6 @@ struct ChatScope {
             """)
     }
 
-    /// Reads messages `m` into `query` and joins each one to the one chat `c`
-    /// that lists it. A named chat's messages come from chat_message_join by
-    /// chat id, which uses that table's primary key. CROSS JOIN fixes
-    /// SQLite's loop order to the chat, then its join rows, then each message
-    /// by rowid. A named chat therefore never scans every message to check
-    /// each one's chats. Without a named chat, each message joins its home
-    /// chat, and the query leaves out hidden chats when the scope hides them.
     func read(_ query: QueryBuilder, screened: Bool = true, orderedByMessageDate: Bool = false) {
         if let named {
             Self.readMemberships(query)
