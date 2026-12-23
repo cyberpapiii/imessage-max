@@ -1,4 +1,5 @@
 import AppKit
+import IMessageMaxContract
 import Observation
 import SwiftUI
 
@@ -68,15 +69,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // `make install` and uninstall scripts pass these. Launch arguments
     // reach only a new launch of the app.
     let arguments = CommandLine.arguments
-    let scripted = arguments.contains("--register-helper") || arguments.contains("--unregister-helper")
+    let registers = arguments.contains(CompanionOption.registerHelper.flag)
+    let unregisters = arguments.contains(CompanionOption.unregisterHelper.flag)
     if !design.isActive {
       model.startMonitoring()
-      if arguments.contains("--register-helper") { model.registerHelper() }
-      if arguments.contains("--unregister-helper") { model.unregisterHelperAndQuit() }
+      if registers { model.registerHelper() }
+      if unregisters { model.unregisterHelperAndQuit() }
     }
     // A person who opens the app sees Settings, on Permissions. A launch at
     // login stays quiet in the menu bar.
-    if design.isActive || !(scripted || Self.launchedAtLogin) { settings.show(.permissions) }
+    if design.isActive || !(registers || unregisters || Self.launchedAtLogin) { settings.show(.permissions) }
   }
 
   private static var launchedAtLogin: Bool {

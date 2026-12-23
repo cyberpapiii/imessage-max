@@ -92,6 +92,15 @@ public enum ServerOption: String, CaseIterable, Sendable {
   }
 }
 
+/// Launch arguments of the companion app that scripts pass, and that the
+/// helper's log names. swift/Makefile and the operator guides repeat them.
+public enum CompanionOption: String, CaseIterable, Sendable {
+  case registerHelper = "register-helper"
+  case unregisterHelper = "unregister-helper"
+
+  public var flag: String { "--\(rawValue)" }
+}
+
 /// The helper's log lines that tell the companion why launchd keeps
 /// restarting it. A helper that cannot start logs one `marker` line, then
 /// exits non-zero; one that starts logs `startedMarker`.
