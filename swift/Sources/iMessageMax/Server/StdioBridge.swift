@@ -39,7 +39,7 @@ enum BridgeOutcome: Equatable, Sendable {
             case .foreignPeer(let uid):
                 "The iMessage Max socket is served by another user (uid \(uid)). Open iMessage Max in your own account to start it."
             case .unsafeFolder(let path):
-                "Folder \(path) belongs to another user, is not a folder, or others can write to it. Pass --socket-path with a path in a private folder you own."
+                SocketSetupError.unsafeFolder(path: path).description
             case .connectFailed(let reason):
                 "Cannot connect to iMessage Max: \(reason). Quit and reopen iMessage Max."
             }
@@ -570,25 +570,21 @@ private final class BridgeSession: @unchecked Sendable {
     // MARK: Helper to client
 
     private func pumpDown(from connection: BridgeConnection) -> PumpEnd {
-        var pending = Data()
+        var framer = LineFramer(maxLineBytes: SocketTransport.maxUnsentBytes)
         var buffer = [UInt8](repeating: 0, count: StdioBridge.chunkBytes)
         while true {
             let count = read(connection.fd, &buffer, buffer.count)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { return .helperClosed }
-            var scan = pending.count
-            pending.append(contentsOf: buffer[..<count])
-            var start = 0
-            while let newline = pending[scan...].firstIndex(of: 0x0A) {
-                let line = pending.subdata(in: start..<newline)
-                start = newline + 1
-                scan = start
-                guard !line.isEmpty, forwards(line) else { continue }
+            guard let lines = try? framer.append(buffer[..<count]) else {
+                Log.error("iMessage Max sent a line over \(SocketTransport.maxUnsentBytes) bytes; dropping the connection")
+                return .helperClosed
+            }
+            for line in lines where forwards(line) {
                 let error = emit(line)
                 if error == EPIPE { return .stdoutClosed }
                 if error != 0 { return .stdoutFailed("write stdout: \(String(cString: strerror(error)))") }
             }
-            if start > 0 { pending.removeSubrange(0..<start) }
         }
     }
 

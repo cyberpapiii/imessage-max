@@ -78,9 +78,6 @@ struct ExecutableReplacement: Sendable {
         self.idleWait = idleWait
     }
 
-    /// When the new file was first seen complete, in the caller's clock.
-    var replacementSeen: TimeInterval? { replacedAt }
-
     mutating func observe(_ current: ExecutableFile?, callsInFlight: Int, now: TimeInterval) -> Decision {
         // Only a new file counts. A chmod or an extended attribute changes
         // the original's ctime, and a write in place makes macOS kill the

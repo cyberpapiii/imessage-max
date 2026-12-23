@@ -1,5 +1,6 @@
 import Foundation
 import MCP
+import Synchronization
 import XCTest
 @testable import iMessageMax
 
@@ -23,6 +24,21 @@ final class AgentBenchmarks: XCTestCase {
             ANALYZE;
             """)
         let catalog = ToolCatalog(database: fixture.database(), resolver: makeSeededResolver(), access: makeTestMessagesAccess())
+        let counts = Mutex((calls: 0, queries: 0, opens: 0))
+        let counted = ToolCatalog(["get_messages", "search"].compactMap(catalog.definition(named:)).map { definition in
+            ToolDefinition(
+                name: definition.tool.name, description: "", inputSchema: definition.tool.inputSchema, gate: definition.gate
+            ) { arguments in
+                let content = try await definition.handler(arguments)
+                let call = Database.currentCall?.counts
+                counts.withLock {
+                    $0.calls += 1
+                    $0.queries += call?.queries ?? 0
+                    $0.opens += call?.opens ?? 0
+                }
+                return content
+            }
+        })
         print("BENCH catalog bytes=\(try JSONEncoder().encode(catalog.tools).count) rows=\(count)")
         let cases: [(String, String, [String: Value], Int)] = [
             ("history", "get_messages", ["chat_id": "chat1", "limit": 25], 1),
@@ -32,7 +48,7 @@ final class AgentBenchmarks: XCTestCase {
             ("parallel", "get_messages", ["chat_id": "chat1", "limit": 25], 8)
         ]
         for (label, name, args, width) in cases {
-            let startCounts = ToolCallDispatch.totals.withLock { $0 }
+            counts.withLock { $0 = (0, 0, 0) }
             var times: [Double] = []
             var bytes = 0
             for index in 0..<33 {
@@ -40,7 +56,7 @@ final class AgentBenchmarks: XCTestCase {
                 bytes = try await withThrowingTaskGroup(of: Int.self) { group in
                     for _ in 0..<width {
                         group.addTask {
-                            let reply = await ToolCallDispatch.execute(name: name, arguments: args, lane: .modern(transport: "stdio"), catalog: catalog)
+                            let reply = await ToolCallDispatch.execute(name: name, arguments: args, lane: .modern(transport: "stdio"), catalog: counted)
                             guard case .completed(let content, false) = reply else { throw BenchmarkError.invalid }
                             let result = ToolCallDispatch.resultJSON(content: content, isError: false)
                             let body = result["structuredContent"] as? [String: Any]
@@ -56,11 +72,8 @@ final class AgentBenchmarks: XCTestCase {
                 let elapsed = (ContinuousClock.now - start).components
                 if index >= 3 { times.append(Double(elapsed.seconds)*1000 + Double(elapsed.attoseconds)/1e15) }
             }
-            let endCounts = ToolCallDispatch.totals.withLock { $0 }
-            let calls = endCounts.calls - startCounts.calls
+            let (calls, queries, opens) = counts.withLock { ($0.calls, $0.queries / max($0.calls, 1), $0.opens / max($0.calls, 1)) }
             XCTAssertEqual(calls, 33 * width)
-            let queries = (endCounts.queries - startCounts.queries) / calls
-            let opens = (endCounts.opens - startCounts.opens) / calls
             times.sort()
             print("BENCH \(label) width=\(width) n=30 p50_ms=\(times[14]) p95_ms=\(times[28]) bytes=\(bytes) queries=\(queries) reader_opens=\(opens)")
         }

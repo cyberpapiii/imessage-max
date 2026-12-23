@@ -97,32 +97,13 @@ enum ToolCallDispatch {
         Log.info("call tool=\(Log.sanitizedField(name)) \(lane.logFields) outcome=\(outcome) ms=\(String(format: "%.1f", ms))")
     }
 
-    struct Totals {
-        var calls = 0
-        var queries = 0
-        var opens = 0
-        var elapsed: Duration = .zero
-    }
-
-    static let totals = Mutex(Totals())
-
     private static func run(_ name: String, _ definition: ToolDefinition?, arguments: [String: Value]?) async -> (Execution, String) {
         guard let definition else {
             return (.unknownTool, "unknown_tool")
         }
 
         let scope = Database.CallScope()
-        let started = ContinuousClock.now
-        defer {
-            scope.releaseReader()
-            let counts = scope.counts
-            totals.withLock {
-                $0.calls += 1
-                $0.queries += counts.queries
-                $0.opens += counts.opens
-                $0.elapsed += ContinuousClock.now - started
-            }
-        }
+        defer { scope.releaseReader() }
         do {
             let content = try await Database.$currentCall.withValue(scope) {
                 try await withTaskCancellationHandler {

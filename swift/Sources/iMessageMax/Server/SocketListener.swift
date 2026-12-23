@@ -761,7 +761,12 @@ actor SocketTransport: Transport {
 struct LineFramer: Sendable {
     struct Oversized: Error {}
 
+    private let maxLineBytes: Int
     private var pending = Data()
+
+    init(maxLineBytes: Int = JSONRPCMessage.maxRequestBytes) {
+        self.maxLineBytes = maxLineBytes
+    }
 
     mutating func append(_ bytes: some Sequence<UInt8>) throws(Oversized) -> [Data] {
         var scan = pending.count
@@ -769,7 +774,7 @@ struct LineFramer: Sendable {
         var lines: [Data] = []
         var start = 0
         while let newline = pending[scan...].firstIndex(of: 0x0A) {
-            guard newline - start <= JSONRPCMessage.maxRequestBytes else { throw Oversized() }
+            guard newline - start <= maxLineBytes else { throw Oversized() }
             if newline > start {
                 lines.append(pending.subdata(in: start..<newline))
             }
@@ -779,7 +784,7 @@ struct LineFramer: Sendable {
         if start > 0 {
             pending.removeSubrange(0..<start)
         }
-        guard pending.count <= JSONRPCMessage.maxRequestBytes else { throw Oversized() }
+        guard pending.count <= maxLineBytes else { throw Oversized() }
         return lines
     }
 }

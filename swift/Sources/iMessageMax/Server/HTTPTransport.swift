@@ -695,7 +695,7 @@ final class HTTPListenerState: Sendable {
     static func portInUseFix(port: Int) -> String {
         "Another process holds port \(port), perhaps iMessage Max for another user on this Mac. "
             + "HTTP clients such as plug cannot connect until it is free; stdio connections still work. "
-            + "Quit that process or log the other user out. iMessage Max binds the port within 30 seconds of it freeing."
+            + "Quit that process or log the other user out. iMessage Max binds the port within \(BindRetry().maximum.components.seconds) seconds of it freeing."
     }
 }
 
