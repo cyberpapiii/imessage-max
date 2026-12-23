@@ -39,7 +39,7 @@ launchctl bootout gui/$(id -u)/com.cyberpapiii.imessage-max.helper
 
 ## 3. Reset the privacy grants
 
-macOS records the helper's Full Disk Access, Contacts and Automation grants under the app's bundle id, `com.cyberpapiii.imessage-max.menubar`.
+macOS records the helper's Full Disk Access, Contacts, Automation and Accessibility grants under the app's bundle id, `com.cyberpapiii.imessage-max.menubar`.
 
 ```sh
 tccutil reset SystemPolicyAllFiles com.cyberpapiii.imessage-max.menubar

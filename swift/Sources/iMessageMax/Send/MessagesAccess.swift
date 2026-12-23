@@ -72,6 +72,12 @@ final class MessagesAccess: Sendable {
         return answer
     }
 
+    /// For the companion's setup request: macOS shows its own dialog, and the
+    /// user turns the permission on in System Settings afterwards.
+    func requestAccessibility() -> (ok: Bool, status: PermissionStatus) {
+        AccessibilityPermission.status(prompt: true)
+    }
+
     /// Never prompts, because on a headless Mac nobody can answer: osascript
     /// would block until its timeout and leave the outcome unknown. nil when
     /// the script may run.

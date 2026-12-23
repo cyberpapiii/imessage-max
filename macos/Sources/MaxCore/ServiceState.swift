@@ -177,8 +177,9 @@ public enum AppLocation: Sendable, Equatable {
 }
 
 extension DiagnoseResult {
+  /// Never an optional one, which setup does not wait for.
   public var missingGrant: SetupStep? {
-    SetupStep.allCases.first { !hasGrant(for: $0) }
+    SetupStep.allCases.first { !$0.isOptional && !hasGrant(for: $0) }
   }
 
   public func hasGrant(for step: SetupStep) -> Bool {
@@ -187,6 +188,7 @@ extension DiagnoseResult {
     case .fullDiskAccess: database.accessible
     case .contacts: grants(.contacts)
     case .automation: grants(.automation)
+    case .accessibility: grants(.accessibility)
     }
   }
 
@@ -212,6 +214,7 @@ extension DiagnoseResult {
     switch permission {
     case .automation: sendingReady
     case .contacts: namesReady
+    case .accessibility: self[.permAccessibility]?.isSupported == true
     }
   }
 

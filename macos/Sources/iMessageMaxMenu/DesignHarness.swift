@@ -195,7 +195,7 @@ actor FixtureSystem: ServiceSystem {
   private static func diagnosis(_ name: String) -> DiagnoseResult? {
     func diagnosis(
       messages: Bool, contacts: PermissionStatus, sending: CapabilityState,
-      detail: PermissionStatus? = nil, calls: Int = 0
+      detail: PermissionStatus? = nil, calls: Int = 0, groups: CapabilityState = .supported
     ) -> DiagnoseResult {
       DiagnoseResult(
         version: "1.8.0", processID: processID,
@@ -207,6 +207,7 @@ actor FixtureSystem: ServiceSystem {
           authorized: contacts == .authorized, status: contacts, loaded: nil, fix: nil),
         capabilities: [
           CapabilityKey.permAutomation.rawValue: Capability(state: sending, detail: detail?.rawValue),
+          CapabilityKey.permAccessibility.rawValue: Capability(state: groups),
           CapabilityKey.sendTextDM.rawValue: Capability(state: .supported),
           CapabilityKey.liveInbox.rawValue: Capability(
             state: .unsupported, detail: LiveInboxDetail.pollOnly.rawValue),
@@ -223,6 +224,9 @@ actor FixtureSystem: ServiceSystem {
     case "setup-sending":
       diagnosis(
         messages: true, contacts: .authorized, sending: .unverified, detail: .notDetermined)
+    case "groups-off":
+      diagnosis(
+        messages: true, contacts: .authorized, sending: .supported, calls: 1, groups: .permissionGated)
     case "connect": diagnosis(messages: true, contacts: .authorized, sending: .supported)
     case "revoked":
       diagnosis(messages: false, contacts: .authorized, sending: .supported, calls: 1)

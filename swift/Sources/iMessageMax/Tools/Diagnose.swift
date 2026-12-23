@@ -14,6 +14,8 @@ typealias HTTPEndpointProbe = @Sendable () -> DiagnoseResult.HTTPEndpoint?
 
 typealias SleepProbe = @Sendable () -> SleepSettings
 
+typealias GroupStartProbe = @Sendable () async -> GroupStartReadiness
+
 typealias KeepAwakeProbe = @Sendable () -> KeepAwake.State
 
 enum DiagnoseTool {
@@ -72,6 +74,7 @@ enum DiagnoseTool {
                 resolver: resolver,
                 automationProbe: { await MessagesAccess.offPool { access.automationStatus() } },
                 accountProbe: { await MessagesAccess.offPool { access.account.status() } },
+                groupStartProbe: { await MessagesAccess.offPool { GroupStartReadiness.current() } },
                 schemaProbe: { try? db.schema() },
                 liveInboxProbe: liveInbox,
                 httpProbe: http,
@@ -92,6 +95,7 @@ enum DiagnoseTool {
         dbProbe: DatabaseProbe = { Database.checkAccess() },
         automationProbe: AutomationProbe,
         accountProbe: IMessageAccountProbe = { nil },
+        groupStartProbe: GroupStartProbe = { GroupStartReadiness() },
         schemaProbe: SchemaProbe = { nil },
         liveInboxProbe: LiveInboxProbe = { false },
         httpProbe: HTTPEndpointProbe = { nil },
@@ -170,6 +174,23 @@ enum DiagnoseTool {
                 note: "The server cannot verify group file routing before the send. Check the delivered_to and chat fields in the response.")
             : send
 
+        let groupStart = await groupStartProbe()
+        let permAccessibility = groupStart.accessibility
+            ? Capability(state: .supported, detail: PermissionStatus.authorized.rawValue)
+            : Capability(
+                state: .permissionGated, note: accessibilityNote, fix: SetupFix.accessibility(holder: holder),
+                detail: PermissionStatus.notDetermined.rawValue)
+        let startGroup: Capability
+        if !groupStart.macOSSupported {
+            startGroup = Capability(state: .unavailable, note: GroupStartProblem.macOSUnsupported.message)
+        } else if !groupStart.accessibility {
+            startGroup = permAccessibility
+        } else if !groupStart.spareDesktop {
+            startGroup = Capability(state: .degraded, fix: GroupStartProblem.noSpareDesktop.message)
+        } else {
+            startGroup = send
+        }
+
         let verifiedSend: Capability
         if !dbOk {
             verifiedSend = Capability(state: .permissionGated, fix: databaseFix)
@@ -207,6 +228,8 @@ enum DiagnoseTool {
             .sendTextGroup: send,
             .sendFileDM: send,
             .sendFileGroup: sendFileGroup,
+            .startGroup: startGroup,
+            .permAccessibility: permAccessibility,
             .verifiedSend: verifiedSend,
             .attachmentsRead: attachmentsRead,
             .attachmentsOffloaded: attachmentsOffloaded,
@@ -246,6 +269,9 @@ enum DiagnoseTool {
             power: power(sleep: sleepProbe(), keepAwake: keepAwakeProbe(), holder: holder)
         )
     }
+
+    static let accessibilityNote =
+        "Only starting a new group needs Accessibility. Everything else works without it."
 
     static let offloadedNote =
         "get_attachment cannot download a file that Messages keeps only in iCloud. It returns "

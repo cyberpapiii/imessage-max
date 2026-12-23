@@ -140,7 +140,7 @@ public actor ServiceController {
           processID: diagnosis.processID)
       }
       switch permission {
-      case .automation:
+      case .automation, .accessibility:
         return try await system.requestHelperPermission(
           permission, endpoint: configuration.endpoint, processID: diagnosis.processID)
       case .contacts:

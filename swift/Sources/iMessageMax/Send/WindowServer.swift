@@ -1,0 +1,148 @@
+import AppKit
+import ApplicationServices
+
+/// The few private window-server calls that starting a group needs. macOS has
+/// no public way to move another app to a desktop. Each is looked up by name
+/// at run time, so on a macOS that dropped one `shared` is nil and nothing
+/// is attempted.
+struct WindowServer: @unchecked Sendable {
+    struct Desktops: Equatable {
+        /// The desktop or full-screen space each display shows now.
+        var showing: Set<UInt64> = []
+        /// Ordinary desktops, grouped by display, in Mission Control order.
+        var byDisplay: [[UInt64]] = []
+
+        /// A desktop nobody is looking at, on the same display as `home` when
+        /// there is one. The last is the least likely to be one the user
+        /// switches to next.
+        func spare(near home: UInt64?) -> UInt64? {
+            func hidden(_ desktops: [UInt64]) -> UInt64? { desktops.last { !showing.contains($0) } }
+            if let home, let display = byDisplay.first(where: { $0.contains(home) }), let desktop = hidden(display) {
+                return desktop
+            }
+            return byDisplay.lazy.compactMap(hidden).first
+        }
+
+        /// The desktop the user is on, or the first one behind a full-screen app.
+        var ordinaryShowing: UInt64? {
+            let ordinary = byDisplay.joined()
+            return ordinary.first(where: showing.contains) ?? ordinary.first
+        }
+
+        init(showing: Set<UInt64> = [], byDisplay: [[UInt64]] = []) {
+            self.showing = showing
+            self.byDisplay = byDisplay
+        }
+
+        /// `CGSCopyManagedDisplaySpaces`' answer.
+        init(displays: [[String: Any]]) {
+            func id(_ space: [String: Any]?) -> UInt64? { (space?["id64"] as? NSNumber)?.uint64Value }
+            showing = Set(displays.compactMap { id($0["Current Space"] as? [String: Any]) })
+            byDisplay = displays.map { display in
+                (display["Spaces"] as? [[String: Any]] ?? [])
+                    .filter { ($0["type"] as? NSNumber)?.intValue == 0 }.compactMap(id)
+            }
+        }
+    }
+
+    private typealias Connection = @convention(c) () -> Int32
+    private typealias CopyDisplays = @convention(c) (Int32) -> Unmanaged<CFArray>?
+    private typealias CopySpaces = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private typealias Assign = @convention(c) (Int32, pid_t, UInt64) -> Int32
+    private typealias PostRecord = @convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer) -> Int32
+    private typealias ProcessForPID = @convention(c) (pid_t, UnsafeMutableRawPointer) -> Int32
+    private typealias FrontProcess = @convention(c) (UnsafeMutableRawPointer) -> Int32
+    private typealias WindowID = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> AXError
+
+    static let shared = WindowServer()
+
+    private let connection: Connection
+    private let copyDisplays: CopyDisplays
+    private let copySpaces: CopySpaces
+    private let assignProcess: Assign
+    private let postRecord: PostRecord
+    private let processForPID: ProcessForPID
+    private let frontProcess: FrontProcess
+    private let windowID: WindowID
+
+    private init?() {
+        guard let library = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY) else { return nil }
+        let anywhere = UnsafeMutableRawPointer(bitPattern: -2)  // RTLD_DEFAULT
+        func find<T>(_ name: String, _ type: T.Type) -> T? {
+            guard let symbol = dlsym(library, name) ?? dlsym(anywhere, name) else {
+                Log.warning("Starting a group is unavailable: this macOS has no \(name)")
+                return nil
+            }
+            return unsafeBitCast(symbol, to: type)
+        }
+        guard let connection = find("CGSMainConnectionID", Connection.self),
+              let copyDisplays = find("CGSCopyManagedDisplaySpaces", CopyDisplays.self),
+              let copySpaces = find("CGSCopySpacesForWindows", CopySpaces.self),
+              let assignProcess = find("SLSProcessAssignToSpace", Assign.self),
+              let postRecord = find("SLPSPostEventRecordTo", PostRecord.self),
+              let processForPID = find("GetProcessForPID", ProcessForPID.self),
+              let frontProcess = find("_SLPSGetFrontProcess", FrontProcess.self),
+              let windowID = find("_AXUIElementGetWindow", WindowID.self)
+        else { return nil }
+        self.connection = connection
+        self.copyDisplays = copyDisplays
+        self.copySpaces = copySpaces
+        self.assignProcess = assignProcess
+        self.postRecord = postRecord
+        self.processForPID = processForPID
+        self.frontProcess = frontProcess
+        self.windowID = windowID
+    }
+
+    func desktops() -> Desktops {
+        Desktops(displays: copyDisplays(connection())?.takeRetainedValue() as? [[String: Any]] ?? [])
+    }
+
+    func desktop(ofWindow window: UInt32) -> UInt64? {
+        let all: Int32 = 7
+        let spaces = copySpaces(connection(), all, [NSNumber(value: window)] as CFArray)?.takeRetainedValue()
+        return (spaces as? [NSNumber])?.first?.uint64Value
+    }
+
+    /// The call behind the Dock's Options > Assign To. It moves the process's
+    /// windows at once, and new ones open there too. 0 ends the assignment
+    /// and leaves the windows where they are.
+    func assign(_ pid: pid_t, to desktop: UInt64) {
+        _ = assignProcess(connection(), pid, desktop)
+    }
+
+    /// Tells the app that this window has, or has lost, the keyboard, without
+    /// raising it or touching the user's front app. The record's layout comes
+    /// from yabai's focus-without-raise.
+    func setKeyWindow(_ window: UInt32, of pid: pid_t, _ isKey: Bool) {
+        var process: UInt64 = 0
+        guard processForPID(pid, &process) == noErr else { return }
+        var record = [UInt8](repeating: 0, count: 0xf8)
+        record[0x04] = 0xf8
+        record[0x08] = 0x0d
+        record[0x8a] = isKey ? 1 : 2
+        withUnsafeBytes(of: window) { record.replaceSubrange(0x3c..<0x40, with: $0) }
+        _ = record.withUnsafeMutableBytes { postRecord(&process, $0.baseAddress!) }
+    }
+
+    /// Read from the window server, because `NSWorkspace` and
+    /// `NSRunningApplication` go stale in a process with no AppKit run loop.
+    func isFrontmost(_ pid: pid_t) -> Bool {
+        var front: UInt64 = 0
+        var process: UInt64 = 0
+        return frontProcess(&front) == noErr && processForPID(pid, &process) == noErr && front == process
+    }
+
+    func windowNumber(_ window: AXUIElement) -> UInt32? {
+        var number: UInt32 = 0
+        return windowID(window, &number) == .success && number != 0 ? number : nil
+    }
+
+    func hasWindowOnScreen(_ pid: pid_t) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains {
+            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+                && ($0[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0
+        }
+    }
+}

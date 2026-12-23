@@ -11,7 +11,7 @@ tags: [send, group-chat, accessibility, messages-app]
 
 # Starting a new group chat in the background
 
-Status: proven end to end on macOS 27.3 with SIP on (2026-12-23), as a prototype. One message to two reserved fictional numbers made one new SMS group (`chat.style` 43, both handles) with one outgoing row, `error` 4 as expected for numbers nobody has. In 1,359 samples no Messages window of any layer was on screen, the desktop did not switch, and the user's front app and focused window did not change. Eight unsent runs before it gave the same result.
+Status: proven end to end on macOS 27.3 with SIP on (2026-12-23), first as a prototype. It is built into `send` (`start_new_group`). One message to two reserved fictional numbers made one new SMS group (`chat.style` 43, both handles) with one outgoing row, `error` 4 as expected for numbers nobody has. In 1,359 samples no Messages window of any layer was on screen, the desktop did not switch, and the user's front app and focused window did not change. Eight unsent runs before it gave the same result.
 
 ## The route: run Messages on a desktop that is not showing
 
@@ -28,13 +28,23 @@ Messages takes keys only once it believes it is active, and activating it orders
 
 Post each key-up a second time with empty flags, as Beeper does. That may also cure the stuck comma described below.
 
-## Open before building it
+## What the built version adds
 
-- A Mac with one desktop has nowhere to put the window. Say so and send nothing.
-- Messages not running, or running with no window; a full-screen app in front; more than one display; a locked screen.
-- Whether assigning back leaves Messages tied to that desktop until it quits.
-- macOS 27.3 grants Accessibility per controlled app and starts on Ask First, so setup must lead people to Always for Messages (beeper/platform-imessage PR 246).
-- These are private calls. Look each up at run time, and refuse to start a group when one is missing.
+Tried live on 27.3 with unsent drafts, with no Messages window on screen in any of them:
+
+- Messages with its window closed: the link opens a window on the other desktop. Hiding Messages again makes `AXWindows` list it.
+- Messages just launched hidden: its window is on no desktop until it is first shown, and then opens on the assigned one. Bring it back to the user's desktop afterwards, or it would later pull them away.
+- Texts of 3,000 and 19,900 characters, emoji, line breaks, and three people.
+- An address Messages cannot reach: about 0.3 s after the link, its chip reads "<name>, <address>, Not registered". Anything after the address counts as unreachable, so the check does not depend on the language.
+- When a group with exactly these people exists, Messages opens it instead of a new message and shows no chips. The read-back then stops the send.
+- Messages open on screen: refused.
+
+`SLSProcessAssignToSpace(pid, 0)` ends the assignment and leaves the windows where they are, so Messages is not tied to a desktop afterwards.
+
+## Not tried
+
+- A full-screen app in front, more than one display, a locked screen, and macOS before 27.3.
+- The helper inside the installed app, with its own Accessibility grant.
 
 ## Learned from other projects
 

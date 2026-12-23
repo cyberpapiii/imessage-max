@@ -37,7 +37,7 @@ private func granted(_ state: PanelState) -> [SetupStep] {
 
   @Test func thePermissionsAreTheMacOSNamesInOrder() throws {
     let rows = try #require(panel(.notRegistered).permissions).rows
-    #expect(rows.map(\.step.title) == ["Background activity", "Full Disk Access", "Contacts", "Automation"])
+    #expect(rows.map(\.step.title) == ["Background activity", "Full Disk Access", "Contacts", "Automation", "Accessibility"])
     #expect(rows.allSatisfy { !$0.step.purpose.isEmpty })
   }
 
@@ -46,7 +46,7 @@ private func granted(_ state: PanelState) -> [SetupStep] {
     #expect(state.permissions?.current == .backgroundActivity)
     #expect(words(state) == [
       .backgroundActivity: "Off", .fullDiskAccess: "Not checked", .contacts: "Not checked",
-      .automation: "Not checked",
+      .automation: "Not checked", .accessibility: "Not checked",
     ])
     #expect(!state.offersConnect)
   }
@@ -96,6 +96,20 @@ private func granted(_ state: PanelState) -> [SetupStep] {
     #expect(try !diagnosis(automation: "unverified", automationDetail: "messages_not_responding").automationRefused)
   }
 
+  /// Only starting a new group needs it, so it never holds setup open or asks
+  /// for attention.
+  @Test func accessibilityIsOfferedButNeverRequired() throws {
+    let off = panel(.running(try diagnosis(accessibility: "permission-gated")))
+    #expect(off.phase == .ready)
+    #expect(off.attention == nil)
+    #expect(off.permissions?.current == nil)
+    #expect(words(off)[.accessibility] == "Off")
+    #expect(off.permissions?.rows.last?.offersOptional == true)
+    #expect(try diagnosis(accessibility: "permission-gated").missingGrant == nil)
+    let older = panel(.running(try diagnosis()))
+    #expect(words(older)[.accessibility] == nil, "an older helper cannot turn it on")
+  }
+
   @Test func limitedContactsCountAsGranted() throws {
     let state = panel(.running(try diagnosis(contactsStatus: "limited")))
     #expect(words(state)[.contacts] == "Some contacts")
@@ -103,7 +117,7 @@ private func granted(_ state: PanelState) -> [SetupStep] {
   }
 
   @Test func everyPermissionOnIsReady() throws {
-    let state = panel(.running(try diagnosis()), facts: SetupFacts(connected: ["Codex"]))
+    let state = panel(.running(try diagnosis(accessibility: "supported")), facts: SetupFacts(connected: ["Codex"]))
     #expect(state.phase == .ready)
     #expect(state.status == .running)
     #expect(state.attention == nil)

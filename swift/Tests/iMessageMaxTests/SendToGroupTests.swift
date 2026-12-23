@@ -27,15 +27,16 @@ final class SendToGroupTests: XCTestCase {
     }
 
     private func send(
-        _ people: [Value], in fixture: ToolTestDatabase, contacts: [String: String]? = nil, runner: StubScriptRunner
+        _ people: [Value], in fixture: ToolTestDatabase, contacts: [String: String]? = nil, runner: StubScriptRunner,
+        starter: StubGroupStarter? = nil, extra: [String: Value] = [:]
     ) async throws -> [String: Any] {
         let names = contacts ?? [sam: "Sam Lee", samEmail: "Sam Lee", alex: "Alex Roe", kim: "Kim Poe"]
         let tool = SendTool(
-            db: fixture.database(), resolver: ContactResolver(seedCache: names), runner: runner,
+            db: fixture.database(), resolver: ContactResolver(seedCache: names), runner: runner, groupStarter: starter,
             verifier: SendVerifier(db: fixture.database(), maxAttempts: 1, pollInterval: .milliseconds(0)))
         let content: [Tool.Content]
         do {
-            content = try await tool.execute(args: ["participants": .array(people), "text": "hi"])
+            content = try await tool.execute(args: ["participants": .array(people), "text": "hi"].merging(extra) { $1 })
         } catch let failure as ToolFailure {
             content = failure.content
         }
@@ -123,6 +124,114 @@ final class SendToGroupTests: XCTestCase {
         }
     }
 
+    // MARK: - Starting a new group
+
+    private let startNew: [String: Value] = ["start_new_group": true]
+
+    /// Writes what Messages would: the new group and its message.
+    private func starter(_ fixture: ToolTestDatabase, joins: [Int] = [1, 3], error: Int = 0) -> StubGroupStarter {
+        StubGroupStarter {
+            try fixture.insertChat(rowId: 40, guid: "any;+;new")
+            for handle in joins { try fixture.joinChatHandle(chatId: 40, handleId: handle) }
+            try fixture.insertMessage(rowId: 90, guid: "new-1", text: "hi", date: 9_000, isFromMe: true, error: error)
+            try fixture.joinChatMessage(chatId: 40, messageId: 90)
+            return .success(())
+        }
+    }
+
+    func testANewGroupStartsOnlyWhenAsked() async throws {
+        let fixture = try makeFixture()
+        let starter = starter(fixture)
+        let runner = StubScriptRunner()
+        let refused = try await send(["Alex", "Kim"], in: fixture, runner: runner, starter: starter)
+        XCTAssertEqual(refused["status"] as? String, "failed")
+        XCTAssertTrue((refused["error"] as? String ?? "").contains("start_new_group"))
+        XCTAssertEqual(starter.started, [])
+        let unclear = try await send(["Alex", "Kim"], in: fixture, runner: runner, starter: starter, extra: ["start_new_group": "yes"])
+        XCTAssertEqual(unclear["status"] as? String, "failed")
+        XCTAssertEqual(starter.started, [])
+    }
+
+    func testANewGroupIsConfirmedFromChatDb() async throws {
+        let fixture = try makeFixture()
+        let starter = starter(fixture)
+        let runner = StubScriptRunner()
+        let reply = try await send([.string(sam), "Kim"], in: fixture, runner: runner, starter: starter, extra: startNew)
+        XCTAssertEqual(starter.started, [[sam, kim]])
+        XCTAssertEqual(reply["status"] as? String, "confirmed")
+        XCTAssertEqual(reply["chat_id"] as? String, "chat40")
+        XCTAssertEqual(reply["delivered_to"] as? [String], ["Sam Lee", "Kim Poe"])
+        XCTAssertEqual(reply["retry_safe"] as? Bool, false)
+        XCTAssertEqual(runner.invocations, [])
+    }
+
+    func testAnExistingGroupIsUsedInsteadOfANewOne() async throws {
+        let fixture = try makeFixture()
+        let starter = starter(fixture)
+        let runner = StubScriptRunner()
+        _ = try await send(["Sam", "Alex"], in: fixture, runner: runner, starter: starter, extra: startNew)
+        XCTAssertEqual(starter.started, [])
+        XCTAssertEqual(runner.invocations, [.textToChat(guid: "any;+;pair", message: "hi")])
+    }
+
+    /// Sam has a number and an email, so the name alone does not say which.
+    func testANewGroupNeedsOneAddressForEachPerson() async throws {
+        let fixture = try makeFixture()
+        let starter = starter(fixture)
+        let reply = try await send(["Sam", "Kim"], in: fixture, runner: StubScriptRunner(), starter: starter, extra: startNew)
+        XCTAssertEqual(reply["status"] as? String, "ambiguous")
+        XCTAssertEqual((reply["candidates"] as? [[String: Any]])?.count, 2)
+        let twice = try await send(["Kim", .string(kim)], in: fixture, runner: StubScriptRunner(), starter: starter, extra: startNew)
+        XCTAssertEqual(twice["status"] as? String, "failed")
+        let stranger = try await send(
+            ["Zo", "Kim"], in: fixture, contacts: ["+15550000077": "Zoe Hart", kim: "Kim Poe"], runner: StubScriptRunner(),
+            starter: starter, extra: startNew)
+        XCTAssertEqual(stranger["status"] as? String, "ambiguous", "part of a name must not add someone new")
+        XCTAssertEqual(starter.started, [])
+    }
+
+    func testANewGroupTakesNoFiles() async throws {
+        let fixture = try makeFixture()
+        let starter = starter(fixture)
+        let reply = try await send(
+            [.string(sam), "Kim"], in: fixture, runner: StubScriptRunner(), starter: starter,
+            extra: ["start_new_group": true, "file_paths": ["/tmp/a.jpg"]])
+        XCTAssertEqual(reply["status"] as? String, "failed")
+        XCTAssertEqual(reply["retry_safe"] as? Bool, true)
+        XCTAssertEqual(starter.started, [])
+    }
+
+    func testAFailureBeforeReturnIsSafeToRetryAndOneAfterItIsNot() async throws {
+        for (problem, disposition, status, retry) in [
+            (GroupStartProblem.messagesInUse, DeliveryDisposition.notStarted, "failed", true),
+            (.notAcknowledged, .mayHaveCompleted, "uncertain", false),
+        ] {
+            let starter = StubGroupStarter { .failure(SendFailure(.groupNotStarted(problem), disposition: disposition)) }
+            let reply = try await send(
+                [.string(sam), "Kim"], in: makeFixture(), runner: StubScriptRunner(), starter: starter, extra: startNew)
+            XCTAssertEqual(reply["status"] as? String, status)
+            XCTAssertEqual(reply["retry_safe"] as? Bool, retry)
+            XCTAssertEqual(reply["error"] as? String, problem.message)
+        }
+    }
+
+    func testAMessageThatReachedFewerPeopleIsAMismatch() async throws {
+        let fixture = try makeFixture()
+        let reply = try await send(
+            [.string(sam), .string(alex), .string(kim), "+15550000088"], in: fixture, runner: StubScriptRunner(),
+            starter: starter(fixture, joins: [1, 3]), extra: startNew)
+        XCTAssertEqual(reply["status"] as? String, "mismatch")
+        XCTAssertEqual(reply["actual_chat_id"] as? String, "chat40")
+    }
+
+    func testAnUndeliveredNewGroupNamesItsChat() async throws {
+        let fixture = try makeFixture()
+        let reply = try await send(
+            [.string(sam), "Kim"], in: fixture, runner: StubScriptRunner(), starter: starter(fixture, error: 4), extra: startNew)
+        XCTAssertEqual(reply["status"] as? String, "failed_delivery")
+        XCTAssertEqual(reply["chat_id"] as? String, "chat40")
+    }
+
     func testOnlyOneKindOfDestinationIsAccepted() async throws {
         let fixture = try makeFixture()
         let runner = StubScriptRunner()
@@ -132,5 +241,22 @@ final class SendToGroupTests: XCTestCase {
             XCTFail("two destinations must be refused")
         } catch is ToolFailure {}
         XCTAssertEqual(runner.invocations, [])
+    }
+}
+
+/// `result` runs once, before the test reads anything it wrote.
+final class StubGroupStarter: GroupStarting, @unchecked Sendable {
+    private let calls = Box<[[String]]>([])
+    private let result: () throws -> Result<Void, SendFailure>
+    var started: [[String]] { calls.current }
+
+    init(_ result: @escaping () throws -> Result<Void, SendFailure>) { self.result = result }
+
+    func start(handles: [String], text: String) async -> Result<Void, SendFailure> {
+        calls.update { $0.append(handles) }
+        do { return try result() } catch {
+            XCTFail("\(error)")
+            return .success(())
+        }
     }
 }

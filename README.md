@@ -195,6 +195,7 @@ Open iMessage Max from Applications. It adds a speech bubble to the menu bar and
 - Full Disk Access, to read `~/Library/Messages/chat.db`
 - Contacts, to turn phone numbers into names
 - Automation for Messages, to send
+- Accessibility, optional, to start new group chats
 
 System Settings lists each of them as "iMessage Max".
 
@@ -519,6 +520,7 @@ Send a message or file attachment (requires Automation permission for Messages.a
 send(to="Contact A", text="Checking in")
 send(chat_id="chat123", text="Please use the latest draft")
 send(participants=["Contact A", "Contact B"], text="See you both at 7")
+send(participants=["Contact A", "Contact C"], text="Dinner Friday?", start_new_group=True)
 send(chat_id="chat123", file_paths=["/path/save-the-date.jpg"])
 send(to="Contact A", file_paths=["/path/reference.png"], text="Sharing the file here")
 ```
@@ -529,7 +531,20 @@ Rules:
 - If you pass both, `send` sends the files first and the text last
 - `to` takes a contact name, a phone number, or an email. A name must match exactly one number or email in Contacts. A name that matches more, even two handles of one contact, returns `ambiguous` with the candidates and sends nothing. `find_contact` lists them
 - A phone number or email that Messages has never seen starts a new conversation, and so does the full name of a contact whose one handle is such a handle. A partial name ("Sam" for Samira Khan) whose one match Messages has never seen returns `ambiguous` with that candidate, so the agent can check with the user first. The response `message` then says "Messages had no conversation with <handle> before this send." A number written without a country code is read in the Mac's region, and one that cannot be read that way is refused
-- `participants` takes the people in an existing group, leaving you out, and sends to the group that holds exactly them. When several groups fit, or a name fits several contacts, it returns `ambiguous` with `groups` (each with its `chat_id`, name, people and last message) or `candidates`, and sends nothing. It does not start a new group
+- `participants` takes the people in an existing group, leaving you out, and sends to the group that holds exactly them. When several groups fit, or a name fits several contacts, it returns `ambiguous` with `groups` (each with its `chat_id`, name, people and last message) or `candidates`, and sends nothing.
+- `start_new_group` with `participants` starts a group when none holds exactly these people. Without it, nothing is sent. It takes a text and no files, and each person must fit one number or email, as with `to`. If such a group exists, the message goes there
+
+Starting a group needs macOS Accessibility for iMessage Max, which nothing
+else does. AppleScript cannot make a group, so `send` fills in a new message in
+Messages itself. It does that on a desktop that is not showing, so no window
+appears and focus stays where it is. It reads the people and the text back,
+presses Return once, and checks chat.db. That takes about 5 seconds. It sends
+nothing, and says why, when Messages is open on screen, when Messages holds an
+unsent draft, when the Mac has only one desktop, or when Messages cannot reach
+one of the people. On macOS 27.3 or later, set Messages to Always in the
+Accessibility list. `capabilities.start_group` in `diagnose` has the state and
+the fix. This relies on private macOS calls. If an update removes one, starting
+a group reports `unavailable` and everything else keeps working.
 
 Attachment paths must be absolute or start with `~/`. `send` checks the
 path one component at a time and refuses it if any component is a symbolic
@@ -689,6 +704,7 @@ Some attachments are stored in iCloud, not on disk. `list_attachments` includes 
 - Full Disk Access permission
 - Contacts permission (for name resolution)
 - Automation permission for Messages.app (send only)
+- Accessibility, optional (starting a new group only)
 
 ## Advanced setup
 

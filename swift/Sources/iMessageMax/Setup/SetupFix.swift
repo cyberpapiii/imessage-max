@@ -106,6 +106,18 @@ enum SetupFix {
         }
     }
 
+    static func accessibility(holder: GrantHolder) -> String {
+        let always = "If macOS lists the apps it may control, set Messages to Always."
+        switch holder {
+        case .app:
+            return openStep(.accessibility)
+                + " Then turn on iMessage Max in System Settings -> Privacy & Security -> Accessibility. " + always
+        case .executable(let executable):
+            return "Turn on the app that launches this server, or imessage-max (\(executable)) when it runs on "
+                + "its own, in System Settings -> Privacy & Security -> Accessibility. " + always
+        }
+    }
+
     /// Messages runs hidden, so on a headless Mac someone has to look at it
     /// over Screen Sharing.
     static let iMessageSignIn =

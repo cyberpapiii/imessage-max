@@ -10,11 +10,15 @@ actor SetupPermissionService {
 
     private let contactsRequest: Request
     private let automationRequest: Request
+    private let accessibilityRequest: Request
     private var requesting = false
 
-    init(contactsRequest: @escaping Request, automationRequest: @escaping Request) {
+    init(contactsRequest: @escaping Request, automationRequest: @escaping Request,
+        accessibilityRequest: @escaping Request = { (false, .notDetermined) }
+    ) {
         self.contactsRequest = contactsRequest
         self.automationRequest = automationRequest
+        self.accessibilityRequest = accessibilityRequest
     }
 
     init(resolver: ContactResolver, access: MessagesAccess) {
@@ -29,6 +33,7 @@ actor SetupPermissionService {
             return (contacts.authorized, status)
         }
         automationRequest = { await MessagesAccess.offPool { access.requestAutomation() } }
+        accessibilityRequest = { await MessagesAccess.offPool { access.requestAccessibility() } }
     }
 
     func request(_ permission: SetupPermission) async throws -> SetupPermissionReply {
@@ -39,6 +44,7 @@ actor SetupPermissionService {
             switch permission {
             case .contacts: await contactsRequest()
             case .automation: await automationRequest()
+            case .accessibility: await accessibilityRequest()
             }
         return SetupPermissionReply(permission: permission, authorized: result.ok, status: result.status, processID: getpid())
     }

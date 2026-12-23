@@ -4,7 +4,7 @@ import Foundation
 /// The request has to come from the service process, because TCC records
 /// the grant for whichever process asks.
 public enum SetupPermission: String, Codable, Sendable, CaseIterable {
-  case contacts, automation
+  case contacts, automation, accessibility
 }
 
 /// `POST /setup/permissions` is the native-only route that the companion uses
