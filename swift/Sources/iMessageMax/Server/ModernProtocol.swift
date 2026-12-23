@@ -91,19 +91,13 @@ enum ModernDispatcher {
     }
 
     private static func callTool(id: Any, message: JSONRPCMessage, transport: String, catalog: ToolCatalog) async -> ModernReply {
-        guard let name = message.toolName else {
+        switch await ToolCallDispatch.execute(message, lane: .modern(transport: transport), catalog: catalog) {
+        case .invalidParams(.name):
             return error(id, .invalidParams, "Missing required parameter: name")
-        }
-        guard !message.hasMalformedToolArguments, !(message.params?["arguments"] is NSNull) else {
+        case .invalidParams(.arguments):
             return error(id, .invalidParams, "Invalid parameter: arguments must be an object")
-        }
-
-        switch await ToolCallDispatch.execute(
-            name: name, arguments: message.toolArguments, lane: .modern(transport: transport), catalog: catalog,
-            fromCompanion: message.clientName == ServiceDefaults.companionClientName
-        ) {
         case .unknownTool:
-            return error(id, .invalidParams, "Unknown tool: \(name)")
+            return error(id, .invalidParams, "Unknown tool: \(message.toolName ?? "")")
         case .completed(let content, let isError):
             var result = completeResult()
             result.merge(ToolCallDispatch.resultJSON(content: content, isError: isError)) { _, new in new }
@@ -119,18 +113,7 @@ enum ModernDispatcher {
     }
 
     private static func success(_ id: Any, _ result: [String: Any]) -> ModernReply {
-        do {
-            return .result(try JSONRPC.success(id: id, result: result))
-        } catch {
-            Log.error("modern serialize failed: \(error)")
-            return .result(
-                JSONRPC.error(
-                    id: JSONRPC.fallbackId(for: id),
-                    code: .internalError,
-                    message: "Internal error: response serialization failed"
-                )
-            )
-        }
+        .result(JSONRPC.success(id: id, result: result))
     }
 
     private static func error(

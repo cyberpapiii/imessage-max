@@ -5,6 +5,11 @@ import Foundation
 import MCP
 
 actor DualEraStdio {
+    /// How long calls still running when input ends may take. It exceeds
+    /// what any tool allows itself (`wait_for_messages`, a send's script
+    /// timeout), so it cuts off only a call that hangs.
+    static let endOfInputBound: Duration = .seconds(60)
+
     nonisolated let legacy: LegacyLaneTransport
 
     private let base: any Transport
@@ -63,6 +68,25 @@ actor DualEraStdio {
                                 transport: "stdio",
                                 version: message?.params?["protocolVersion"] as? String ?? "legacy"
                             )
+                            if let message, message.kind == .request, let key = message.requestKey {
+                                if inFlight.isInFlight(key) {
+                                    outgoingContinuation.yield(JSONRPC.idInUse(message.id))
+                                    continue
+                                }
+                                if message.method == "tools/call" {
+                                    let call = inFlight.start(key) {
+                                        await ToolCallDispatch.legacyReply(to: message, lane: .legacyStdio, catalog: catalog)
+                                    }
+                                    group.addTask {
+                                        let reply = await inFlight.finish(call)
+                                        // The protocol wants no reply to a call its client
+                                        // cancelled. One the end-of-input bound cut off gets one.
+                                        let withdrawn = call.task.isCancelled && !Task.isCancelled
+                                        if !withdrawn { outgoingContinuation.yield(reply) }
+                                    }
+                                    continue
+                                }
+                            }
                             continuation.yield(message?.legacyPayload(data) ?? data)
                             continue
                         }
@@ -86,8 +110,12 @@ actor DualEraStdio {
         }
     }
 
-    func drain() async {
+    /// Call once input has ended. Every call still running gets its reply
+    /// written; past `bound` they are cancelled first.
+    func drain(within bound: Duration = endOfInputBound) async {
+        let deadline = DispatchDeadline.arm(bound) { [readLoop] in readLoop?.cancel() }
         await readLoop?.value
+        deadline.cancel()
         outgoingContinuation.finish()
         await writer?.value
         await base.disconnect()

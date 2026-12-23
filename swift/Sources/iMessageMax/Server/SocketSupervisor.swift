@@ -8,7 +8,7 @@ import Synchronization
 /// failed or another helper held the path, it starts one again (088 #32).
 ///
 /// A listener whose file vanished is retired, not stopped: its open bridge
-/// sessions keep working, and only stop() ends them.
+/// sessions keep working, and only drain ends them.
 final class SocketSupervisor: Sendable {
     static let defaultInterval: Duration = .seconds(30)
 
@@ -88,11 +88,11 @@ final class SocketSupervisor: Sendable {
             state.lastProblem = nil
             return true
         }
-        if !keep { await started.stop() }
+        if !keep { started.stop() }
     }
 
-    /// Stops checking, then stops every listener and ends their sessions.
-    func stop() async {
+    /// Stops checking, then drains every listener within one `bound`.
+    func drain(within bound: Duration) async {
         let listeners: [SocketListener] = state.withLock { state in
             state.stopped = true
             state.timer?.cancel()
@@ -100,8 +100,10 @@ final class SocketSupervisor: Sendable {
             defer { state.listener = nil; state.retired = [] }
             return (state.listener.map { [$0] } ?? []) + state.retired
         }
-        for listener in listeners {
-            await listener.stop()
+        await withTaskGroup(of: Void.self) { group in
+            for listener in listeners {
+                group.addTask { await listener.drain(within: bound) }
+            }
         }
     }
 

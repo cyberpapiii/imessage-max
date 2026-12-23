@@ -23,7 +23,7 @@ It builds `dist/iMessage Max.app` with `script/assemble_app.sh`, removes the ins
 
 `make install` fails before the copy when the running companion has not quit within 5 s. It opens the app with `open -n`: for a moment after the old companion dies, LaunchServices still lists it, and a plain `open` then sends that dead instance a reopen event (error -600) and launches nothing, so `--register-helper` never runs (on 2026-11-09 the old helper kept running and verify passed against it). When no companion from the installed bundle runs within 10 s, install opens it once more, and fails after the second try. It then waits up to 45 s for launchd to run the helper as a pid other than the one before the copy, and fails, naming the old pid, when none appears, so verify never passes against the old helper. Never put `$(MAKE)` on a recipe line with `rm`, `ditto` or `open`: `make -n` runs every line that holds `$(MAKE)`, so a dry run would replace the installed app.
 
-Updates take effect without the app (088 #19). The `--http` helper reads its own executable every 5 s (`UpdateWatcher`, a Dispatch timer). When the file is replaced and looks the same on two reads, the helper waits for no tool call to be in flight (`ToolCallDispatch.callsInFlight`, at most 120 s), drains as on SIGTERM and exits 75 whatever Keep running says, so launchd starts the new binary. A `wait_for_messages` call would hold that wait for up to its timeout, so once the new file is complete every wait returns `status: "stopping"` and new ones return at once (`MessageArrivals.updatePending`). Every drain (SIGTERM, SIGUSR1, update) ends waits the same way through `HTTPTransport`'s `onDrain`. A tool that blocks on an outside event must end on both. This applies to any `--http` server, so a scratch server whose binary you rebuild stops with exit 75. The helper cannot load a changed plist, since only the app can register it, so at start it compares the bundled plist with `registered-agent.sha256` and logs a warning that names the app and `--register-helper`. The companion handles the plist: at launch and on its minute check it restarts a helper that is outdated, answering or not, registering again when the plist changed. On the minute check it gives a helper on an old binary 3 minutes to restart itself first.
+Updates take effect without the app (088 #19). The `--http` helper reads its own executable every 5 s (`UpdateWatcher`, a Dispatch timer). When the file is replaced and looks the same on two reads, the helper waits for no tool call to be in flight (`ToolCallDispatch.callsInFlight`, at most 120 s), drains as on SIGTERM and exits 75 whatever Keep running says, so launchd starts the new binary. A `wait_for_messages` call would hold that wait for up to its timeout, so once the new file is complete every wait returns `status: "stopping"` and new ones return at once (`MessageArrivals.updatePending`). Every stop (SIGTERM, SIGUSR1, update) runs one drain, which `ServerStartup.runHTTP` owns and `HTTPTransport`'s `onDrain` starts. It ends waits the same way, and HTTP and socket calls in flight get the same 15 s (`HTTPTransport.maximumGracefulShutdownDuration`) to finish and have their replies written. The socket stops accepting and stops reading at once, so a bridge with no call running is closed right away. A tool that blocks on an outside event must end on both. This applies to any `--http` server, so a scratch server whose binary you rebuild stops with exit 75. The helper cannot load a changed plist, since only the app can register it, so at start it compares the bundled plist with `registered-agent.sha256` and logs a warning that names the app and `--register-helper`. The companion handles the plist: at launch and on its minute check it restarts a helper that is outdated, answering or not, registering again when the plist changed. On the minute check it gives a helper on an old binary 3 minutes to restart itself first.
 
 A live check that must not disturb the installed helper builds a test variant: `APP_NAME`, `APP_BUNDLE_ID`, `HELPER_LABEL`, `HELPER_PORT`, `HELPER_SOCKET` and `HELPER_TOKEN_FILE` override the app name, bundle id, label, port, socket path and token file in `script/assemble_app.sh`. The socket's and token's folders must already exist with mode 0700. Launch a test variant with `--client-root <folder>` to connect clients against fixture configs in that folder, never your own. A test variant never touches a pre-2.0 install. Quit it, then remove it with `open -n "<app>" --args --unregister-helper`, then delete the app.
 
@@ -80,6 +80,8 @@ The bridge (`Server/StdioBridge.swift`) outlives helper restarts, so an update, 
 - holds new client messages in order, up to 64 messages or 4 MB, and sends them once it reconnects. A request past that bound gets -32000 at once. Queuing beats failing fast here: a restart takes about 10 s, and those requests have reached no helper, so sending them later runs nothing twice.
 - reconnects with backoff (100 ms doubling to 500 ms), on its own threads, with no Swift task sleep. For a legacy session it replays the client's last successful `initialize` under a bridge-owned id (`imessage-max-bridge-replay-<n>`), drops the reply, sends the client's `notifications/initialized`, and then the queue. Modern-era (2026-07-28) messages are stateless and need no replay. A helper that accepts but never answers the replay is cut off when the grace runs out.
 - gives up after 15 s, answers the queue with the reason, and exits 75. When this user has no desktop login (the State:/Users/ConsoleUser session list in SystemConfiguration), the reason says so: the helper runs only inside a desktop login, so SSH alone cannot start it. Never reaching a helper at start still exits 69.
+
+When the client closes stdin, the bridge closes its side of the socket and the helper still answers the tool calls it has received, on either era, before it closes too. Calls still running after 60 s (`DualEraStdio.endOfInputBound`) are cancelled first. `--direct` does the same.
 
 The bridge parses JSON-RPC only to track replies and the handshake. `StdioBridgeReconnectTests` drives each step against a fake helper, and `BridgeRestartTests` SIGKILLs and restarts a real scratch helper under a real bridge process.
 
@@ -158,7 +160,9 @@ The server serves two MCP protocol eras concurrently on both transports
   Keep the modern dispatcher until a replacement passes both wire contracts
   and release shutdown checks.
 - Legacy era (dated revisions through 2025-11-25, session-based).
-  `initialize` and all session traffic pass to the SDK `Server` unchanged.
+  `initialize` and session traffic pass to the SDK `Server` unchanged,
+  except `tools/call`: `ToolCallDispatch.legacyReply` answers it on both
+  transports.
   Plug (HTTP, `protocol = "legacy"`), the mcpb stdio bundle and Codex
   all use this lane. Do not remove it without verified proof that every
   real client has migrated.
@@ -174,7 +178,7 @@ Every request except a legacy `tools/call` logs one era line to stderr
 (`era=modern|legacy transport=... version=... method=...`). Every
 `tools/call`, on any lane, logs one call line when it ends
 (`call tool=... lane=legacy-http|legacy-stdio|modern-http|modern-stdio
-outcome=ok|tool_error|internal_error|cancelled|unknown_tool ms=...`,
+outcome=ok|tool_error|internal_error|cancelled|unknown_tool|invalid_params ms=...`,
 plus `session=` on legacy HTTP). Neither carries arguments or
 credentials. Every stderr line starts with an ISO 8601 UTC timestamp,
 and startup logs a `Started version=... pid=... transport=...` line.
@@ -210,7 +214,7 @@ its deadline, and under load it retains each request's timeout timer. `Task.slee
 2026-06-11 in the send-confirmation timeout path. Do not reintroduce it.
 The rule covers library code you configure into a sleep too. ServiceGroup's
 `maximumGracefulShutdownDuration` made every release-build SIGTERM abort
-(#27), so `HTTPTransport` bounds the drain with its own Dispatch timer.
+(#27), so the drain is bounded with Dispatch timers.
 `LaunchdSafetyTests` enforces this rule, and `SignalShutdownTests` checks
 that a spawned server exits plainly on SIGTERM, with 0 or the Keep running
 code as the setting says, and with 0 on SIGUSR1.
@@ -275,7 +279,7 @@ The full status vocabulary that agents read is the `send` tool description in
 
 ### Image handling
 
-Tools return images as MCP's native image content type, not as base64 in JSON text, to keep token counts down. Use the `.plainText`/`.plainImage` helpers defined in `Server/ServerExtensions.swift` (annotations-free wrappers over the SDK's content cases):
+Tools return images as MCP's native image content type, not as base64 in JSON text, to keep token counts down. Use the `.plainText`/`.plainImage` helpers defined in `ToolSupport/ToolSchema.swift` (annotations-free wrappers over the SDK's content cases):
 ```swift
 return [
     .plainText(try FormatUtils.encodeJSON(metadata)),

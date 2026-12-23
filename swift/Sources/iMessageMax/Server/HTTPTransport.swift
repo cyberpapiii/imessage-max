@@ -218,11 +218,7 @@ actor HTTPTransport {
     /// `maximumGracefulShutdownDuration`, as ServiceGroup's own bound would.
     private func armShutdownDeadline() {
         guard shutdownDeadline == nil, let serverTask else { return }
-        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.setEventHandler { serverTask.cancel() }
-        timer.schedule(deadline: .now() + AsyncTimeout.dispatchInterval(for: Self.maximumGracefulShutdownDuration))
-        timer.resume()
-        shutdownDeadline = timer
+        shutdownDeadline = DispatchDeadline.arm(Self.maximumGracefulShutdownDuration) { serverTask.cancel() }
     }
 
     private func disarmShutdownDeadline() {
@@ -328,8 +324,8 @@ actor HTTPTransport {
                 return errorResponse(.badRequest, "Invalid Request: id must be a string, a number, or null")
             }
             let key = PendingRequestRegistry.Key(sessionId: sessionId, requestId: requestId)
-            if message.method == "tools/call", let toolName = message.toolName, !message.hasMalformedToolArguments {
-                return await legacyToolCallResponse(message: message, name: toolName, key: key, headers: responseHeaders)
+            if message.method == "tools/call" {
+                return await legacyToolCallResponse(message, key: key, headers: responseHeaders)
             }
             return await forwardRequest(message.legacyPayload(requestData), message: message, key: key, headers: responseHeaders)
         case .notification, .response:
@@ -344,10 +340,10 @@ actor HTTPTransport {
     }
 
     private func idInUseResponse(_ message: JSONRPCMessage) -> Response {
-        errorResponse(
-            .badRequest,
-            "Invalid Request: id is already in use by a request in flight on this session",
-            id: JSONRPC.fallbackId(for: message.id)
+        Response(
+            status: .badRequest,
+            headers: [.contentType: "application/json"],
+            body: .init(byteBuffer: ByteBuffer(data: JSONRPC.idInUse(message.id)))
         )
     }
 
@@ -368,29 +364,13 @@ actor HTTPTransport {
     }
 
     private func legacyToolCallResponse(
-        message: JSONRPCMessage, name: String, key: PendingRequestRegistry.Key, headers: HTTPFields
+        _ message: JSONRPCMessage, key: PendingRequestRegistry.Key, headers: HTTPFields
     ) async -> Response {
-        let id = message.id ?? NSNull()
-        let arguments = message.toolArguments
         let catalog = self.catalog
-        let sessionId = key.sessionId
-        guard let execution = await pendingRequests.runTool(key, operation: {
-            await ToolCallDispatch.execute(name: name, arguments: arguments, lane: .legacyHTTP(session: sessionId), catalog: catalog)
+        guard let body = await pendingRequests.runTool(key, operation: {
+            await ToolCallDispatch.legacyReply(to: message, lane: .legacyHTTP(session: key.sessionId), catalog: catalog)
         }) else {
             return idInUseResponse(message)
-        }
-
-        let body: Data
-        switch execution {
-        case .unknownTool:
-            body = JSONRPC.error(id: id, ToolCallDispatch.unknownToolError(name))
-        case .completed(let content, let isError):
-            do {
-                body = try JSONRPC.success(id: id, result: ToolCallDispatch.resultJSON(content: content, isError: isError))
-            } catch {
-                Log.error("legacy tools/call serialization failed for \(name)")
-                return errorResponse(.internalServerError, ClientErrorMessages.internalError)
-            }
         }
         return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(data: body)))
     }
@@ -469,7 +449,7 @@ actor HTTPTransport {
         guard let sessionId = request.headers[.mcpSessionId] else {
             return errorResponse(.badRequest, "Missing Mcp-Session-Id header")
         }
-        guard await sessionManager.validate(sessionId: sessionId) else {
+        guard let lease = await SSELease.take(sessionId: sessionId, streams: sseManager, sessions: sessionManager) else {
             return errorResponse(.notFound, "Invalid or expired session. Please re-initialize.")
         }
 
@@ -479,31 +459,19 @@ actor HTTPTransport {
         responseHeaders[.connection] = "keep-alive"
         responseHeaders[.mcpSessionId] = sessionId
 
-        let connectionInfo = SSEConnectionInfo(sessionId: sessionId)
-        let channel = await sseManager.register(info: connectionInfo)
-        let connectionId = connectionInfo.id
-        let sseManager = self.sseManager
-        let sessionManager = self.sessionManager
-        guard await sessionManager.validate(sessionId: sessionId, acquire: true) else {
-            await sseManager.unregister(connectionId: connectionId)
-            return errorResponse(.notFound, "Invalid or expired session. Please re-initialize.")
-        }
-
         return Response(
             status: .ok,
             headers: responseHeaders,
             body: .init { writer in
                 do {
-                    for await event in channel.stream {
+                    for await event in lease.events {
                         try await writer.write(ByteBuffer(string: event))
-                        await sessionManager.touch(sessionId: sessionId)
+                        await lease.touch()
                     }
                     // Hummingbird ends the response only on finish. Without
                     // this call, a server-side close left the client's stream open.
                     try await writer.finish(nil)
                 } catch {}
-                await sseManager.unregister(connectionId: connectionId)
-                await sessionManager.release(sessionId)
             }
         )
     }
@@ -631,6 +599,52 @@ actor HTTPTransport {
     }
 }
 
+/// One SSE stream's registration and its hold on the session. Only the
+/// response body holds it, and its deinit gives both back, because
+/// Hummingbird drops the body without running it when the client left before
+/// the head was written.
+private final class SSELease: Sendable {
+    let events: AsyncStream<String>
+    private let connection: SSEConnectionInfo
+    private let streams: SSEConnectionManager
+    private let sessions: SessionManager
+
+    private init(
+        events: AsyncStream<String>, connection: SSEConnectionInfo,
+        streams: SSEConnectionManager, sessions: SessionManager
+    ) {
+        self.events = events
+        self.connection = connection
+        self.streams = streams
+        self.sessions = sessions
+    }
+
+    /// nil when the session is unknown or has expired. Registers first, so a
+    /// session that ends in between closes the stream too.
+    static func take(
+        sessionId: String, streams: SSEConnectionManager, sessions: SessionManager
+    ) async -> SSELease? {
+        let connection = SSEConnectionInfo(sessionId: sessionId)
+        let channel = await streams.register(info: connection)
+        guard await sessions.validate(sessionId: sessionId, acquire: true) else {
+            await streams.unregister(connectionId: connection.id)
+            return nil
+        }
+        return SSELease(events: channel.stream, connection: connection, streams: streams, sessions: sessions)
+    }
+
+    func touch() async {
+        await sessions.touch(sessionId: connection.sessionId)
+    }
+
+    deinit {
+        Task { [connection, streams, sessions] in
+            await streams.unregister(connectionId: connection.id)
+            await sessions.release(connection.sessionId)
+        }
+    }
+}
+
 enum BindOutcome: Sendable, Equatable {
     case listening
     /// Another process holds the port. The transport keeps retrying.
@@ -681,7 +695,7 @@ final class HTTPListenerState: Sendable {
     static func portInUseFix(port: Int) -> String {
         "Another process holds port \(port), perhaps iMessage Max for another user on this Mac. "
             + "HTTP clients such as plug cannot connect until it is free; stdio connections still work. "
-            + "Quit that process or log the other user out. iMessage Max binds the port within 30 seconds of it freeing."
+            + "Quit that process or log the other user out. iMessage Max binds the port within \(BindRetry().maximum.components.seconds) seconds of it freeing."
     }
 }
 

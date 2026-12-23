@@ -38,6 +38,8 @@ final class SocketListener: Sendable {
         var connections: [UInt64: SocketTransport] = [:]
         var nextID: UInt64 = 0
         var stopped = false
+        /// Resumed when the last connection closes during a drain.
+        var drained: AsyncTimeout.ResumeGate?
         var acceptSource: (any DispatchSourceRead)?
         var backoff: (any DispatchSourceTimer)?
         var rejections = LogThrottle(interval: .seconds(10))
@@ -147,18 +149,37 @@ final class SocketListener: Sendable {
     /// Stops accepting, unlinks the socket if it is still ours, and aborts
     /// every live connection so their sessions end and their bridges see
     /// EOF. Safe to call twice.
-    func stop() async {
-        let live: [SocketTransport]? = state.withLock { state in
-            guard !state.stopped else { return nil }
+    func stop() {
+        for transport in stopListening() {
+            transport.abort()
+        }
+    }
+
+    /// As stop(), but each session first answers the calls it has received.
+    /// Idle connections close at once. Past `bound` the rest are aborted.
+    func drain(within bound: Duration) async {
+        let live = stopListening()
+        let drained = AsyncTimeout.ResumeGate()
+        let waits = state.withLock { state in
+            state.drained = drained
+            return !state.connections.isEmpty
+        }
+        for transport in live {
+            transport.endInput()
+        }
+        if waits { await AsyncTimeout.sleep(bound, gate: drained) }
+        stop()
+    }
+
+    /// Returns the connections still live.
+    private func stopListening() -> [SocketTransport] {
+        let live = state.withLock { state in
             state.stopped = true
             return Array(state.connections.values)
         }
-        guard let live else { return }
         stopAccepting()
         bound.unlink(at: socket.path)
-        for transport in live {
-            transport.abort()
-        }
+        return live
     }
 
     /// Whether the socket path still names the file this listener bound.
@@ -168,7 +189,7 @@ final class SocketListener: Sendable {
 
     /// Stops accepting and closes the listen fd, but leaves live connections
     /// serving: their bridges never used the path again after connecting.
-    /// For a listener whose socket file vanished. stop() still ends them.
+    /// For a listener whose socket file vanished. stop() and drain still end them.
     func retire() {
         stopAccepting()
     }
@@ -244,7 +265,12 @@ final class SocketListener: Sendable {
             Log.info("socket connection opened id=\(id)")
             Task { [self] in
                 await serve(transport)
-                state.withLock { _ = $0.connections.removeValue(forKey: id) }
+                await transport.disconnect()
+                let drained = state.withLock { state in
+                    state.connections.removeValue(forKey: id)
+                    return state.connections.isEmpty ? state.drained : nil
+                }
+                drained?.cancelAndResume()
                 Log.info("socket connection closed id=\(id)")
             }
         }
@@ -462,6 +488,8 @@ actor SocketTransport: Transport {
         var waiter: CheckedContinuation<Data?, any Error>?
         /// Set once no more messages will arrive.
         var ending: Ending?
+        /// Every disconnect() waiting for the fd to close.
+        var closing: [CheckedContinuation<Void, Never>] = []
         var started = false
         var reading = false
         var chunkBytes = 0
@@ -509,10 +537,24 @@ actor SocketTransport: Transport {
     /// fd closes once they finish, once `flushTimeout` passes with no
     /// progress, or after `maxFlushDuration`, whichever comes first. A peer
     /// that is still reading, however slowly the machine runs, gets every
-    /// reply. DualEraStdio queues its last send before it disconnects. A
-    /// second call does nothing.
+    /// reply. DualEraStdio queues its last send before it disconnects.
+    /// Returns once the flush is over, however many times it is called.
     func disconnect() async {
         end(flushing: true)
+        await withCheckedContinuation { (closed: CheckedContinuation<Void, Never>) in
+            let already = state.withLock { state in
+                if case .closed = state.phase { return true }
+                state.closing.append(closed)
+                return false
+            }
+            if already { closed.resume() }
+        }
+    }
+
+    /// Ends the session as the peer's own EOF would: messages already read
+    /// are still served, and replies still go out.
+    nonisolated func endInput() {
+        finishReading(.finished)
     }
 
     /// Ends the connection now and drops queued writes and unread messages,
@@ -610,6 +652,8 @@ actor SocketTransport: Transport {
 
     private nonisolated func take(_ data: DispatchData) {
         let handoff: Result<(CheckedContinuation<Data?, any Error>, Data)?, LineFramer.Oversized> = state.withLock { state in
+            // The read outstanding when endInput() ran can still deliver.
+            guard state.ending == nil else { return .success(nil) }
             state.chunkBytes += data.count
             do throws(LineFramer.Oversized) {
                 state.inbox.append(contentsOf: try state.framer.append(data))
@@ -647,7 +691,7 @@ actor SocketTransport: Transport {
     /// so readNextChunk cannot start a read after it. Closes with .stop,
     /// which cancels an outstanding read instead of waiting on the peer.
     private nonisolated func end(flushing: Bool) {
-        let (waiter, closesNow) = state.withLock { state in
+        let (waiter, closesNow) = state.withLock { state -> (CheckedContinuation<Data?, any Error>?, Bool) in
             if state.ending == nil { state.ending = .finished }
             defer { state.waiter = nil }
             if !flushing {
@@ -679,7 +723,17 @@ actor SocketTransport: Transport {
         }
         // A waiter means the inbox was empty and no ending was set before.
         waiter?.resume(returning: nil)
-        if closesNow { channel.close(flags: .stop) }
+        if closesNow { closeChannel() }
+    }
+
+    /// Call after `phase` became `.closed`.
+    private nonisolated func closeChannel() {
+        channel.close(flags: .stop)
+        let closing = state.withLock { state in
+            defer { state.closing = [] }
+            return state.closing
+        }
+        closing.forEach { $0.resume() }
     }
 
     /// The peer took more bytes, so a disconnect's flush waits
@@ -700,14 +754,19 @@ actor SocketTransport: Transport {
         }
         guard let timer else { return }
         timer.cancel()
-        channel.close(flags: .stop)
+        closeChannel()
     }
 }
 
 struct LineFramer: Sendable {
     struct Oversized: Error {}
 
+    private let maxLineBytes: Int
     private var pending = Data()
+
+    init(maxLineBytes: Int = JSONRPCMessage.maxRequestBytes) {
+        self.maxLineBytes = maxLineBytes
+    }
 
     mutating func append(_ bytes: some Sequence<UInt8>) throws(Oversized) -> [Data] {
         var scan = pending.count
@@ -715,7 +774,7 @@ struct LineFramer: Sendable {
         var lines: [Data] = []
         var start = 0
         while let newline = pending[scan...].firstIndex(of: 0x0A) {
-            guard newline - start <= JSONRPCMessage.maxRequestBytes else { throw Oversized() }
+            guard newline - start <= maxLineBytes else { throw Oversized() }
             if newline > start {
                 lines.append(pending.subdata(in: start..<newline))
             }
@@ -725,7 +784,7 @@ struct LineFramer: Sendable {
         if start > 0 {
             pending.removeSubrange(0..<start)
         }
-        guard pending.count <= JSONRPCMessage.maxRequestBytes else { throw Oversized() }
+        guard pending.count <= maxLineBytes else { throw Oversized() }
         return lines
     }
 }

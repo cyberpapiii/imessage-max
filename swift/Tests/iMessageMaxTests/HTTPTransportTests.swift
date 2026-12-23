@@ -312,7 +312,7 @@ final class JsonRpcIdCanonicalizationTests: XCTestCase {
 
     func testNullIdCorrelatesWithResponseAndDiffersFromStringNull() throws {
         let key = try XCTUnwrap(requestKey(["method": "ping", "id": NSNull()]))
-        let response = try JSONRPC.success(id: NSNull(), result: [:])
+        let response = JSONRPC.success(id: NSNull(), result: [:])
         guard case .message(let message) = JSONRPCMessage.parse(response) else {
             return XCTFail("invalid response")
         }

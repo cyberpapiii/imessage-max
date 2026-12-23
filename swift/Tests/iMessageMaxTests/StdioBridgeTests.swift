@@ -26,7 +26,7 @@ final class StdioBridgeTests: XCTestCase {
             _ = await bridge.outcome(timeout: 10)
             bridge.closeOutput()
         }
-        await listener?.stop()
+        listener?.stop()
         try? FileManager.default.removeItem(atPath: folder)
     }
 
@@ -142,7 +142,7 @@ final class StdioBridgeTests: XCTestCase {
         bridge.send(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
         XCTAssertEqual(try bridge.output.nextJSON()["id"] as? Int, 2)
 
-        await listener?.stop()
+        listener?.stop()
         let restarted = Log.Capture()
         try await startHelper(log: restarted)
 
@@ -218,21 +218,27 @@ final class StdioBridgeTests: XCTestCase {
         XCTAssertTrue(released)
     }
 
-    // The legacy lane cannot show this: the SDK server drops a reply still
-    // in flight when its input ends, the same as with --direct.
     func testClosingStdinStillDeliversThePendingReplyThenFinishes() async throws {
-        try await startHelper()
-        let bridge = try startBridge()
+        let slow = fakeTool(named: "slow") { _ in
+            await AsyncTimeout.sleep(.milliseconds(300))
+            return [.plainText("{}")]
+        }
+        try await startHelper(catalog: ToolCatalog([slow]))
+        for call in [
+            modernBody(id: 4, method: "tools/call", params: #""name":"slow","arguments":{}"#),
+            #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"slow","arguments":{}}}"#,
+        ] {
+            let bridge = try startBridge()
+            bridge.send(call)
+            bridge.closeInput()
 
-        bridge.send(modernBody(id: 4, method: "tools/call", params: #""name":"diagnose","arguments":{}"#))
-        bridge.closeInput()
-
-        let call = try bridge.output.nextJSON()
-        XCTAssertEqual(call["id"] as? Int, 4)
-        XCTAssertNotNil(call["result"], "\(call)")
-        let outcome = await bridge.outcome(timeout: 10)
-        XCTAssertEqual(outcome, .finished)
-        XCTAssertEqual(outcome?.exitCode, 0)
+            let reply = try bridge.output.nextJSON()
+            XCTAssertEqual(reply["id"] as? Int, 4)
+            XCTAssertNotNil(reply["result"], "\(reply)")
+            let outcome = await bridge.outcome(timeout: 10)
+            XCTAssertEqual(outcome, .finished)
+            XCTAssertEqual(outcome?.exitCode, 0)
+        }
     }
 
     func testHelperThatDoesNotComeBackIsHelperDisconnected() async throws {
@@ -240,7 +246,7 @@ final class StdioBridgeTests: XCTestCase {
         let bridge = try startBridge()
         try initialize(bridge)
 
-        await listener?.stop()
+        listener?.stop()
 
         let outcome = await bridge.outcome(timeout: 10)
         XCTAssertEqual(outcome, .helperDisconnected(.notRunning))

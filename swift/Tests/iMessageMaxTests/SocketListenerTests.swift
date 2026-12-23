@@ -20,7 +20,7 @@ final class SocketListenerTests: XCTestCase {
     override func tearDown() async throws {
         clients.forEach { close($0) }
         for listener in listeners {
-            await listener.stop()
+            listener.stop()
         }
         try? FileManager.default.removeItem(atPath: folder)
     }
@@ -122,13 +122,13 @@ final class SocketListenerTests: XCTestCase {
         let reader = try client()
         try assertEchoes(reader, "ping")
 
-        await listener.stop()
+        listener.stop()
 
         var info = stat()
         XCTAssertEqual(lstat(socket.path, &info), -1)
         XCTAssertEqual(errno, ENOENT)
         XCTAssertNil(try reader.nextLine(), "a live client reads EOF")
-        await listener.stop()
+        listener.stop()
     }
 
     func testFolderOthersCanWriteIsRefusedForTheSocketButNotTheToken() async throws {
@@ -176,7 +176,7 @@ final class SocketListenerTests: XCTestCase {
             XCTAssertEqual(lstat(socket.path, &info), 0, "round \(round): the socket vanished")
             try assertEchoes(try client(), "round \(round)")
             for winner in winners {
-                await winner.stop()
+                winner.stop()
             }
         }
     }
@@ -258,7 +258,7 @@ final class SocketListenerTests: XCTestCase {
         defer { close(other) }
         XCTAssertEqual(socket.withAddress { Darwin.bind(other, $0, $1) }, 0)
 
-        await listener.stop()
+        listener.stop()
 
         var info = stat()
         XCTAssertEqual(lstat(socket.path, &info), 0, "stop must not unlink a socket it did not bind")
@@ -275,7 +275,7 @@ final class SocketListenerTests: XCTestCase {
                 for _ in 0..<attempts {
                     group.addTask {
                         do throws(SocketSetupError) {
-                            await (try await SocketListener.start(at: socket) { _ in }).stop()
+                            (try await SocketListener.start(at: socket) { _ in }).stop()
                             return nil
                         } catch {
                             return error
@@ -296,7 +296,7 @@ final class SocketListenerTests: XCTestCase {
 
     func testAcceptFailureAfterStopDoesNotTrap() async throws {
         let listener = try await start()
-        await listener.stop()
+        listener.stop()
 
         listener.pauseAccepting(after: EMFILE)
     }
@@ -308,7 +308,7 @@ final class SocketListenerTests: XCTestCase {
 
         try assertEchoes(try client(), "after the pause")
         listener.pauseAccepting(after: ENOMEM)
-        await listener.stop()
+        listener.stop()
     }
 
     func testConnectionsPastTheCapAreClosedAndASlotFreesOnDisconnect() async throws {
@@ -336,6 +336,35 @@ final class SocketListenerTests: XCTestCase {
             guard Date() < deadline else { return XCTFail("the closed connection never freed its slot") }
             usleep(50_000)
         }
+    }
+
+    func testDrainWaitsForASessionsReplyAndCutsOffOneThatOutlastsTheBound() async throws {
+        let (release, releaseSink) = AsyncStream<Void>.makeStream()
+        defer { releaseSink.finish() }
+        let listener = try await start(serve: { transport in
+            try? await transport.connect()
+            var messages = transport.receive().makeAsyncIterator()
+            while let message = try? await messages.next() {
+                if message == Data("never".utf8) { for await _ in release {} }
+                await AsyncTimeout.sleep(.milliseconds(200))
+                try? await transport.send(message)
+            }
+        })
+        let answered = try client()
+        let cutOff = try client()
+        writeLine(answered.fd, "soon")
+        writeLine(cutOff.fd, "never")
+        await AsyncTimeout.sleep(.milliseconds(100))
+
+        let start = ContinuousClock.now
+        await listener.drain(within: .seconds(1))
+        let elapsed = ContinuousClock.now - start
+
+        XCTAssertGreaterThan(elapsed, .milliseconds(900))
+        XCTAssertLessThan(elapsed, .seconds(3))
+        XCTAssertEqual(try answered.nextLine(), "soon")
+        XCTAssertNil(try answered.nextLine())
+        XCTAssertNil(try cutOff.nextLine())
     }
 
     func testDisconnectFlushesQueuedWritesToAReadingPeer() async throws {
@@ -392,8 +421,8 @@ final class SocketListenerTests: XCTestCase {
         _ = try await start(serve: { transport in
             try? await transport.connect()
             try? await transport.send(Data(repeating: 0x61, count: 512 * 1024))
-            await transport.disconnect()
             disconnected.withLock { $0 = .now }
+            await transport.disconnect()
         })
         let fd = try connectClient(socket)
         clients.append(fd)

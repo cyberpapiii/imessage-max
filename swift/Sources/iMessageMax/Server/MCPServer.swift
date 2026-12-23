@@ -85,6 +85,13 @@ enum ServerStartup {
             http: { listenerState.diagnosis(port: port) }, keepAwake: keepAwake, arrivals: arrivals,
             reservations: SendReservations(folder: supportFolder)
         )
+        // One drain for every lane. HTTP starts it, on SIGTERM, SIGUSR1 or an
+        // update, and both lanes then have the same bound.
+        let (draining, drainSink) = AsyncStream<Void>.makeStream()
+        let startDrain: @Sendable () -> Void = {
+            arrivals.drain()
+            drainSink.finish()
+        }
         let transport = HTTPTransport(
             host: host,
             port: port,
@@ -92,7 +99,7 @@ enum ServerStartup {
             catalog: catalog,
             setupPermissions: SetupPermissionService(resolver: resolver, access: access),
             listenerState: listenerState,
-            onDrain: { arrivals.drain() }
+            onDrain: startDrain
         )
 
         // Returns once the port listens, or once it is known to be taken. A
@@ -107,6 +114,10 @@ enum ServerStartup {
         }
         stop.onStop { Task { await transport.beginStop() } }
         let listener = await startSocketSupervisor(override: socketOverride, catalog: catalog)
+        let socketDrain = Task {
+            for await _ in draining {}
+            await listener?.drain(within: HTTPTransport.maximumGracefulShutdownDuration)
+        }
         let httpState = bind == .listening ? "" : " http=port_in_use"
         announce(transport: "http addr=\(host):\(port)\(httpState)", resolver: resolver, contactsPolicy: contactsPolicy)
         if let update {
@@ -132,13 +143,16 @@ enum ServerStartup {
         }
         watcher.start()
         defer { watcher.stop() }
+        let ended: Result<Void, any Error>
         do {
-            try await transport.waitForTermination()
+            ended = .success(try await transport.waitForTermination())
         } catch {
-            await listener?.stop()
-            throw error
+            ended = .failure(error)
         }
-        await listener?.stop()
+        // HTTP can also end by failing, with no drain started.
+        startDrain()
+        await socketDrain.value
+        try ended.get()
     }
 
     /// Starts the socket every stdio bridge connects to, and keeps it

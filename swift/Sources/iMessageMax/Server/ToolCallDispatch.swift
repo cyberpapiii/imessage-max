@@ -1,16 +1,16 @@
 import Foundation
+import IMessageMaxContract
 import MCP
 import Synchronization
 
 enum ToolCallDispatch {
 
+    enum InvalidParam { case name, arguments }
+
     enum Execution {
+        case invalidParams(InvalidParam)
         case unknownTool
         case completed(content: [Tool.Content], isError: Bool)
-    }
-
-    static func unknownToolError(_ name: String) -> MCPError {
-        .methodNotFound("Unknown tool: \(name)")
     }
 
     enum Lane: Sendable {
@@ -24,6 +24,10 @@ enum ToolCallDispatch {
             case .legacyStdio: "lane=legacy-stdio"
             case .modern(let transport): "lane=modern-\(transport)"
             }
+        }
+
+        var acceptsNullArguments: Bool {
+            if case .modern = self { false } else { true }
         }
     }
 
@@ -41,6 +45,38 @@ enum ToolCallDispatch {
     /// for the connection that asked (diagnose's live_inbox).
     @TaskLocal static var lane: Lane?
 
+    static func execute(_ message: JSONRPCMessage, lane: Lane, catalog: ToolCatalog) async -> Execution {
+        guard let name = message.toolName else {
+            logCall("unknown", lane, outcome: "invalid_params", elapsed: .zero)
+            return .invalidParams(.name)
+        }
+        guard !message.hasMalformedToolArguments,
+            lane.acceptsNullArguments || !(message.params?["arguments"] is NSNull)
+        else {
+            logCall(name, lane, outcome: "invalid_params", elapsed: .zero)
+            return .invalidParams(.arguments)
+        }
+        return await execute(
+            name: name, arguments: message.toolArguments, lane: lane, catalog: catalog,
+            fromCompanion: message.clientName == ServiceDefaults.companionClientName)
+    }
+
+    /// The whole reply to a legacy tools/call. Its errors are worded as the
+    /// SDK's `Server`, which answers every other legacy method, words them.
+    static func legacyReply(to message: JSONRPCMessage, lane: Lane, catalog: ToolCatalog) async -> Data {
+        let id = message.id ?? NSNull()
+        switch await execute(message, lane: lane, catalog: catalog) {
+        case .invalidParams(.name):
+            return JSONRPC.error(id: id, .invalidParams("Invalid params for tools/call: missing params.name"))
+        case .invalidParams(.arguments):
+            return JSONRPC.error(id: id, .invalidParams("Invalid params for tools/call: wrong type at params.arguments"))
+        case .unknownTool:
+            return JSONRPC.error(id: id, .methodNotFound("Unknown tool: \(message.toolName ?? "")"))
+        case .completed(let content, let isError):
+            return JSONRPC.success(id: id, result: resultJSON(content: content, isError: isError))
+        }
+    }
+
     static func execute(
         name: String, arguments: [String: Value]?, lane: Lane, catalog: ToolCatalog, fromCompanion: Bool = false
     ) async -> Execution {
@@ -51,22 +87,15 @@ enum ToolCallDispatch {
         let (execution, outcome) = await $lane.withValue(lane) {
             await run(name, catalog.definition(named: name), arguments: arguments)
         }
-        let elapsed = ContinuousClock.now - start
-        let ms = Double(elapsed.components.seconds) * 1000
-            + Double(elapsed.components.attoseconds) / 1e15
-        let line = "call tool=\(Log.sanitizedField(name)) \(lane.logFields) outcome=\(outcome) ms=\(String(format: "%.1f", ms))"
-        Log.info(line)
+        logCall(name, lane, outcome: outcome, elapsed: ContinuousClock.now - start)
         return execution
     }
 
-    struct Totals {
-        var calls = 0
-        var queries = 0
-        var opens = 0
-        var elapsed: Duration = .zero
+    private static func logCall(_ name: String, _ lane: Lane, outcome: String, elapsed: Duration) {
+        let ms = Double(elapsed.components.seconds) * 1000
+            + Double(elapsed.components.attoseconds) / 1e15
+        Log.info("call tool=\(Log.sanitizedField(name)) \(lane.logFields) outcome=\(outcome) ms=\(String(format: "%.1f", ms))")
     }
-
-    static let totals = Mutex(Totals())
 
     private static func run(_ name: String, _ definition: ToolDefinition?, arguments: [String: Value]?) async -> (Execution, String) {
         guard let definition else {
@@ -74,17 +103,7 @@ enum ToolCallDispatch {
         }
 
         let scope = Database.CallScope()
-        let started = ContinuousClock.now
-        defer {
-            scope.releaseReader()
-            let counts = scope.counts
-            totals.withLock {
-                $0.calls += 1
-                $0.queries += counts.queries
-                $0.opens += counts.opens
-                $0.elapsed += ContinuousClock.now - started
-            }
-        }
+        defer { scope.releaseReader() }
         do {
             let content = try await Database.$currentCall.withValue(scope) {
                 try await withTaskCancellationHandler {

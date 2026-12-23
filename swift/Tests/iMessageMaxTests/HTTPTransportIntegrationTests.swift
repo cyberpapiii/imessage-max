@@ -188,8 +188,9 @@ final class HTTPTransportIntegrationTests: XCTestCase {
             return [.plainText("{}")]
         }
         let app = await makeTestTransport(catalog: ToolCatalog([probe])).application()
+        let log = Log.Capture()
 
-        try await app.test(TestingSetup.router) { client in
+        try await Log.$capture.withValue(log) { try await app.test(TestingSetup.router) { client in
             let sessionId = try await client.initializeSession()
             for arguments in [#"[1,2]"#, #""text""#, "7"] {
                 let legacy = try await client.post(
@@ -197,7 +198,8 @@ final class HTTPTransportIntegrationTests: XCTestCase {
                     headers: jsonHeaders(sessionId: sessionId)
                 )
                 let legacyJSON = try decodeJSON(from: legacy.body)
-                XCTAssertNotNil(legacyJSON["error"], "legacy, arguments \(arguments): \(legacyJSON)")
+                XCTAssertEqual(legacy.head.status, .ok)
+                XCTAssertEqual((legacyJSON["error"] as? [String: Any])?["code"] as? Int, -32602, "legacy, arguments \(arguments): \(legacyJSON)")
                 XCTAssertNil(legacyJSON["result"], "legacy, arguments \(arguments)")
 
                 let modern = try await client.post(
@@ -219,8 +221,12 @@ final class HTTPTransportIntegrationTests: XCTestCase {
                 headers: jsonHeaders(sessionId: sessionId)
             )
             XCTAssertNotNil(try decodeJSON(from: absentArguments.body)["result"])
-        }
+        } }
         XCTAssertEqual(ran.withLock { $0 }, 2)
+        for lane in ["legacy-http", "modern-http"] {
+            let refused = log.lines.filter { $0.hasPrefix("call tool=probe lane=\(lane)") && $0.contains(" outcome=invalid_params ") }
+            XCTAssertEqual(refused.count, 3, "\(lane): \(log.lines)")
+        }
     }
 
     func testInvalidSessionReturnsNotFound() async throws {
@@ -499,6 +505,33 @@ final class HTTPTransportIntegrationTests: XCTestCase {
             )
             XCTAssertEqual(response.head.headerFields[.cacheControl], "no-cache")
             XCTAssertEqual(response.head.headerFields[.mcpSessionId], sessionId)
+        }
+    }
+
+    /// Hummingbird drops a response without running its body when the client
+    /// left before the head was written.
+    func testAStreamWhoseBodyNeverRunsReleasesItsSession() async throws {
+        var configuration = HTTPTransport.Configuration.test
+        configuration.maxSessions = 1
+        let transport = makeTestTransport(configuration: configuration)
+        let app = await transport.application()
+
+        try await app.test(TestingSetup.router) { client in
+            var headers: HTTPFields = [.accept: "text/event-stream"]
+            headers[.mcpSessionId] = try await client.initializeSession()
+            let request = Request(
+                head: .init(method: .get, scheme: "http", authority: "localhost", path: "/", headerFields: headers),
+                body: .init(buffer: ByteBuffer())
+            )
+            let status = await transport.handleGet(request: request).head.status
+            XCTAssertEqual(status, .ok)
+
+            var next = HTTPResponse.Status.serviceUnavailable
+            for _ in 0..<100 where next != .ok {
+                next = try await client.post(initializeBody(id: 2)).head.status
+                if next != .ok { await AsyncTimeout.sleep(.milliseconds(20)) }
+            }
+            XCTAssertEqual(next, .ok, "the abandoned stream still holds the only session")
         }
     }
 

@@ -63,6 +63,34 @@ final class SignalShutdownTests: XCTestCase {
         XCTAssertEqual(lstat(server.socketPath, &info), -1, "the socket outlived a SIGUSR1 stop")
     }
 
+    func testACallOverTheSocketIsAnsweredBeforeSIGTERMEndsTheServer() throws {
+        let home = try HomeWithLockableMessages()
+        for call in [
+            modernBody(id: 7, method: "tools/call", params: #""name":"list_chats","arguments":{}"#),
+            #"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_chats","arguments":{}}}"#,
+        ] {
+            let server = try SpawnedServer(home: home.path)
+            XCTAssertTrue(server.waitForStderr(containing: "Socket listening path="), server.stderr)
+            let caller = try connectClient(SocketPath.resolve(override: server.socketPath))
+            defer { close(caller) }
+            let idle = try connectClient(SocketPath.resolve(override: server.socketPath))
+            defer { close(idle) }
+
+            try home.lock()
+            writeLine(caller, call)
+            Thread.sleep(forTimeInterval: 0.2)
+            server.signal(SIGTERM)
+            XCTAssertNil(try LineReader(idle).nextLine(timeout: 5), "an idle connection closes at once")
+            Thread.sleep(forTimeInterval: 0.2)
+            try home.unlock()
+
+            let reply = try LineReader(caller).nextJSON()
+            XCTAssertEqual(reply["id"] as? Int, 7)
+            XCTAssertNotNil(reply["result"], "\(reply)")
+            XCTAssertEqual(try server.waitForExit(within: 5), 0, server.stderr)
+        }
+    }
+
     /// The companion's toggle reaches a running helper, with no restart.
     func testTheSettingIsReadWhenTheServerStops() throws {
         let turnedOff = try SpawnedServer(stayStopped: false)
@@ -257,6 +285,29 @@ final class UpdateRestartTests: XCTestCase {
     }
 }
 
+/// A home folder with a fixture chat.db. While it is locked, a tool that
+/// reads it waits, for up to the server's one-second busy timeout.
+private final class HomeWithLockableMessages {
+    let path: String
+    private let messages: ToolTestDatabase
+
+    init() throws {
+        path = try makeShortTempFolder()
+        let folder = path + "/Library/Messages"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let fixture = try ToolTestDatabase(name: "shutdown")
+        try withExtendedLifetime(fixture) {
+            try FileManager.default.copyItem(atPath: fixture.path, toPath: folder + "/chat.db")
+        }
+        messages = try ToolTestDatabase(attachingTo: folder + "/chat.db")
+    }
+
+    deinit { try? FileManager.default.removeItem(atPath: path) }
+
+    func lock() throws { try messages.execute("BEGIN EXCLUSIVE") }
+    func unlock() throws { try messages.execute("COMMIT") }
+}
+
 private final class SpawnedServer {
     let port: Int
     let authorization: String
@@ -271,8 +322,9 @@ private final class SpawnedServer {
     /// writes the Keep running opt-out beside the token, so SIGTERM exits 0.
     /// `port` nil picks a free one. With `waitsForHTTP` false, init returns
     /// once the server logs its start, whether or not it holds the port.
+    /// `home` replaces the folder `~` names, so tools read a chat.db there.
     init(
-        stayStopped: Bool = true, port: Int? = nil, waitsForHTTP: Bool = true, executable: URL? = nil,
+        stayStopped: Bool = true, port: Int? = nil, waitsForHTTP: Bool = true, executable: URL? = nil, home: String? = nil,
         prepare: (String) throws -> Void = { _ in }
     ) throws {
         // Short, so the socket path fits sun_path.
@@ -292,6 +344,9 @@ private final class SpawnedServer {
             "--socket-path", socketPath,
             "--contacts-policy", "skip",
         ]
+        if let home {
+            process.environment = ProcessInfo.processInfo.environment.merging(["CFFIXED_USER_HOME": home]) { $1 }
+        }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = try FileHandle(forWritingTo: stderrURL)
@@ -330,6 +385,8 @@ private final class SpawnedServer {
             try FileManager.default.removeItem(at: marker)
         }
     }
+
+    func signal(_ signal: Int32) { kill(process.processIdentifier, signal) }
 
     @discardableResult
     func terminate(

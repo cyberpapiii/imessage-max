@@ -131,8 +131,21 @@ struct JSONRPCMessage: @unchecked Sendable {
 }
 
 enum JSONRPC {
-    static func success(id: Any, result: [String: Any]) throws -> Data {
-        try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "result": result])
+    static func success(id: Any, result: [String: Any]) -> Data {
+        do {
+            return try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "result": result])
+        } catch {
+            Log.error("reply serialization failed: \(error)")
+            return self.error(
+                id: fallbackId(for: id), code: .internalError,
+                message: "Internal error: response serialization failed")
+        }
+    }
+
+    static func idInUse(_ id: Any?) -> Data {
+        error(
+            id: fallbackId(for: id), code: .invalidRequest,
+            message: "Invalid Request: id is already in use by a request in flight on this session")
     }
 
     static func error(
