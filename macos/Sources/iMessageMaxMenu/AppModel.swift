@@ -13,7 +13,7 @@ final class AppModel {
   var menuOpen = false
   var windowOpen = false
   private(set) var service: ServiceState?
-  private(set) var problem: String?
+  private var failure: ActionFailure?
   private(set) var busy: Busy?
   private(set) var checking = false
   private(set) var lastCheck: Date?
@@ -21,6 +21,7 @@ final class AppModel {
   private(set) var notice: Notice?
   private(set) var celebration = 0
   private(set) var loginStatus = SMAppService.mainApp.status
+  var opensAtLogin: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
   /// Settings → General → Keep running. nil when this copy of the app has no
   /// valid agent plist, so there is no helper to keep running.
   private(set) var keepRunning: Bool?
@@ -106,6 +107,19 @@ final class AppModel {
   var state: PanelState {
     PanelState(
       service: service, facts: facts, busy: busy, problem: problem, checked: lastCheck != nil)
+  }
+  /// The last action's failure, or else what is wrong with the service.
+  var problem: String? { failure?.message ?? serviceProblem }
+  private var serviceProblem: String? {
+    guard controller != nil else {
+      return lastCheck == nil ? nil : CoreError.invalidConfiguration.localizedDescription
+    }
+    return switch service {
+    case .portConflict: CoreError.conflict.localizedDescription
+    case .unresponsive:
+      "iMessage Max is running but not answering yet. Restart it if this lasts."
+    default: nil
+    }
   }
   var diagnosis: DiagnoseResult? { service?.diagnosis }
   var stopped: Bool { service == .stopped }
@@ -216,7 +230,6 @@ final class AppModel {
   private func check() async {
     guard busy == nil, !sleeping else { return }
     guard let controller else {
-      problem = CoreError.invalidConfiguration.localizedDescription
       lastCheck = .now
       return
     }
@@ -232,6 +245,7 @@ final class AppModel {
     loginStatus = SMAppService.mainApp.status
     keepRunning = KeepRunningSetting(configuration: controller.configuration).isOn
     keepAwake = KeepAwakeSetting(configuration: controller.configuration).isOn
+    clearFailureIfResolved()
     if awake { await refreshClients() }
   }
 
@@ -380,12 +394,10 @@ final class AppModel {
 
   func request(_ permission: SetupPermission) {
     guard let controller, busy == nil else { return }
-    generation += 1
-    busy = .askingPermission
-    notice = nil
-    problem = nil
-    actionTask = Task {
-      var permissionProblem: String?
+    begin(.askingPermission) { [self] in
+      @MainActor func fail(_ message: String) {
+        failure = ActionFailure(message: message) { $0.diagnosis?.grants(permission) == true }
+      }
       do {
         let result = try await withDeadline(seconds: permissionDeadline) { @MainActor in
           // The Contacts prompt belongs to this app, so bring it forward.
@@ -393,24 +405,24 @@ final class AppModel {
           return try await controller.requestPermission(permission)
         }
         if !result.authorized {
-          permissionProblem =
+          fail(
             result.status == .denied
-            ? "Access is off. You can enable iMessage Max in Privacy & Security, then check again."
-            : (result.status == .messagesNotRunning
-              ? "Messages did not start. Check again."
-              : "macOS did not finish the permission request. Open Privacy & Security and check again.")
+              ? "Access is off. You can enable iMessage Max in Privacy & Security, then check again."
+              : (result.status == .messagesNotRunning
+                ? "Messages did not start. Check again."
+                : "macOS did not finish the permission request. Open Privacy & Security and check again."))
         }
-      } catch { permissionProblem = error.localizedDescription }
+      } catch { fail(error.localizedDescription) }
       show(await controller.inspect())
-      let confirmed = diagnosis?.grants(permission) == true
-      if confirmed { problem = nil } else if let permissionProblem { problem = permissionProblem }
-      if confirmed { announce(.granted(permission)) } else { note(.setupUnfinished) }
-      busy = nil
+      if diagnosis?.grants(permission) == true {
+        announce(.granted(permission))
+      } else {
+        note(.setupUnfinished)
+      }
       if diagnosis?.missingGrant == nil && !milestones.reached(.welcomedSetup) {
         celebration += 1
         milestones.mark(.welcomedSetup)
       }
-      actionTask = nil
     }
   }
 
@@ -418,11 +430,9 @@ final class AppModel {
   /// loses the quarantine flag so it is not translocated again.
   func moveToApplications() {
     guard busy == nil else { return }
-    busy = .moving
-    problem = nil
     let source = Bundle.main.bundleURL
     let destination = AppMover.destination(home: FileManager.default.homeDirectoryForCurrentUser)
-    actionTask = Task {
+    begin(.moving) { [self] in
       do {
         let target = try await Self.offMainActor {
           try AppMover.install(source, into: destination, beforeReplacing: Self.quitCopy(at:))
@@ -438,15 +448,14 @@ final class AppModel {
         _ = try await NSWorkspace.shared.openApplication(at: target, configuration: configuration)
         NSApp.terminate(nil)
       } catch let error as AppMover.Failure {
-        problem = error.localizedDescription
+        failure = ActionFailure(message: error.localizedDescription)
         log.error("Move to Applications refused: \(error.localizedDescription, privacy: .public)")
       } catch {
-        problem =
-          "iMessage Max could not move itself. Drag it into Applications, then open it from there."
+        failure = ActionFailure(
+          message:
+            "iMessage Max could not move itself. Drag it into Applications, then open it from there.")
         log.error("Move to Applications failed: \(error.localizedDescription, privacy: .public)")
       }
-      busy = nil
-      actionTask = nil
     }
   }
 
@@ -479,6 +488,7 @@ final class AppModel {
   }
 
   func setLaunchAtLogin(_ enabled: Bool) {
+    failure = nil
     do {
       if enabled {
         try SMAppService.mainApp.register()
@@ -486,17 +496,22 @@ final class AppModel {
         try SMAppService.mainApp.unregister()
       }
       loginStatus = SMAppService.mainApp.status
-    } catch { problem = "Could not change launch at login. \(error.localizedDescription)" }
+    } catch {
+      failure = ActionFailure(
+        message: "Could not change launch at login. \(error.localizedDescription)"
+      ) { $0.opensAtLogin == enabled }
+    }
   }
 
   /// The helper reads the setting as it stops, so this needs no restart.
   func setKeepRunning(_ on: Bool) {
     guard let controller else { return }
     let setting = KeepRunningSetting(configuration: controller.configuration)
+    failure = nil
     do {
       try setting.set(on)
     } catch {
-      problem = error.localizedDescription
+      failure = ActionFailure(message: error.localizedDescription) { $0.keepRunning == on }
     }
     keepRunning = setting.isOn
   }
@@ -506,10 +521,11 @@ final class AppModel {
   func setKeepAwake(_ on: Bool) {
     guard let controller else { return }
     let setting = KeepAwakeSetting(configuration: controller.configuration)
+    failure = nil
     do {
       try setting.set(on)
     } catch {
-      problem = error.localizedDescription
+      failure = ActionFailure(message: error.localizedDescription) { $0.keepAwake == on }
     }
     keepAwake = setting.isOn
   }
@@ -595,25 +611,42 @@ final class AppModel {
     then: @escaping (ServiceState) -> Void = { _ in }
   ) {
     guard let controller, busy == nil else { return }
-    generation += 1
-    busy = kind
-    problem = nil
-    notice = nil
     let deadline = changeDeadline
-    actionTask = Task {
+    let previous = diagnosis?.processID
+    begin(kind) { [self] in
       do {
         let latest = try await withDeadline(seconds: deadline) { try await operation(controller) }
         show(latest)
         then(latest)
         log.info("Service change verified")
       } catch {
+        failure = ActionFailure(message: error.localizedDescription) { model in
+          guard let service = model.service else { return false }
+          if kind == .stopping { return !service.isRunning }
+          // The helper from before a failed restart still answers.
+          return service.diagnosis.map { $0.processID != previous } ?? false
+        }
         show(await controller.inspect())
-        problem = error.localizedDescription
         log.error("Service change failed")
       }
+    }
+  }
+
+  /// Runs one action at a time, and starts it with a clean slate.
+  private func begin(_ kind: Busy, _ work: @escaping @MainActor () async -> Void) {
+    generation += 1
+    busy = kind
+    failure = nil
+    notice = nil
+    actionTask = Task {
+      await work()
       busy = nil
       actionTask = nil
     }
+  }
+
+  private func clearFailureIfResolved() {
+    if failure?.isResolved(self) == true { failure = nil }
   }
 
   private func show(_ latest: ServiceState) {
@@ -628,13 +661,7 @@ final class AppModel {
         triedNews = true
       }
     }
-    problem =
-      switch latest {
-      case .portConflict: CoreError.conflict.localizedDescription
-      case .unresponsive:
-        "iMessage Max is running but not answering yet. Restart it if this lasts."
-      default: nil
-      }
+    clearFailureIfResolved()
   }
 
   private func celebrateConnection(recovering: Bool) {
@@ -662,6 +689,13 @@ final class AppModel {
     Check duration: \(checkMilliseconds.map { "\($0) ms" } ?? "Unknown")
     """
   }
+}
+
+/// What the last action could not do. It stays until the next action starts,
+/// or until a check finds that what the action was for has happened anyway.
+private struct ActionFailure {
+  let message: String
+  var isResolved: @MainActor (AppModel) -> Bool = { _ in false }
 }
 
 extension ServiceState {

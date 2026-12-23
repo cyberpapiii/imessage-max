@@ -10,7 +10,8 @@
 #   make logs          Tail the helper log
 #   make clean         Remove debug build artifacts
 #   make version       Print the version and check all copies agree
-#   make release-check Everything that must pass before tagging a release
+#   make release-check Everything that must pass before tagging a release, the
+#                      checks CI runs
 #
 # `sign` uses SIGN_IDENTITY (a certificate SHA-1) or else the Developer ID
 # Application identity in the keychain that expires last, so Full Disk Access
@@ -116,7 +117,8 @@ require_server = LISTENER=$$(lsof -nP +c 0 -iTCP:$(PORT) -sTCP:LISTEN -Fc 2>/dev
 # initialize reply on stdin.
 server_info = python3 -c "import sys,json; print(json.load(sys.stdin)['result']['serverInfo']['$(1)'])"
 
-.PHONY: build test sign app install wait-helper restart status logs clean verify verify-db help version release-check
+.PHONY: build test sign app install wait-helper restart status logs clean verify verify-db help version release-check \
+	shellcheck test-shutdown test-companion test-contract test-conformance
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -144,9 +146,25 @@ test: ## Run the full test suite (FILTER=ClassOrMethod to run a subset)
 version: ## Print the version and check all copies agree
 	@../scripts/check-version.sh
 
-release-check: build test version ## Everything that must pass before tagging
-	@# The SIGTERM abort (#27) only happened in optimized builds.
-	@IMESSAGE_MAX_BINARY=$(BINARY) swift test --skip-build --filter SignalShutdownTests
+shellcheck: ## Lint the shell scripts
+	@shellcheck ../scripts/*.sh ../script/*.sh
+
+# The SIGTERM abort (#27) only happened in optimized builds, so the shutdown
+# tests run again against the binary launchd runs.
+test-shutdown: build ## Run the shutdown tests against the release binary
+	@IMESSAGE_MAX_BINARY=$(BINARY) swift test --filter SignalShutdownTests
+
+test-companion: ## Run the companion app's tests
+	@swift test --package-path ../macos
+
+test-contract: ## Run the wire contract's tests
+	@swift test --package-path ../contract
+
+test-conformance: ## Check MCP 2025-11-25 and 2026-07-28 with the pinned runner
+	@../scripts/check-conformance.sh
+
+# build.yml runs exactly these targets; ServiceFilesContractTests compares them.
+release-check: version shellcheck test test-shutdown test-companion test-contract test-conformance ## Everything that must pass before tagging
 	@../scripts/check-version.sh --tag || echo "Not on a matching tag yet (expected before tagging)."
 	@echo "Release checks passed. Next: git tag v$$(../scripts/check-version.sh --print) && git push --tags"
 

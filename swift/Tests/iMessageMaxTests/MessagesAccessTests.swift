@@ -42,7 +42,7 @@ final class MessagesAccessTests: XCTestCase {
     func testMemoryIgnoresAnswersThatAreNotDefinite() {
         let memory = AutomationMemory(folder: folder)
         memory.remember(.authorized)
-        for word in [PermissionStatus.messagesNotRunning, .messagesNotFound, .checkFailed(-1)] {
+        for word in [PermissionStatus.messagesNotRunning, .messagesNotResponding, .checkFailed(-1)] {
             memory.remember(word)
         }
         XCTAssertEqual(memory.answer, .authorized)

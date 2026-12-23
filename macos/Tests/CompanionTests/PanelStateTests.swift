@@ -181,7 +181,7 @@ private func granted(_ state: PanelState) -> [SetupStep] {
     for (service, primary, title, page) in table {
       let state = panel(service)
       #expect(state.primary == primary, "\(service)")
-      #expect(state.primaryTitle == title, "\(service)")
+      #expect(state.primary?.title == title, "\(service)")
       #expect(state.permissions == nil, "\(service)")
       #expect(state.attention?.page == page, "\(service)")
       #expect(state.status == (service == .stopped ? .stopped : .attention), "\(service)")

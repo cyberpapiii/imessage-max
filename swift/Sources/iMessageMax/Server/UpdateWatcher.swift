@@ -276,7 +276,8 @@ enum AgentDefinitionCheck {
         let digest = SHA256.hash(data: bundled).map { String(format: "%02x", $0) }.joined()
         guard recorded.trimmingCharacters(in: .whitespacesAndNewlines) != digest else { return nil }
         return "This update changed the helper's launchd plist, and launchd still runs the helper "
-            + "under the old one. Open iMessage Max, or run: open \"\(app.path)\" --args --register-helper"
+            + "under the old one. Open iMessage Max, or quit it and run: "
+            + "open -n \"\(app.path)\" --args \(CompanionOption.registerHelper.flag)"
     }
 
     /// The `.app` folder whose `Contents/MacOS` holds `executablePath`.

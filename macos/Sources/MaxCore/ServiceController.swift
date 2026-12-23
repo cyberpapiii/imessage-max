@@ -18,7 +18,7 @@ public actor ServiceController {
   private static let attempts = 50
 
   public init(
-    configuration: ServiceConfiguration, system: any ServiceSystem = LiveServiceSystem(),
+    configuration: ServiceConfiguration, system: any ServiceSystem,
     home: URL = FileManager.default.homeDirectoryForCurrentUser
   ) {
     self.configuration = configuration

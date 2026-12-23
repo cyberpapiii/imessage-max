@@ -58,6 +58,22 @@ import Testing
     #expect(await system.commands.count == 3, "a second launch registers nothing")
   }
 
+  /// The helper compares this file with its own digest of the bundled plist
+  /// (`AgentDefinitionCheckTests` in swift/Tests pins the same plist and record).
+  @Test func theRecordHoldsTheDigestTheHelperComputes() throws {
+    defer { try? FileManager.default.removeItem(at: home) }
+    let plist = #"<plist version="1.0"><dict><key>Label</key><string>com.example.helper</string><key>BundleProgram</key><string>Contents/MacOS/imessage-max</string><key>AssociatedBundleIdentifiers</key><array><string>com.example.app</string></array><key>ProgramArguments</key><array><string>imessage-max</string><string>--http</string></array></dict></plist>"#
+    let agent = RegisteredAgent(
+      configuration: try ServiceConfiguration(
+        plist: Data(plist.utf8), plistName: "com.example.helper.plist",
+        bundleIdentifier: "com.example.app",
+        bundleURL: URL(fileURLWithPath: "/Applications/Example.app"), home: home))
+    try agent.save()
+    #expect(
+      try String(contentsOf: agent.file, encoding: .utf8)
+        == "6fbad2c4db7579d4eefd1b992ebb00a0a17e54b225772ae718759ff4f75e0216\n")
+  }
+
   @Test func registerHelperAfterAnUpdateLoadsTheChangedPlist() async throws {
     defer { try? FileManager.default.removeItem(at: home) }
     let (system, controller) = try await updated()

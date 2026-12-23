@@ -17,7 +17,7 @@ The Settings window has a sidebar and a grouped form on each page, built from st
 
 The top of the sidebar shows the face, **iMessage Max** and the status word, like the account row in System Settings. It is a page of its own, the first one:
 
-- **iMessage Max** shows what the helper is doing, with **Stop iMessage Max…** (which asks first) or **Start iMessage Max**, or the one button that clears a blocked state: Move to Applications, Replace Older Helper, Restart iMessage Max or Check Again. An error shows here with a Restart button. **Open at login** is off by default. If macOS requires approval, the page links to Login Items. **Keep running**, on by default, starts the helper again when it quits; Stop iMessage Max… still keeps it stopped. **Keep this Mac awake**, off by default, makes the helper hold a power assertion so the Mac does not sleep while idle.
+- **iMessage Max** shows what the helper is doing, with **Stop iMessage Max…** (which asks first) or **Start iMessage Max**, or the one button that clears a blocked state: Move to Applications, Replace Older Helper, Restart iMessage Max or Check Again. An error shows here with a Restart button. A failed action's error stays until the next action, or until a check finds that what it was for has happened. **Open at login** is off by default. If macOS requires approval, the page links to Login Items. **Keep running**, on by default, starts the helper again when it quits; Stop iMessage Max… still keeps it stopped. **Keep this Mac awake**, off by default, makes the helper hold a power assertion so the Mac does not sleep while idle.
 - **Permissions** lists Background activity, Full Disk Access, Contacts and Automation by their System Settings names, each with a line on what it is for and its status (On or Off, Allowed, Some contacts or Not allowed, or Not checked while the helper is not running). The page looks the same during first run and after. The first missing permission shows its explanation and buttons in its row. Each permission is judged on every check, so a grant turned off in System Settings shows at the next check.
   - Full Disk Access and Contacts need a grant that macOS gives only to a newly started helper. When you open the menu or come back to the window with one of those missing, or you choose Check Again, the app restarts the helper itself and checks.
   - Once every permission is on, a **Connect your assistant** section lists the assistants found on this Mac with one Connect button each. It leaves for good once an assistant connects or calls a tool, or when you choose Not Now.
@@ -37,14 +37,12 @@ From the repository root:
 # ~/Applications, and registers its helper.
 make -C swift install
 
-# Build, sign, install in ~/Applications, and launch the companion.
-./script/build_and_run.sh --install
-
-# Build, sign, and run from dist/; also available through Codex's Run action.
+# Build, sign, and run from dist/. Quits only a copy already running from
+# dist/. Also available through Codex's Run action.
 ./script/build_and_run.sh
 
 # Run the companion's service-boundary, state and menu tests.
-swift test --package-path macos
+make -C swift test-companion
 ```
 
 The build script also supports `--build-only`, `--verify`, `--debug`, `--logs`, and `--telemetry`. `script/assemble_app.sh <app path> <configuration>` does the bundle assembly and signing on its own. The app and the helper both get hardened runtime and `swift/iMessageMax.entitlements`, because macOS charges the helper's Contacts and Apple Events access to the app. `APP_NAME`, `APP_BUNDLE_ID`, `HELPER_LABEL`, `HELPER_PORT`, `HELPER_SOCKET` and `HELPER_TOKEN_FILE` build a test variant that can run next to the real app. A test variant launched with `--client-root <folder>` reads and writes client configs under that folder, finds Claude and Cursor only in `<folder>/Applications` and command-line tools only under `<folder>`, and logs what it would open to `<folder>/open-requests.log` instead of opening it. The released app ignores the flag. The signing identity is the Developer ID Application identity in your keychain that expires last, or the certificate SHA-1 in `SIGN_IDENTITY`. Without a Developer ID the build signs ad hoc and prints a warning, and Full Disk Access must be granted again after each build.

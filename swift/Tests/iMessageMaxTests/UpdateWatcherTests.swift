@@ -229,12 +229,25 @@ final class AgentDefinitionCheckTests: XCTestCase {
         XCTAssertNil(AgentDefinitionCheck.staleRegistrationWarning(executablePath: executable, label: label, supportFolder: support))
     }
 
+    /// The companion writes this record (`RegisteredAgentTests` in macos/Tests
+    /// pins the same plist and record).
+    func testReadsTheRecordTheCompanionWrites() throws {
+        let plist = #"<plist version="1.0"><dict><key>Label</key><string>com.example.helper</string><key>BundleProgram</key><string>Contents/MacOS/imessage-max</string><key>AssociatedBundleIdentifiers</key><array><string>com.example.app</string></array><key>ProgramArguments</key><array><string>imessage-max</string><string>--http</string></array></dict></plist>"#
+        let (executable, support) = try install(
+            plist: plist, recorded: "6fbad2c4db7579d4eefd1b992ebb00a0a17e54b225772ae718759ff4f75e0216")
+        XCTAssertNil(AgentDefinitionCheck.staleRegistrationWarning(executablePath: executable, label: label, supportFolder: support))
+        let (_, other) = try install(plist: plist + "\n", recorded: nil)
+        XCTAssertNotNil(AgentDefinitionCheck.staleRegistrationWarning(executablePath: executable, label: label, supportFolder: other))
+    }
+
     func testAChangedPlistNamesTheAppAndTheCommand() throws {
         let (executable, support) = try install(plist: "new", recorded: digest("old"))
         let warning = try XCTUnwrap(AgentDefinitionCheck.staleRegistrationWarning(
             executablePath: executable, label: label, supportFolder: support))
         XCTAssertTrue(warning.contains("Open iMessage Max"), warning)
-        XCTAssertTrue(warning.contains("open \"\(root.appendingPathComponent("Test Max.app").path)\" --args --register-helper"), warning)
+        // A running companion never sees the arguments of an `open` without -n.
+        XCTAssertTrue(warning.contains("quit it"), warning)
+        XCTAssertTrue(warning.contains("open -n \"\(root.appendingPathComponent("Test Max.app").path)\" --args \(CompanionOption.registerHelper.flag)"), warning)
     }
 
     func testNoRecordNoLabelOrNoAppSaysNothing() throws {
