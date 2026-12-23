@@ -4,7 +4,7 @@ extension SearchTool {
     static func buildFlatResponse(
         db: Database,
         rows: [MessageInChat],
-        query: String?,
+        words: SearchWords?,
         nextCursor: String?,
         includeContext: Bool,
         minimal: Bool = false,
@@ -40,7 +40,7 @@ extension SearchTool {
                 id: message.id,
                 chat: chatByID[searchRow.chatId],
                 from: message.from,
-                excerpt: makeExcerpt(text: message.text, query: query),
+                excerpt: makeExcerpt(text: message.text, words: words),
                 ago: minimal ? nil : message.ago,
                 ts: message.ts,
                 contextBefore: nil,
@@ -77,6 +77,7 @@ extension SearchTool {
         db: Database,
         rows: [MessageInChat],
         query: String?,
+        words: SearchWords?,
         nextCursor: String?,
         resolver: ContactResolver,
         filteredHidden: Int?,
@@ -112,7 +113,7 @@ extension SearchTool {
                     return SearchSampleMessage(
                         id: message.id,
                         from: message.from,
-                        excerpt: makeExcerpt(text: message.text, query: query),
+                        excerpt: makeExcerpt(text: message.text, words: words),
                         ts: message.ts
                     )
                 }
@@ -137,14 +138,12 @@ extension SearchTool {
         return try FormatUtils.encodeJSON(response)
     }
 
-    static func makeExcerpt(text: String?, query: String?) -> String {
+    static func makeExcerpt(text: String?, words: SearchWords?) -> String {
         guard let text else { return "" }
         let excerptLength = 160
         let rawWindow = 4 * excerptLength
         func matchOffset(in string: String) -> Int? {
-            guard let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let range = string.range(of: query, options: .caseInsensitive) else { return nil }
-            return string.distance(from: string.startIndex, to: range.lowerBound)
+            words?.firstMatch(in: string).map { string.distance(from: string.startIndex, to: $0.lowerBound) }
         }
         let rawStart = matchOffset(in: text).map { max(0, $0 - rawWindow / 2) } ?? 0
         let source = String(text.dropFirst(rawStart).prefix(rawWindow))

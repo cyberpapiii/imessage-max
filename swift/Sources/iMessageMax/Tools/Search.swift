@@ -339,6 +339,7 @@ enum SearchTool {
                 db: db,
                 rows: rows,
                 query: query,
+                words: words,
                 nextCursor: nextCursor,
                 resolver: resolver,
                 filteredHidden: filteredHidden,
@@ -348,7 +349,7 @@ enum SearchTool {
             return try await buildFlatResponse(
                 db: db,
                 rows: rows,
-                query: query,
+                words: words,
                 nextCursor: nextCursor,
                 includeContext: includeContext,
                 minimal: minimal,
