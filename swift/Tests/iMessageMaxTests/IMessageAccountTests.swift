@@ -196,14 +196,16 @@ final class IMessageAccountTests: XCTestCase {
     ) -> (IMessageAccountMonitor.Read, Box<[String]>) {
         let calls = Box<[String]>([])
         let read = IMessageAccountMonitor.liveRead(
-            launch: { _ in calls.update { $0.append("launch") }; return launches },
-            isRunning: { running },
-            runScript: { source, arguments in
-                calls.update { $0.append("script") }
-                XCTAssertEqual(source, IMessageAccountScript.source)
-                XCTAssertEqual(arguments, [])
-                return script(source, arguments)
-            })
+            scripts: MessagesScripts(
+                memory: AutomationMemory(folder: nil),
+                launch: { _ in calls.update { $0.append("launch") }; return launches },
+                execute: { source, arguments in
+                    calls.update { $0.append("script") }
+                    XCTAssertEqual(source, IMessageAccountScript.source)
+                    XCTAssertEqual(arguments, [])
+                    return script(source, arguments)
+                }),
+            isRunning: { running })
         return (read, calls)
     }
 
