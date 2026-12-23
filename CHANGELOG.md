@@ -16,10 +16,24 @@
 - Relative times take `min` for minutes and `mo` for months, as in `since="30min"` or `since="3mo"`. A bare `m` used to mean months, while previews write minutes as `5m ago`, so `since="30m"` silently reached back 30 months. It is now refused with an error that names both spellings. Any `since` or `before` that does not parse is an error too, where before the filter was dropped and the tool answered unfiltered.
 - `get_attachment` shows videos. It returns up to 4 still frames spread across the clip, each half the variant's size on its long side, so a video costs about as much as one image, with `duration_s` and `frame_times_s` in the metadata. A portrait phone video comes back upright. Before, a video returned `unsupported_type`.
 - `get_attachment` returns what a voice message or other audio says. For a voice message it returns the transcript Messages already stored in the message (`transcript_source: "messages"`). Other audio is transcribed on the Mac with `SpeechTranscriber` on macOS 26 or later (`transcript_source: "on_device"`, with `locale`). Neither needs a new permission: the on-device path does not use the Speech Recognition grant. The metadata gives `duration_s`, and `transcript_unavailable` with the reason when there is no transcript. On-device transcription stops after 45 s and says so, so a stuck transcription never holds the call or an update. Before, audio returned `unsupported_type`.
+- `get_messages` with `contains` or `unanswered`, and `find_chat` with `contains_recent`, read on past rows that do not match, for up to 3 seconds. Before, they checked one batch and could miss an older match. `find_chat` reports a true `more`, and `partial` with `searched_to` when time ran out. It returns `filtered_hidden_incomplete` when it could not finish counting hidden chats.
+- An unknown `sort`, `format`, `has` or `type` is a `validation_error`, and a cursor the tool did not make is `invalid_cursor`. Before, the filter was dropped or the first page came back again. `get_messages` also takes `has: "videos"`.
+- A page that ends on a message with no date still returns a cursor.
+- `get_messages` with `session` spends its 10 images on that session only.
+- `filtered_hidden` in `list_chats` counts only the chats the page's own filters would list.
+- Search excerpts are cut around the word that matched, also for fuzzy and multi-word queries.
+- `get_messages_since` marks late-synced history the same with and without a chat or sender filter.
+- An unsent last message previews as `[Unsent]`. `get_changes` calls a message that kept some text edited, not unsent.
+- Names with a hyphen, emails in any case, national numbers of 9 digits and numbers with an extension now resolve the same way in every tool. Text that holds two numbers is refused.
+- `send` tells a Mac that was never asked about Automation how to be asked, instead of naming a switch that does not exist yet.
 
 ### Server
 
 - Updated to Swift MCP SDK 1.0.0. Session-based and stateless clients can still share the same helper. CI checks the 2025-11-25 and 2026-07-28 protocols against separate baselines.
+- A call that is running when a stdio client closes stdin finishes and is answered on both protocol eras, within 60 s. Calls over the socket get the same 15 s to finish as HTTP calls when the helper stops.
+- A client that disconnects while its event stream opens no longer keeps its session.
+- Every `tools/call` logs one line, malformed ones included (`outcome=invalid_params`).
+- The companion keeps an action's error on screen until the next action, where the minute check used to clear it.
 
 ## 2.1.0
 
