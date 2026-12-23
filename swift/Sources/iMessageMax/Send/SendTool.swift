@@ -55,6 +55,10 @@ struct SendTool: Sendable {
                 properties: [
                     "to": .string(description: "Contact name, phone number, or email. find_contact lists a contact's numbers and emails."),
                     "chat_id": .string(description: "Existing chat ID. Use it for groups or to resolve an ambiguous recipient."),
+                    "participants": .array(
+                        description: "The people in an existing group chat, leaving out the user: names, phone numbers or emails, at least two. Sends to the group that holds exactly these people. If several groups fit, or a name fits several contacts, nothing is sent and the reply lists the choices. Cannot start a new group.",
+                        items: .string(description: "Contact name, phone number, or email")
+                    ),
                     "text": .string(description: "Message content to send"),
                     "file_paths": .array(
                         description: "Local file paths to send as attachments. With text, the tool sends the files first and the text last.",
@@ -64,7 +68,7 @@ struct SendTool: Sendable {
                     "confirm": .boolean(description: "Deprecated. The tool accepts it for compatibility and ignores it. Sends need no confirmation. The tool refuses an ambiguous destination with status 'ambiguous' and verifies results after sending."),
                 ],
                 constraints: [
-                    ["oneOf": [["required": ["to"]], ["required": ["chat_id"]]]],
+                    ["oneOf": [["required": ["to"]], ["required": ["chat_id"]], ["required": ["participants"]]]],
                     ["anyOf": [["required": ["text"]], ["required": ["file_paths"]]]]
                 ]
             ),
@@ -88,11 +92,24 @@ struct SendTool: Sendable {
         func invalid(_ reason: String) -> ToolFailure {
             ToolFailure(code: "failed", body: SendResponse.error(reason))
         }
-        if args?["to"] != nil && args?["chat_id"] != nil {
-            throw invalid("Provide only one destination, 'to' or 'chat_id'.")
+        guard ["to", "chat_id", "participants"].filter({ args?[$0] != nil }).count == 1 else {
+            throw invalid("Provide exactly one destination: 'to', 'chat_id' or 'participants'.")
         }
         for key in ["to", "chat_id", "text"] {
             if let value = args?[key], value.stringValue == nil { throw invalid("'\(key)' must be a string.") }
+        }
+        let destination: SendDestination
+        if let value = args?["participants"] {
+            let people = value.arrayValue?.compactMap(\.stringValue)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } ?? []
+            guard people.count == value.arrayValue?.count, (2...50).contains(people.count) else {
+                throw invalid("'participants' must be an array of 2 to 50 names, numbers or emails. For one person, use 'to'.")
+            }
+            destination = .group(people)
+        } else if let chatId = args?["chat_id"]?.stringValue {
+            destination = .chatId(chatId)
+        } else {
+            destination = .recipient(args?["to"]?.stringValue ?? "")
         }
         var paths: [String]?
         if let value = args?["file_paths"] {
@@ -122,8 +139,7 @@ struct SendTool: Sendable {
             try Task.checkCancellation()
         }
         let response = await explainingAccount(send(
-            to: args?["to"]?.stringValue,
-            chatId: args?["chat_id"]?.stringValue,
+            to: destination,
             text: args?["text"]?.stringValue,
             filePaths: paths
         ))
@@ -147,20 +163,10 @@ struct SendTool: Sendable {
     }
 
     private func send(
-        to: String?,
-        chatId: String?,
+        to destination: SendDestination,
         text: String?,
         filePaths: [String]?
     ) async -> SendResponse {
-        let destination: SendDestination
-        if let chatId {
-            destination = .chatId(chatId)
-        } else if let to {
-            destination = .recipient(to)
-        } else {
-            return .error("Provide either 'to' or 'chat_id'")
-        }
-
         let payloads: [SendPayload]
         switch SendPayload.build(text: text, filePaths: filePaths) {
         case .success(let built):

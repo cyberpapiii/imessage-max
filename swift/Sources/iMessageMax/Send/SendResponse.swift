@@ -3,11 +3,24 @@ import Foundation
 struct RecipientCandidate: Encodable {
     let name: String
     let handle: String
-    let lastContact: String
+    let lastContact: String?
 
     enum CodingKeys: String, CodingKey {
         case name, handle
         case lastContact = "last_contact"
+    }
+}
+
+struct GroupCandidate: Encodable, Equatable {
+    let chatId: String
+    let name: String
+    let participants: [String]
+    let lastMessage: String
+
+    enum CodingKeys: String, CodingKey {
+        case name, participants
+        case chatId = "chat_id"
+        case lastMessage = "last_message"
     }
 }
 
@@ -46,6 +59,7 @@ struct SendResponse: Encodable, Sendable {
     private(set) var message: String?
     let error: String?
     let candidates: [RecipientCandidate]?
+    let groups: [GroupCandidate]?
     let verifiedMessageGuid: String?
     let verifiedAt: String?
     let intendedChat: ChatReference?
@@ -65,6 +79,7 @@ struct SendResponse: Encodable, Sendable {
         case message
         case error
         case candidates
+        case groups
         case verifiedMessageGuid = "verified_message_guid"
         case verifiedAt = "verified_at"
         case intendedChat = "intended_chat"
@@ -82,6 +97,7 @@ struct SendResponse: Encodable, Sendable {
         message: String? = nil,
         error: String? = nil,
         candidates: [RecipientCandidate]? = nil,
+        groups: [GroupCandidate]? = nil,
         verifiedMessageGuid: String? = nil,
         intendedChat: ChatReference? = nil,
         actualChatId: String? = nil,
@@ -97,6 +113,7 @@ struct SendResponse: Encodable, Sendable {
         self.message = message
         self.error = error
         self.candidates = candidates
+        self.groups = groups
         self.verifiedMessageGuid = verifiedMessageGuid
         self.verifiedAt = verifiedMessageGuid == nil ? nil : now
         self.intendedChat = intendedChat
@@ -271,9 +288,14 @@ struct SendResponse: Encodable, Sendable {
         let message: String
         switch reason {
         case .multipleMatches:
-            message = "More than one number or email in Contacts matches. Nothing was sent. Pass one candidate's handle as to, or a chat_id."
+            message = "More than one number or email in Contacts matches. Nothing was sent. Pass one candidate's handle in place of the name, or a chat_id."
         case .partialNameNewHandle:
             message = "The name is only part of the matching contact's name, and Messages has no conversation with them yet. Nothing was sent. Check with the user that this is the person they meant, then pass the contact's full name or the candidate's handle as to."
+        case .severalGroups(let groups):
+            return SendResponse(
+                .ambiguous, disposition: .notStarted,
+                message: "It is not clear which group is meant. Nothing was sent. Ask the user which of these groups they want, by its name, people and last message, then pass its chat_id.",
+                groups: groups)
         }
         return SendResponse(.ambiguous, disposition: .notStarted, message: message, candidates: candidates)
     }

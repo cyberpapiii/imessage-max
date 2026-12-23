@@ -3,6 +3,7 @@ import Foundation
 enum SendDestination {
     case chatId(String)
     case recipient(String)
+    case group([String])
 }
 
 struct ResolvedSendTarget {
@@ -27,6 +28,8 @@ enum AmbiguityReason: Equatable {
     /// has never seen that contact's handle: "Sam" must not start a first
     /// conversation with a Samira the user never meant.
     case partialNameNewHandle
+    /// More than one group fits, or one of the names could be several people.
+    case severalGroups([GroupCandidate])
 }
 
 struct SendResolver: Sendable {
@@ -42,6 +45,7 @@ struct SendResolver: Sendable {
         switch destination {
         case .chatId(let chatId): return await resolveChatId(chatId)
         case .recipient(let to): return await resolveRecipient(to)
+        case .group(let people): return await resolveGroup(people)
         }
     }
 
@@ -72,6 +76,75 @@ struct SendResolver: Sendable {
             )
         } catch {
             return .failure(ClientErrorMessages.sanitized(error))
+        }
+    }
+
+    static let maxGroupCandidates = 10
+
+    /// The group that holds these people and nobody else. A name that fits
+    /// several contacts never sends, even when only one group fits: that
+    /// group may hold the wrong one of them.
+    private func resolveGroup(_ people: [String]) async -> SendResolution {
+        var handleGroups: [[String]] = []
+        var unclear: [ContactResolver.Contact] = []
+        for person in people {
+            let contacts = await resolver.contacts(matching: person)
+            var handles = Set(contacts.flatMap(\.handles))
+            switch PersonReference(person, region: resolver.region) {
+            case .number(let handle), .email(let handle):
+                handles.insert(handle)
+            case .unreadableNumber, .name:
+                if contacts.count > 1 { unclear += contacts }
+            }
+            guard !handles.isEmpty else {
+                guard await resolver.authorization().authorized else {
+                    return .failure("Cannot search by name without contacts access")
+                }
+                return .failure("No contact found matching '\(person)'")
+            }
+            handleGroups.append(handles.sorted())
+        }
+
+        do {
+            let groups = try ParticipantChats(handleGroups: handleGroups, unresolved: []).chats(
+                db: db, isGroup: true, noOneElse: true, order: .recent, limit: Self.maxGroupCandidates)
+            if groups.count == 1, unclear.isEmpty {
+                return await resolveChatId(ChatIdentifier.format(groups[0].id))
+            }
+            if !groups.isEmpty {
+                return .ambiguous([], .severalGroups(try await groupCandidates(groups)))
+            }
+            if !unclear.isEmpty {
+                let candidates = unclear.flatMap { contact in
+                    contact.handles.map { RecipientCandidate(name: contact.name, handle: $0, lastContact: nil) }
+                }
+                return .ambiguous(Array(candidates.prefix(50)), .multipleMatches)
+            }
+            return .failure(
+                "No group chat has exactly these people, and iMessage Max cannot start a new group. "
+                    + "find_chat with participants also lists larger groups that include them.")
+        } catch {
+            return .failure(ClientErrorMessages.sanitized(error))
+        }
+    }
+
+    private func groupCandidates(_ groups: [ParticipantChats.Chat]) async throws -> [GroupCandidate] {
+        let identities = try await ChatPage.identities(
+            groups.map { ChatPage.Chat(id: $0.id, guid: $0.guid, explicitName: $0.displayName) },
+            db: db, resolver: resolver)
+        return try groups.compactMap { group in
+            guard let identity = identities[group.id] else { return nil }
+            let newest = try db.query(
+                """
+                SELECT MAX(m.date) FROM chat_message_join cmj
+                JOIN message m ON m.ROWID = cmj.message_id WHERE cmj.chat_id = ?
+                """, params: [group.id]
+            ) { $0.optionalInt(0) }.first ?? nil
+            return GroupCandidate(
+                chatId: identity.mcpId,
+                name: identity.displayName,
+                participants: identity.participants.map(\.displayName),
+                lastMessage: TimeUtils.formatCompactRelative(newest.flatMap { AppleTime.toDate($0) }) ?? "never")
         }
     }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `send` takes `participants`, the people in an existing group chat, and sends to the group that holds exactly them. When several groups have the same people, or a name fits several contacts, it sends nothing and lists the choices, each group with its name, people and last message.
+- Reads no longer stall for seconds while the Mac is busy. The helper ran at the default priority for background daemons, so a chat list could wait 10 s or more for a turn on the processor. It now runs at interactive priority (`ProcessType`).
+
 ## 2.2.0
 
 Assistants can wait for a reply, look up any contact, see what changed in a chat, start a new conversation, and read PDFs, documents, videos and voice messages.
