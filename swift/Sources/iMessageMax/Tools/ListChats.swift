@@ -141,6 +141,8 @@ enum ListChatsTool {
         let sinceApple = since.flatMap(AppleTime.parse)
         let scope = ChatScope(named: nil, includeFiltered: includeFiltered)
 
+        let participants = ParticipantFilter(isGroup: isGroup, min: minParticipants, max: maxParticipants)
+
         let needsMessageAggregate = sinceApple != nil || sortOrder != .alphabetical
 
         let recentCursorDate: Int64? = sortOrder == .recent
@@ -184,7 +186,6 @@ enum ListChatsTool {
                 "c.ROWID as id",
                 "c.guid",
                 "c.display_name",
-                "\(SQLFragments.participantCount()) as participant_count",
                 needsMessageAggregate ? "COALESCE(msg.n, 0) as message_count" : "0 as message_count",
                 // msg's columns have names distinct from these aliases, because
                 // HAVING would otherwise bind the uncoalesced column.
@@ -195,6 +196,7 @@ enum ListChatsTool {
             if let shown = scope.shownPredicate() {
                 qb.where(shown)
             }
+            participants.apply(to: qb)
 
             if sinceApple != nil || candidateWidth != nil {
                 qb.join(messageAggregate, params: innerParams)
@@ -203,18 +205,6 @@ enum ListChatsTool {
             }
 
             qb.groupBy("c.ROWID")
-
-            if let minP = minParticipants {
-                qb.having("participant_count >= ?", minP)
-            }
-            if let maxP = maxParticipants {
-                qb.having("participant_count <= ?", maxP)
-            }
-            if let isGroup = isGroup {
-                qb.having(isGroup
-                    ? SQLFragments.isGroup(count: "participant_count")
-                    : SQLFragments.isDirect(count: "participant_count"))
-            }
 
             if let cursor {
                 switch sortOrder {
@@ -277,8 +267,8 @@ enum ListChatsTool {
                     id: row.int(0),
                     guid: row.string(1),
                     displayName: row.string(2),
-                    messageCount: row.int(4),
-                    lastMessageDate: row.optionalInt(5)
+                    messageCount: row.int(3),
+                    lastMessageDate: row.optionalInt(4)
                 )
             }
             if candidateWidth == nil || fetchedRows.count > clampedLimit {
@@ -309,7 +299,7 @@ enum ListChatsTool {
 
         let totals = cursor == nil ? try getTotals(db: db, scope: scope) : nil
         let filteredHidden = try scope.filteredHidden(firstPage: cursor == nil) {
-            try getFilteredHidden(db: db, sinceApple: sinceApple)
+            try getFilteredHidden(db: db, participants: participants, sinceApple: sinceApple)
         }
 
         let nextCursor: String?
@@ -348,6 +338,18 @@ enum ListChatsTool {
         )
     }
 
+    private struct ParticipantFilter {
+        let isGroup: Bool?
+        let min: Int?
+        let max: Int?
+
+        func apply(to query: QueryBuilder) {
+            if let min { query.where("\(SQLFragments.participantCount()) >= ?", min) }
+            if let max { query.where("\(SQLFragments.participantCount()) <= ?", max) }
+            if let isGroup { query.where(isGroup ? SQLFragments.isGroup() : SQLFragments.isDirect()) }
+        }
+    }
+
     private struct ChatRow {
         let id: Int64
         let guid: String?
@@ -381,33 +383,30 @@ enum ListChatsTool {
         return rows.first ?? (0, 0, 0)
     }
 
-    private static func getFilteredHidden(db: Database, sinceApple: Int64?) throws -> Int {
+    private static func getFilteredHidden(
+        db: Database, participants: ParticipantFilter, sinceApple: Int64?
+    ) throws -> Int {
+        let query = QueryBuilder()
+            .select("COUNT(*)")
+            .from("chat c")
+            .where(SQLFragments.hiddenChat())
+        participants.apply(to: query)
         if let sinceApple {
-            let sql = """
-                SELECT COUNT(*)
-                FROM chat c
-                WHERE \(SQLFragments.hiddenChat())
-                  AND EXISTS (
-                    SELECT 1
-                    FROM chat_message_join cmj
-                    JOIN message m ON m.ROWID = cmj.message_id
-                    WHERE cmj.chat_id = c.ROWID
-                      AND \(SQLFragments.notReaction())
-                      AND m.date >= ?
-                  )
+            query.where(
                 """
-            let rows: [Int] = try db.query(sql, params: [sinceApple]) { row in
-                Int(row.int(0))
-            }
-            return rows.first ?? 0
+                EXISTS (
+                  SELECT 1
+                  FROM chat_message_join cmj
+                  JOIN message m ON m.ROWID = cmj.message_id
+                  WHERE cmj.chat_id = c.ROWID
+                    AND \(SQLFragments.notReaction())
+                    AND m.date >= ?
+                )
+                """,
+                sinceApple
+            )
         }
-
-        let rows: [Int] = try db.query(
-            "SELECT COUNT(*) FROM chat c WHERE \(SQLFragments.hiddenChat())",
-            params: []
-        ) { row in
-            Int(row.int(0))
-        }
-        return rows.first ?? 0
+        let (sql, params) = query.build()
+        return try db.query(sql, params: params) { Int($0.int(0)) }.first ?? 0
     }
 }

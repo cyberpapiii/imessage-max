@@ -203,11 +203,11 @@ final class GetUnread {
         sinceApple: Int64?
     ) -> QueryBuilder {
         scope.read(query)
-        query.where(SQLFragments.unreadInbound())
-        if let sinceApple {
-            query.where("m.date >= ?", sinceApple)
-        }
-        return query
+        return onlyUnread(query, sinceApple: sinceApple)
+    }
+
+    private static func onlyUnread(_ query: QueryBuilder, sinceApple: Int64?) -> QueryBuilder {
+        query.where(SQLFragments.unreadInbound()).dates(since: sinceApple, before: nil)
     }
 
     private func getUnreadMessages(
@@ -357,23 +357,17 @@ final class GetUnread {
     }
 
     private func getFilteredHiddenCount(sinceApple: Int64?) throws -> Int {
-        let query = QueryBuilder()
-            .select("COUNT(DISTINCT cmj.chat_id)")
-            .from("message m")
-            .join("chat_message_join cmj ON m.ROWID = cmj.message_id")
-            .join("chat c ON cmj.chat_id = c.ROWID")
-            .where(SQLFragments.unreadInbound())
-            .where(SQLFragments.hiddenChat())
-        if let sinceApple {
-            query.where("m.date >= ?", sinceApple)
-        }
-        let (sql, params) = query.build()
-        let rows: [Int] = try database.query(sql, params: params) { row in
-            Int(row.int(0))
-        }
-        return rows.first ?? 0
+        let (sql, params) = Self.onlyUnread(
+            QueryBuilder()
+                .select("COUNT(DISTINCT cmj.chat_id)")
+                .from("message m")
+                .join("chat_message_join cmj ON m.ROWID = cmj.message_id")
+                .join("chat c ON cmj.chat_id = c.ROWID")
+                .where(SQLFragments.hiddenChat()),
+            sinceApple: sinceApple
+        ).build()
+        return try database.query(sql, params: params) { Int($0.int(0)) }.first ?? 0
     }
-
 }
 
 private struct SummaryRow {
