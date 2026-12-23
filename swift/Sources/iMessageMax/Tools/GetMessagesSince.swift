@@ -171,8 +171,6 @@ actor GetMessagesSinceTool {
         let oldest = request.oldest
         let schema = try db.schema()
         var skippedOld = 0
-        var lateness = LateHistory.Tracker(
-            baseline: try LateHistory.baseline(db: db, atOrBelow: Int64(sinceRowid), now: now), now: now)
         var lateRows: Set<Int64> = []
 
         var consumed = sinceRowid
@@ -197,6 +195,7 @@ actor GetMessagesSinceTool {
                 break
             }
 
+            let late = try LateHistory.late(among: rows.map { ($0.message.id, $0.message.date) }, db: db, now: now)
             for row in rows {
                 if kept.count == limit {
                     hasMore = true
@@ -218,7 +217,6 @@ actor GetMessagesSinceTool {
                     continue
                 }
                 consumed = Int(row.message.id)
-                let late = lateness.observe(row.message.date, nearby: row.nearbyDate)
                 if scope.hidesChats && row.chatIsFiltered != 0 {
                     hiddenChats.insert(row.chatId ?? 0)
                     continue
@@ -227,7 +225,7 @@ actor GetMessagesSinceTool {
                     skippedOld += 1
                     continue
                 }
-                if late {
+                if late.contains(row.message.id) {
                     guard request.keepLate else { continue }
                     lateRows.insert(row.message.id)
                 }
@@ -313,8 +311,7 @@ actor GetMessagesSinceTool {
                 schema,
                 "\(scope.listedChat()) AS chat_id",
                 "c.display_name AS chat_display_name",
-                "c.is_filtered AS chat_is_filtered",
-                LateHistory.nearbyDateSQL
+                "c.is_filtered AS chat_is_filtered"
             )
         scope.read(query, screened: false)
         let rowid = scope.messageRowid
@@ -336,8 +333,7 @@ actor GetMessagesSinceTool {
                 message: MessageRecord(row),
                 chatId: row.optionalInt(extra),
                 chatDisplayName: row.string(extra + 1),
-                chatIsFiltered: Int(row.int(extra + 2)),
-                nearbyDate: row.optionalInt(extra + 3)
+                chatIsFiltered: Int(row.int(extra + 2))
             )
         }
     }
@@ -348,5 +344,4 @@ private struct SinceScanRow {
     let chatId: Int64?
     let chatDisplayName: String?
     let chatIsFiltered: Int
-    let nearbyDate: Int64?
 }

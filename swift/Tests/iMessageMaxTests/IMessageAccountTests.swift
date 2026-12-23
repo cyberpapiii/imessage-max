@@ -207,7 +207,8 @@ final class IMessageAccountTests: XCTestCase {
             .success(Osascript.Output(stdout: Self.signedInOutput, stderr: "", terminationStatus: 0))
         }
         XCTAssertEqual(read(true), .signedIn)
-        XCTAssertEqual(calls.current, ["launch", "script"])
+        XCTAssertEqual(calls.current.first, "launch")
+        XCTAssertEqual(calls.current.last, "script")
     }
 
     func testLiveReadLeavesAClosedMessagesClosedOnceAllowedNoMore() {

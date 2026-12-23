@@ -335,6 +335,27 @@ final class GetMessagesSinceToolTests: XCTestCase {
         XCTAssertEqual(late.map { $0["id"] as? String }, ["msg_3"])
     }
 
+    /// A sync adds thousands of old rows in a run, and a client polls in the
+    /// middle of it. The rows before its cursor are then old ones too.
+    func testALongRunOfLateHistoryStaysLate() async throws {
+        let now = AppleTime.fromDate(Date())
+        let old = (1...300).map { now - Int64(20_000 - $0) * hour }
+        let fixture = try datedFixture("messages-since-late-run", [now - hour] + old + [now])
+        try fixture.insertChat(rowId: 2, guid: "iMessage;-;+15550000002")
+        try fixture.execute("UPDATE chat_message_join SET chat_id = 2 WHERE message_id = 250")
+        for (arguments, expected) in [
+            (["since_rowid": 200], 50), (["since_rowid": 200, "chat_id": "chat2"], 1), (["since_rowid": 1, "chat_id": "chat2"], 1),
+        ] as [([String: Value], Int)] {
+            let page = try await callTool(
+                "get_messages_since", arguments.merging(["limit": 50]) { $1 }, database: fixture.database())
+            let messages = try decodeJSONArray(page["messages"])
+            XCTAssertEqual(messages.count, expected, "\(arguments)")
+            XCTAssertTrue(messages.allSatisfy { $0["late"] as? Bool == true }, "\(arguments)")
+        }
+        let last = try await callTool("get_messages_since", ["since_rowid": 301], database: fixture.database())
+        XCTAssertEqual(try decodeJSONArray(last["messages"]).map { $0["late"] as? Bool }, [nil])
+    }
+
     func testMaxAgeSkipsOldRowsButAdvancesTheCursor() async throws {
         let now = AppleTime.fromDate(Date())
         let fixture = try datedFixture("messages-since-max-age", [

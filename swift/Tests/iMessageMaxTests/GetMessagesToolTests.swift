@@ -640,8 +640,8 @@ final class GetMessagesToolTests: XCTestCase {
         for call in 1...3 {
             let page = try decodeJSONDictionary(from: await tool.execute(args: arguments))
             found += try itemIds(page, "messages")
-            XCTAssertEqual(page["more"] as? Bool, true, "call \(call)")
-            arguments["cursor"] = .string(try XCTUnwrap(page["cursor"] as? String))
+            XCTAssertEqual(page["more"] as? Bool, call < 3, "call \(call)")
+            if call < 3 { arguments["cursor"] = .string(try XCTUnwrap(page["cursor"] as? String)) }
         }
         XCTAssertEqual(found, ["msg_1"])
     }

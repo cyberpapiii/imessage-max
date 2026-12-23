@@ -48,6 +48,12 @@ struct TimelineCursor: Equatable {
         return TimelineCursor(date: date, messageId: messageId)
     }
 
+    /// Where to read on once a page after this cursor has run out of dated
+    /// messages, or nil when that page left nothing out.
+    func undatedRest(_ order: TimelineOrder) -> TimelineCursor? {
+        order == .recentFirst && date != nil ? TimelineCursor(date: nil, messageId: .max) : nil
+    }
+
     /// Rows past this cursor in date, then ROWID, order. The leading
     /// `date <= ?` (or `>=`) is a plain range, so SQLite walks the date index
     /// from the cursor and stops at the LIMIT. The equivalent `date < ? OR
@@ -55,8 +61,8 @@ struct TimelineCursor: Equatable {
     /// 0.89 s against 2 ms per page over 500k messages.
     ///
     /// SQLite sorts a missing date below every other. Newest first, a page
-    /// after a dated message leaves undated ones out, because asking for them
-    /// too (`OR date IS NULL`) loses the range.
+    /// after a dated message leaves undated ones to `undatedRest`, because
+    /// asking for them too (`OR date IS NULL`) loses the range.
     func predicate(descending: Bool, _ alias: String = "m") -> (sql: String, params: [Any]) {
         guard let date else {
             return descending

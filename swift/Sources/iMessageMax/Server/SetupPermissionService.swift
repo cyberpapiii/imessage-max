@@ -35,7 +35,11 @@ actor SetupPermissionService {
         guard !requesting else { throw RequestError.alreadyRequesting }
         requesting = true
         defer { requesting = false }
-        let result = await (permission == .contacts ? contactsRequest() : automationRequest())
+        let result =
+            switch permission {
+            case .contacts: await contactsRequest()
+            case .automation: await automationRequest()
+            }
         return SetupPermissionReply(permission: permission, authorized: result.ok, status: result.status, processID: getpid())
     }
 }

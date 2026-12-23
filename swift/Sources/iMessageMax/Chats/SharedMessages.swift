@@ -22,19 +22,25 @@ enum SharedMessages {
         sort: AttachmentSort,
         cursor: TimelineCursor?
     ) async throws -> (messages: [SharedMessageItem], more: Bool, cursor: String?) {
-        let (sql, params) = try query(
-            db: db,
-            chatId: chatId,
-            sender: sender,
-            typeFilter: typeFilter,
-            since: since,
-            before: before,
-            limit: limit + 1,
-            sort: sort,
-            cursor: cursor
-        )
+        func rows(after cursor: TimelineCursor?, limit: Int) throws -> [MessageInChat] {
+            let (sql, params) = try query(
+                db: db,
+                chatId: chatId,
+                sender: sender,
+                typeFilter: typeFilter,
+                since: since,
+                before: before,
+                limit: limit,
+                sort: sort,
+                cursor: cursor
+            )
+            return try db.query(sql, params: params, map: MessageInChat.init)
+        }
 
-        let messageRows = try db.query(sql, params: params, map: MessageInChat.init)
+        var messageRows = try rows(after: cursor, limit: limit + 1)
+        if messageRows.count <= limit, sort == .recentFirst, let rest = cursor?.undatedRest(.recentFirst) {
+            messageRows += try rows(after: rest, limit: limit + 1 - messageRows.count)
+        }
 
         let hasMore = messageRows.count > limit
         let pageRows = Array(messageRows.prefix(limit))

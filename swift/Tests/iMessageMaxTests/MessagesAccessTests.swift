@@ -197,7 +197,8 @@ final class MessagesAccessTests: XCTestCase {
                 runScript: fake.script(output: Self.resultLine("ok", "completed", "0", ""))))
         let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         guard case .success = result else { return XCTFail("expected success, got \(result)") }
-        XCTAssertEqual(fake.events, ["launch", "script"])
+        XCTAssertEqual(fake.events.last, "script")
+        XCTAssertEqual(fake.scriptsWhileClosed, 0)
         XCTAssertEqual(AutomationMemory(folder: folder).answer, .authorized)
     }
 
@@ -212,7 +213,8 @@ final class MessagesAccessTests: XCTestCase {
                 runScript: fake.script(output: "")),
             stager: OutgoingFileStager(root: stagingRoot))
         _ = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123"))
-        XCTAssertEqual(fake.events.prefix(2), ["launch", "script"])
+        XCTAssertTrue(fake.events.contains("script"))
+        XCTAssertEqual(fake.scriptsWhileClosed, 0)
     }
 
     func testMissingFileDoesNotStartMessages() {
@@ -308,12 +310,12 @@ final class MessagesAccessTests: XCTestCase {
                 runScript: fake.script(output: Self.resultLine("ok", "completed", "0", ""))))
         let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         guard case .success = result else { return XCTFail("expected success, got \(result)") }
-        XCTAssertEqual(fake.events, ["launch", "script"])
+        XCTAssertEqual(fake.events.last, "script")
     }
 
-    /// Messages may quit between polls. A poll that let the query start it
-    /// would show its window, so each poll starts it hidden first.
-    func testTransferPollsNeverReachAClosedMessages() throws {
+    /// Messages may quit between any two scripts. One that started it itself
+    /// would show its window.
+    func testNoScriptOfAFileSendReachesAClosedMessages() throws {
         let fake = FakeMessages(running: true, answer: .authorized)
         let source = folder.appendingPathComponent("photo.txt")
         try Data("x".utf8).write(to: source)
@@ -326,7 +328,7 @@ final class MessagesAccessTests: XCTestCase {
             }
             let result = fake.script(output: output)(script, arguments)
             if script != TransferMonitor.idsForNameScript { sent.withLock { $0 = true } }
-            if sent.withLock({ $0 }) { fake.quit() }
+            fake.quit()
             return result
         }
         let runner = LiveScriptRunner(

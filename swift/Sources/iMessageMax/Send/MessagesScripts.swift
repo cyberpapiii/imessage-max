@@ -1,6 +1,7 @@
 import Foundation
 
-/// The one way to run an AppleScript that tells Messages something.
+/// The one way to run an AppleScript that tells Messages something. Messages
+/// may have quit since the last one, so each starts it hidden first.
 struct MessagesScripts: Sendable {
     let memory: AutomationMemory
     let launch: MessagesAccess.Launch
@@ -12,8 +13,8 @@ struct MessagesScripts: Sendable {
         launch(reason)
     }
 
-    /// The caller starts Messages first.
-    func query(_ script: String, _ arguments: [String] = []) -> Result<String, SendError> {
+    func query(_ script: String, _ arguments: [String] = [], for reason: String) -> Result<String, SendError> {
+        startMessages(for: reason)
         let result = execute(script, arguments).flatMap { output -> Result<String, SendError> in
             let printed = output.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
             guard output.terminationStatus != 0 else { return .success(printed) }
@@ -27,6 +28,7 @@ struct MessagesScripts: Sendable {
         _ script: String, _ arguments: [String],
         sentFileName: String, missingTargetError: SendError
     ) -> Result<Void, SendFailure> {
+        startMessages(for: "a send")
         let result: Result<Void, SendFailure>
         switch execute(script, arguments) {
         case .failure(.timeout):

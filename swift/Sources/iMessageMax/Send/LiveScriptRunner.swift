@@ -47,15 +47,13 @@ struct LiveScriptRunner: ScriptRunning {
             case .success(let transfer):
                 return TransferMonitor.waitForCompletion(
                     of: transfer.staged, transferIds: transfer.ids, until: transfer.deadline, stager: stager,
-                    statusQuery: { try TransferMonitor.transferStatus(id: $0, query: queryAfterDispatch) })
+                    statusQuery: { try TransferMonitor.transferStatus(id: $0, query: transferQuery) })
             }
         }
     }
 
-    /// Messages may have quit or crashed since the dispatch.
-    private func queryAfterDispatch(_ script: String, _ arguments: [String]) -> Result<String, SendError> {
-        access.scripts.startMessages(for: "a transfer check")
-        return access.scripts.query(script, arguments)
+    private func transferQuery(_ script: String, _ arguments: [String]) -> Result<String, SendError> {
+        access.scripts.query(script, arguments, for: "a transfer check")
     }
 
     private struct HandedOffTransfer {
@@ -71,7 +69,7 @@ struct LiveScriptRunner: ScriptRunning {
         do {
             defer { source.close() }
             if let blocked = access.prepareForSend() { throw blocked }
-            baseline = Set(try TransferMonitor.outgoingTransferIds(named: source.trackingName, query: access.scripts.query))
+            baseline = Set(try TransferMonitor.outgoingTransferIds(named: source.trackingName, query: transferQuery))
             staged = try stager.stage(source)
         } catch {
             return .failure(Self.notStarted(error))
@@ -87,7 +85,7 @@ struct LiveScriptRunner: ScriptRunning {
         do {
             let ids = try TransferMonitor.newTransferIds(
                 named: staged.trackingName, excluding: baseline, until: deadline,
-                idQuery: { try TransferMonitor.outgoingTransferIds(named: $0, query: queryAfterDispatch) })
+                idQuery: { try TransferMonitor.outgoingTransferIds(named: $0, query: transferQuery) })
             return .success(HandedOffTransfer(staged: staged, ids: ids, deadline: deadline))
         } catch {
             return .failure(TransferMonitor.queryFailed(error, staged: staged, stager: stager))

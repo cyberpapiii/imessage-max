@@ -139,24 +139,29 @@ public actor ServiceController {
           permission: permission, authorized: true, status: .authorized,
           processID: diagnosis.processID)
       }
-      guard permission == .contacts else {
+      switch permission {
+      case .automation:
         return try await system.requestHelperPermission(
           permission, endpoint: configuration.endpoint, processID: diagnosis.processID)
+      case .contacts:
+        return try await requestContacts(helper: diagnosis.processID)
       }
-      let status = await system.requestContactsAccess()
-      guard PermissionStatus.namesAvailable.contains(status) else {
-        return SetupPermissionReply(
-          permission: .contacts, authorized: false, status: status,
-          processID: diagnosis.processID)
-      }
-      try await kickstart(restart: true)
-      let restarted = try await converge {
-        $0.diagnosis.map { $0.processID != diagnosis.processID } ?? false
-      }
-      let processID = restarted.diagnosis?.processID ?? diagnosis.processID
-      return SetupPermissionReply(
-        permission: .contacts, authorized: true, status: status, processID: processID)
     }
+  }
+
+  private func requestContacts(helper processID: Int32) async throws -> SetupPermissionReply {
+    let status = await system.requestContactsAccess()
+    guard PermissionStatus.namesAvailable.contains(status) else {
+      return SetupPermissionReply(
+        permission: .contacts, authorized: false, status: status, processID: processID)
+    }
+    try await kickstart(restart: true)
+    let restarted = try await converge {
+      $0.diagnosis.map { $0.processID != processID } ?? false
+    }
+    return SetupPermissionReply(
+      permission: .contacts, authorized: true, status: status,
+      processID: restarted.diagnosis?.processID ?? processID)
   }
 
   private func observe() async -> ServiceObservation {

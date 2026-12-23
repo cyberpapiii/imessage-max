@@ -174,11 +174,11 @@ final class MessageWatcher: @unchecked Sendable {
     private func allLate(after previous: Int64, through maxRowid: Int64) -> Bool {
         let db = Database(path: databasePath)
         do {
-            let baseline = try LateHistory.baseline(db: db, atOrBelow: previous)
+            let highWater = try LateHistory.highWater(db: db, before: previous + 1)
             let newest = try db.query(
                 "SELECT MAX(date) FROM message WHERE ROWID > ? AND ROWID <= ?", params: [previous, maxRowid]
             ) { $0.optionalInt(0) }.first ?? nil
-            return LateHistory.isLate(newest, highWater: baseline)
+            return LateHistory.isLate(newest, highWater: highWater)
         } catch {
             return false
         }

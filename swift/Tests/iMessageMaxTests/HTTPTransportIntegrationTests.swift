@@ -274,7 +274,13 @@ final class HTTPTransportIntegrationTests: XCTestCase {
 
         try await app.test(TestingSetup.router) { client in
             let sessionId = try await client.initializeSession()
-            async let first = client.post(slowMethodBody(id: "dup"), headers: jsonHeaders(sessionId: sessionId))
+            // Not awaited: a first request that lost its reply would hang the test.
+            let firstStatus = Mutex<HTTPResponse.Status?>(nil)
+            let first = Task {
+                let response = try await client.post(slowMethodBody(id: "dup"), headers: jsonHeaders(sessionId: sessionId))
+                firstStatus.withLock { $0 = response.head.status }
+            }
+            defer { first.cancel() }
             await started.wait()
 
             let second = try await client.post(slowMethodBody(id: "dup"), headers: jsonHeaders(sessionId: sessionId))
@@ -284,8 +290,8 @@ final class HTTPTransportIntegrationTests: XCTestCase {
             XCTAssertEqual((json["error"] as? [String: Any])?["code"] as? Int, -32600)
 
             release.open()
-            let firstStatus = try await first.head.status
-            XCTAssertEqual(firstStatus, .ok)
+            _ = await eventually { firstStatus.withLock { $0 } != nil }
+            XCTAssertEqual(firstStatus.withLock { $0 }, .ok)
         }
     }
 

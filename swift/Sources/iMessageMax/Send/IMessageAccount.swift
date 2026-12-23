@@ -183,7 +183,7 @@ final class IMessageAccountMonitor: Sendable {
         { mayStartMessages in
             if !mayStartMessages, !isRunning() { return .messagesNotRunning }
             guard scripts.startMessages(for: "the iMessage account check") else { return .messagesNotResponding }
-            switch scripts.query(IMessageAccountScript.source) {
+            switch scripts.query(IMessageAccountScript.source, for: "the iMessage account check") {
             case .failure(.timeout), .failure(.messagesAppUnavailable):
                 return .messagesNotResponding
             case .failure(let error):

@@ -79,6 +79,13 @@ struct SearchScan {
         var rows: [MessageInChat] = []
         var cursor: String?
         var stop: SearchScanStop?
+
+        init() {}
+
+        init(first limit: Int, of found: [MessageInChat]) {
+            rows = Array(found.prefix(limit))
+            cursor = TimelineCursor.next(after: rows.last?.message, pageFull: true)
+        }
     }
 
     let db: Database
@@ -108,13 +115,13 @@ struct SearchScan {
         let query = filters.hidden()
         var matched = Set<Int64>()
         if let words = filters.termsToConfirm, filters.unansweredHours == nil {
-            let (sql, params) = query.select("c.ROWID, m.text, m.attributedBody").build()
+            let (sql, params) = query.leftJoin(MessageRecord.otherHandleJoin)
+                .selectMessages(schema, MessageInChat.chatColumns).build()
             try db.visit(sql, params: params) { row in
                 guard ContinuousClock.now < deadline else { throw Database.DeadlineExceeded() }
-                let chatId = row.int(0)
-                guard !matched.contains(chatId) else { return }
-                let text = MessageTextExtractor.extract(text: row.string(1), attributedBody: row.blob(2))
-                if words.matches(text) { matched.insert(chatId) }
+                guard !matched.contains(row.int(MessageRecord.columnCount)) else { return }
+                let match = MessageInChat(row)
+                if words.matches(match.message.text) { matched.insert(match.chatId) }
             }
             return matched
         }
@@ -135,16 +142,14 @@ struct SearchScan {
     }
 
     private func page(scope: ChatScope, cursor: TimelineCursor?, limit resultLimit: Int, budget: ScanBudget) throws -> Page {
-        if resultLimit <= Self.newestWindow, filters.mayStartAmongNewest(scope, schema: schema, sort: sort, cursor: cursor) {
+        if resultLimit < Self.newestWindow, filters.mayStartAmongNewest(scope, schema: schema, sort: sort, cursor: cursor) {
             let (sql, params) = filters.listed(
-                scope: scope, schema: schema, sort: sort, cursor: nil, limit: resultLimit, amongNewest: Self.newestWindow)
+                scope: scope, schema: schema, sort: sort, cursor: nil, limit: resultLimit + 1, amongNewest: Self.newestWindow)
             let rows = try db.query(sql, params: params, map: MessageInChat.init)
-            if rows.count == resultLimit {
-                return Page(rows: rows, cursor: TimelineCursor.next(after: rows.last?.message, pageFull: true))
-            }
+            if rows.count > resultLimit { return Page(first: resultLimit, of: rows) }
         }
         let confirms = filters.termsToConfirm != nil || filters.unansweredHours != nil || onePerChat
-        let fetchLimit = confirms ? max(500, pageSize * 10) : pageSize
+        let fetchLimit = confirms ? max(500, pageSize * 10) : resultLimit + 1
         var resumeAt = cursor
         var found = Page()
         var seenChats = Set<Int64>()
@@ -153,7 +158,8 @@ struct SearchScan {
             let (sql, params) = filters.listed(scope: scope, schema: schema, sort: sort, cursor: resumeAt, limit: fetchLimit)
             let fetched = try db.query(sql, params: params, map: MessageInChat.init)
             rowsRead += fetched.count
-            let remaining = resultLimit - found.rows.count
+            // One more than the page holds tells whether another page follows.
+            let remaining = resultLimit + 1 - found.rows.count
             var matches: [MessageInChat] = []
             for row in fetched {
                 try Task.checkCancellation()
@@ -169,11 +175,14 @@ struct SearchScan {
                 )
             }
             found.rows += matches
-            if found.rows.count == resultLimit {
-                found.cursor = TimelineCursor.next(after: found.rows.last?.message, pageFull: true)
-                return found
-            }
+            if found.rows.count > resultLimit { return Page(first: resultLimit, of: found.rows) }
             guard fetched.count == fetchLimit, let last = fetched.last?.message else {
+                guard let rest = resumeAt?.undatedRest(sort) else { return found }
+                resumeAt = rest
+                continue
+            }
+            if found.rows.count == resultLimit {
+                found.cursor = TimelineCursor.next(after: last, pageFull: true)
                 return found
             }
             if budget.isSpent(rowsRead: rowsRead) {

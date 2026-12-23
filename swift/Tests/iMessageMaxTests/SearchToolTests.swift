@@ -622,9 +622,7 @@ final class SearchToolTests: XCTestCase {
         for args: [String: Value] in [["query": "string", "limit": 1], ["query": "strng", "fuzzy": true, "limit": 1]] {
             let found = try await collectPages("search", args, resultsKey: "results", database: fixture.database())
             XCTAssertEqual(found.ids, ["msg_1"], "\(args)")
-            // The first call reads past the full fetch and finds it; a full
-            // page always carries a cursor, so a second call finds nothing older.
-            XCTAssertEqual(found.pages, 2)
+            XCTAssertEqual(found.pages, 1)
         }
     }
 
@@ -638,6 +636,57 @@ final class SearchToolTests: XCTestCase {
         ] {
             let page = try await callTool("search", args, database: fixture.database())
             XCTAssertEqual(page["filtered_hidden"] as? Int, 1, "\(args)")
+        }
+    }
+
+    func testAnUnsentMessageDoesNotCountItsHiddenChat() async throws {
+        let fixture = try hiddenMatchesFixture()
+        try fixture.execute("UPDATE message SET date_retracted = 5 WHERE text LIKE 'volcano%'")
+        let page = try await callTool("search", ["query": "volcano"], database: fixture.database())
+        XCTAssertEqual(try itemIds(page, "results"), [])
+        XCTAssertEqual(page["filtered_hidden"] as? Int, 0)
+    }
+
+    func testAPageThatHoldsEveryMatchSaysSo() async throws {
+        let fixture = try directChatFixture(name: "search-exact-page")
+        for row in 1...3 {
+            try fixture.insertMessage(rowId: row, guid: "g\(row)", text: "hello \(row)", date: fixtureDay(row), isFromMe: false, handleId: 1)
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+        }
+        for tool in [("search", ["query": "hello"]), ("search", ["has": "links"]), ("get_messages", ["chat_id": "chat1"]),
+                     ("get_messages", ["chat_id": "chat1", "contains": "hello"])] as [(String, [String: Value])] {
+            if tool.1["has"] != nil { try fixture.execute("UPDATE message SET text = 'https://a.example/' || ROWID") }
+            let key = tool.0 == "search" ? "results" : "messages"
+            for (limit, more) in [(2, true), (3, false)] {
+                let page = try await callTool(
+                    tool.0, tool.1.merging(["limit": .int(limit)]) { $1 }, database: fixture.database())
+                XCTAssertEqual(try itemIds(page, key).count, limit, "\(tool)")
+                XCTAssertEqual(page["more"] as? Bool, more, "\(tool) limit \(limit)")
+                XCTAssertEqual(page["cursor"] is String, more, "\(tool) limit \(limit)")
+            }
+            try fixture.execute("UPDATE message SET text = 'hello ' || ROWID")
+        }
+    }
+
+    func testPagesNewestFirstReachMessagesWithNoDate() async throws {
+        let fixture = try directChatFixture(name: "search-undated")
+        for row in 1...5 {
+            try fixture.insertMessage(rowId: row, guid: "g\(row)", text: "hello \(row)", date: fixtureDay(row), isFromMe: false, handleId: 1)
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+            try fixture.insertAttachment(rowId: row, filename: "/tmp/a\(row)", mimeType: "image/jpeg", uti: "public.jpeg", totalBytes: 1)
+            try fixture.joinMessageAttachment(messageId: row, attachmentId: row)
+        }
+        try fixture.execute("UPDATE message SET date = NULL WHERE ROWID IN (2, 4)")
+        let expected = ["msg_5", "msg_3", "msg_1", "msg_4", "msg_2"]
+        for limit in 1...5 {
+            for (tool, key, arguments) in [
+                ("search", "results", ["query": "hello"]), ("get_messages", "messages", ["chat_id": "chat1"]),
+                ("list_attachments", "messages", [:]),
+            ] as [(String, String, [String: Value])] {
+                let found = try await collectPages(
+                    tool, arguments.merging(["limit": .int(limit)]) { $1 }, resultsKey: key, database: fixture.database())
+                XCTAssertEqual(found.ids, expected, "\(tool) limit \(limit)")
+            }
         }
     }
 

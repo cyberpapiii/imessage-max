@@ -29,7 +29,10 @@ struct Notice: Equatable {
   static func linked(_ name: String) -> Notice { Notice(text: "\(name) is connected.") }
 
   static func granted(_ permission: SetupPermission) -> Notice {
-    Notice(text: permission == .automation ? "Sending is ready." : "Contact names are ready.")
+    switch permission {
+    case .automation: Notice(text: "Sending is ready.")
+    case .contacts: Notice(text: "Contact names are ready.")
+    }
   }
 }
 

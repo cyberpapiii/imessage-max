@@ -467,7 +467,7 @@ func collectPages(
         var pageArguments = arguments
         if let cursor { pageArguments["cursor"] = .string(cursor) }
         let page = try await callTool(name, pageArguments, database: database, file: file, line: line)
-        ids += try decodeJSONArray(page[resultsKey], file: file, line: line).compactMap { $0["id"] as? String }
+        ids += try decodeJSONArray(page[resultsKey], file: file, line: line).compactMap { ($0["id"] ?? $0["message_id"]) as? String }
         cursor = page["cursor"] as? String
         XCTAssertEqual(page["more"] as? Bool, cursor != nil, "more must agree with the cursor", file: file, line: line)
         pages += 1
