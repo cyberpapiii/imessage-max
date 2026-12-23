@@ -30,10 +30,7 @@ public struct RegisteredAgent: Sendable, Equatable {
   }
 
   public func save() throws {
-    let folder = file.deletingLastPathComponent()
-    // The helper makes this folder 0700 on first start; match it.
-    try FileManager.default.createDirectory(
-      at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    try SettingMarker.makeFolder(of: file)
     try Data("\(bundledDigest)\n".utf8).write(to: file, options: .atomic)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
   }

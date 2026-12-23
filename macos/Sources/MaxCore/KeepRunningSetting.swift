@@ -54,17 +54,21 @@ enum SettingMarker {
       return
     }
     guard !exists(marker) else { return }
-    let folder = marker.deletingLastPathComponent()
     do {
-      // The helper makes this folder 0700 on first start; match it.
-      try FileManager.default.createDirectory(
-        at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      try makeFolder(of: marker)
     } catch {
       throw CoreError.commandFailed("Could not change \(setting). \(error.localizedDescription)")
     }
     let fd = open(marker.path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
     guard fd >= 0 else { throw failure(setting, errno) }
     close(fd)
+  }
+
+  /// The helper makes this folder 0700 on first start; match it.
+  static func makeFolder(of file: URL) throws {
+    try FileManager.default.createDirectory(
+      at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
   }
 
   private static func failure(_ setting: String, _ code: Int32) -> CoreError {

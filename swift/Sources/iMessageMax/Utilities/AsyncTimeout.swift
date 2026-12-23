@@ -4,8 +4,7 @@ import Synchronization
 enum AsyncTimeout {
     /// Sleeps on a Dispatch timer. Never sleep Swift tasks inside the launchd
     /// service, because unstructured tasks that sleep abort in
-    /// swift_task_dealloc when they wake. PendingRequestRegistry.store has the
-    /// other known-good timer pattern.
+    /// swift_task_dealloc when they wake.
     static func sleep(_ duration: Duration) async {
         await sleep(duration, gate: ResumeGate())
     }

@@ -208,7 +208,7 @@ Sleeping Swift tasks abort intermittently inside the launchd-run service
 (`swift_task_dealloc` / "freed pointer was not the last allocation").
 Use Dispatch timers instead. Use `AsyncTimeout.sleep` in tool code, or
 the cancellable `DispatchSourceTimer` pattern in
-`PendingRequestRegistry.store`. Do not use `asyncAfter` for a timer that
+`DispatchDeadline.arm`. Do not use `asyncAfter` for a timer that
 can be cancelled. A cancelled asyncAfter work item stays enqueued until
 its deadline, and under load it retains each request's timeout timer. `Task.sleep` crashed production on
 2026-06-11 in the send-confirmation timeout path. Do not reintroduce it.

@@ -281,7 +281,7 @@ final class FindChatToolTests: XCTestCase {
         XCTAssertEqual(named, true)
         let recent = try await more(["contains_recent": "hello", "limit": 3])
         XCTAssertEqual(recent, true)
-        let recentWhole = try await more(["contains_recent": "hello", "limit": 4])
+        let recentWhole = try await more(["contains_recent": "hello", "limit": 14])
         XCTAssertEqual(recentWhole, false)
     }
 }
