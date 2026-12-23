@@ -11,33 +11,39 @@ struct WindowServer: @unchecked Sendable {
         var showing: Set<UInt64> = []
         /// Ordinary desktops, grouped by display, in Mission Control order.
         var byDisplay: [[UInt64]] = []
+        /// The display of each group: its UUID, or "Main" when all displays
+        /// share their desktops.
+        var displays: [String] = []
 
-        /// A desktop nobody is looking at, on the same display as `home` when
-        /// there is one. The last is the least likely to be one the user
-        /// switches to next.
-        func spare(near home: UInt64?) -> UInt64? {
-            func hidden(_ desktops: [UInt64]) -> UInt64? { desktops.last { !showing.contains($0) } }
-            if let home, let display = byDisplay.first(where: { $0.contains(home) }), let desktop = hidden(display) {
-                return desktop
+        /// A desktop nobody is looking at. The last is the least likely to be
+        /// one the user switches to next.
+        var spare: UInt64? {
+            byDisplay.lazy.compactMap { desktops in desktops.last { !showing.contains($0) } }.first
+        }
+
+        func bounds(ofDisplayWith desktop: UInt64) -> CGRect? {
+            var active = [CGDirectDisplayID](repeating: 0, count: 16)
+            var count: UInt32 = 0
+            CGGetActiveDisplayList(UInt32(active.count), &active, &count)
+            active = Array(active.prefix(Int(count)))
+            let name = byDisplay.firstIndex { $0.contains(desktop) }.map { displays[$0] }
+            let match = active.first { id in
+                CGDisplayCreateUUIDFromDisplayID(id).map {
+                    CFUUIDCreateString(nil, $0.takeRetainedValue()) as String == name
+                } ?? false
             }
-            return byDisplay.lazy.compactMap(hidden).first
+            // Shared desktops span the displays. The one furthest right has
+            // no other beside its right edge.
+            return match.map(CGDisplayBounds) ?? active.map(CGDisplayBounds).max { $0.maxX < $1.maxX }
         }
 
-        /// The desktop the user is on, or the first one behind a full-screen app.
-        var ordinaryShowing: UInt64? {
-            let ordinary = byDisplay.joined()
-            return ordinary.first(where: showing.contains) ?? ordinary.first
-        }
-
-        init(showing: Set<UInt64> = [], byDisplay: [[UInt64]] = []) {
-            self.showing = showing
-            self.byDisplay = byDisplay
-        }
+        init() {}
 
         /// `CGSCopyManagedDisplaySpaces`' answer.
         init(displays: [[String: Any]]) {
             func id(_ space: [String: Any]?) -> UInt64? { (space?["id64"] as? NSNumber)?.uint64Value }
             showing = Set(displays.compactMap { id($0["Current Space"] as? [String: Any]) })
+            self.displays = displays.map { $0["Display Identifier"] as? String ?? "" }
             byDisplay = displays.map { display in
                 (display["Spaces"] as? [[String: Any]] ?? [])
                     .filter { ($0["type"] as? NSNumber)?.intValue == 0 }.compactMap(id)

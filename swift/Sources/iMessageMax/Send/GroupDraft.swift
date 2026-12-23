@@ -3,19 +3,8 @@ import Foundation
 /// Why no new group was started. Every case but `notAcknowledged` means
 /// nothing was sent.
 enum GroupStartProblem: Error, Equatable {
-    /// The user's own Messages is not free. A private copy still is.
-    var isAboutTheUsersWindow: Bool {
-        switch self {
-        case .messagesInUse, .messagesMinimized, .draftInMessages, .severalWindows: true
-        default: false
-        }
-    }
-
     case macOSUnsupported
     case messagesInUse
-    case messagesMinimized
-    case draftInMessages
-    case severalWindows
     case noSpareDesktop
     case windowNotFound
     case notAnswering
@@ -32,13 +21,7 @@ enum GroupStartProblem: Error, Equatable {
         case .macOSUnsupported:
             "This version of macOS lacks something iMessage Max needs to start a group out of sight. Start the group in Messages, then send to it."
         case .messagesInUse:
-            "Someone came to the Messages window iMessage Max was filling in, so it stopped. Try again."
-        case .messagesMinimized:
-            "The Messages window is minimized. Close it or hide Messages, then try again."
-        case .draftInMessages:
-            "Messages holds an unsent draft, and starting a group would replace it. Send or clear the draft, then try again."
-        case .severalWindows:
-            "Messages has more than one window open, and iMessage Max cannot tell which one a new group would replace. Close all but one, then try again."
+            "You came to the desktop iMessage Max was using, more than once, so it stopped. Try again."
         case .noSpareDesktop:
             "iMessage Max starts a group on a desktop that is not showing, and this Mac has only one. Add a desktop in Mission Control, then try again."
         case .windowNotFound:
@@ -96,11 +79,7 @@ enum GroupDraft {
 
 /// A Messages window that is live but on no screen.
 protocol DraftWindow: AnyObject {
-    /// A copy of Messages that only iMessage Max uses. A draft it shows is a
-    /// saved one, and leaving the conversation keeps it.
-    var isPrivate: Bool { get }
-    /// Moves Messages out of sight. Throws, with everything as it was, when
-    /// that would disturb the user.
+    /// Puts the window where nobody sees it.
     func open() throws(GroupStartProblem)
     func load(_ link: String) throws(GroupStartProblem)
     /// The descriptions of the people in the To field.
@@ -115,7 +94,7 @@ protocol DraftWindow: AnyObject {
     func deleteLetter()
     func pressReturn()
     func clearBody()
-    /// Puts Messages back as it was. Always called after `open` returned.
+    /// Hides it again. Always called after `open` returned.
     func close()
     func pause(_ seconds: Double)
 }
@@ -137,15 +116,26 @@ struct GroupStart {
     var isCancelled: () -> Bool = { false }
     var times = Times()
 
+    /// Starts over on another desktop when the user comes to the one in use.
+    /// `messagesInUse` always means Return was not pressed.
+    func runAvoidingTheUser(handles: [String], text: String, attempts: Int = 3) throws(GroupStartProblem) {
+        for attempt in 1...attempts {
+            do throws(GroupStartProblem) {
+                return try run(handles: handles, text: text)
+            } catch where error == .messagesInUse && attempt < attempts {
+                continue
+            }
+        }
+    }
+
     func run(handles: [String], text: String) throws(GroupStartProblem) {
         try window.open()
         defer { window.close() }
-        guard window.isPrivate || (window.body() ?? "").isEmpty else { throw .draftInMessages }
         try window.load(GroupDraft.link(handles: handles, text: text))
         do throws(GroupStartProblem) {
             try compose(handles: handles, text: text)
         } catch {
-            window.clearBody()
+            discard(handles: handles, text: text)
             throw error
         }
         window.pressReturn()
@@ -153,9 +143,18 @@ struct GroupStart {
             // An unreadable box says nothing about the message.
             window.body().map { $0 != text } ?? false
         }) else {
-            window.clearBody()
+            discard(handles: handles, text: text)
             throw .notAcknowledged
         }
+    }
+
+    /// Empties the box if it holds this message. Before the link arrives the
+    /// box still shows the conversation Messages had open, perhaps with a
+    /// saved draft of the user's.
+    private func discard(handles: [String], text: String) {
+        guard let body = window.body(), !body.isEmpty else { return }
+        let people = window.recipients().compactMap { DraftRecipient(description: $0, among: handles) }
+        if body == text || !people.isEmpty { window.clearBody() }
     }
 
     private func compose(handles: [String], text: String) throws(GroupStartProblem) {

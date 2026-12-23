@@ -14,7 +14,6 @@ final class GroupStartTests: XCTestCase {
         var takesKeys = true
         var takesReturn = true
         var openProblem: GroupStartProblem?
-        var isPrivate = false
         /// The user arrives when this step runs.
         var disturbedAt: String?
         /// Runs before each step, to change what Messages shows.
@@ -42,6 +41,7 @@ final class GroupStartTests: XCTestCase {
         func recipients() -> [String] { chips }
         func body() -> String? { draft }
         func isDisturbed() -> Bool { disturbed }
+        func leave() { disturbed = false }
         func takeKeyboard() { step("keyboard") }
         func typeLetter() { step("letter"); if takesKeys { draft? += "x" } }
         func deleteLetter() { step("delete"); if takesKeys { draft?.removeLast() } }
@@ -51,10 +51,13 @@ final class GroupStartTests: XCTestCase {
         func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: 0.002) }
     }
 
+    private func start(_ window: FakeWindow, cancelled: Bool = false) -> GroupStart {
+        GroupStart(window: window, isCancelled: { cancelled }, times: .init(settle: 0.02, load: 0.05, key: 0.05, send: 0.05))
+    }
+
     private func run(_ window: FakeWindow, cancelled: Bool = false) -> GroupStartProblem? {
         do throws(GroupStartProblem) {
-            let start = GroupStart(window: window, isCancelled: { cancelled }, times: .init(settle: 0.02, load: 0.05, key: 0.05, send: 0.05))
-            try start.run(handles: Self.people, text: window.text)
+            try start(window, cancelled: cancelled).run(handles: Self.people, text: window.text)
             return nil
         } catch { return error }
     }
@@ -65,7 +68,7 @@ final class GroupStartTests: XCTestCase {
         XCTAssertEqual(run(window, cancelled: cancelled), problem, line: line)
         XCTAssertFalse(window.steps.contains("return"), "\(window.steps)", line: line)
         XCTAssertEqual(window.steps.last, "close", line: line)
-        XCTAssertEqual(window.steps.contains("clear"), window.steps.contains("load"), "a draft is left behind", line: line)
+        XCTAssertTrue((window.draft ?? "").isEmpty, "a draft is left behind", line: line)
     }
 
     func testReturnIsPressedOnceAfterTheTypingCheck() {
@@ -74,36 +77,45 @@ final class GroupStartTests: XCTestCase {
         XCTAssertEqual(window.steps, ["open", "load", "keyboard", "letter", "delete", "return", "close"])
     }
 
-    func testAnUnsentDraftOfTheUsersIsLeftAlone() {
+    /// The link has not arrived, so the box still shows the user's own draft.
+    func testADraftThatIsNotOursIsNeverCleared() {
         let window = FakeWindow()
         window.draft = "half a thought"
-        XCTAssertEqual(run(window), .draftInMessages)
-        XCTAssertEqual(window.steps, ["open", "close"])
+        window.chips = []
+        window.loadsText = { _ in "half a thought" }
+        XCTAssertNotNil(run(window))
         XCTAssertEqual(window.draft, "half a thought")
+        XCTAssertFalse(window.steps.contains("clear"))
     }
 
-    /// The user's copy keeps showing that conversation, and Messages keeps the
-    /// draft with it.
-    func testAPrivateCopyMayLeaveAConversationThatHasADraft() {
+    func testTheUsersArrivalLeadsToAnotherTryAndOneReturn() throws {
         let window = FakeWindow()
-        window.isPrivate = true
-        window.draft = "half a thought"
-        XCTAssertNil(run(window))
+        window.disturbedAt = "letter"
+        window.before = { if $0 == "open", window.steps.contains("close") { window.disturbedAt = nil; window.leave() } }
+        try start(window).runAvoidingTheUser(handles: Self.people, text: window.text)
+        XCTAssertEqual(window.steps.filter { $0 == "open" }.count, 2)
+        XCTAssertEqual(window.steps.filter { $0 == "return" }.count, 1)
+
+        let busy = FakeWindow()
+        busy.disturbedAt = "open"
+        XCTAssertThrowsError(try start(busy).runAvoidingTheUser(handles: Self.people, text: busy.text))
+        XCTAssertEqual(busy.steps.filter { $0 == "open" }.count, 3)
+        XCTAssertFalse(busy.steps.contains("return"))
     }
 
-    func testOnlyTheUsersOwnWindowLeadsToAPrivateCopy() {
-        for problem in [GroupStartProblem.messagesInUse, .messagesMinimized, .draftInMessages, .severalWindows] {
-            XCTAssertTrue(problem.isAboutTheUsersWindow, "\(problem)")
+    /// Return may have worked, so a second try could send twice.
+    func testNothingIsTriedAgainAfterReturn() {
+        let window = FakeWindow()
+        window.takesReturn = false
+        XCTAssertThrowsError(try start(window).runAvoidingTheUser(handles: Self.people, text: window.text)) {
+            XCTAssertEqual($0 as? GroupStartProblem, .notAcknowledged)
         }
-        // A second try after Return could send twice.
-        for problem in [GroupStartProblem.notAcknowledged, .cancelled, .notReachable([]), .textDiffers, .recipientsDiffer] {
-            XCTAssertFalse(problem.isAboutTheUsersWindow, "\(problem)")
-        }
+        XCTAssertEqual(window.steps.filter { $0 == "return" }.count, 1)
     }
 
     func testAProcessIsKnownByItsArguments() {
         XCTAssertEqual(PrivateMessages.arguments(of: getpid()), CommandLine.arguments)
-        XCTAssertEqual(PrivateMessages.arguments(of: -1), [])
+        XCTAssertNil(PrivateMessages.arguments(of: -1))
     }
 
     func testAWindowThatCannotOpenIsNotTouched() {
@@ -203,14 +215,11 @@ final class GroupStartTests: XCTestCase {
             ["Current Space": space(1), "Spaces": [space(1), space(2), space(3)]],
             ["Current Space": space(9, 4), "Spaces": [space(8), space(9, 4)]],
         ])
-        XCTAssertEqual(two.spare(near: 2), 3)
-        XCTAssertEqual(two.spare(near: 8), 8)
-        XCTAssertEqual(two.spare(near: nil), 3)
-        XCTAssertEqual(two.ordinaryShowing, 1)
+        XCTAssertEqual(two.spare, 3)
         let one = WindowServer.Desktops(displays: [["Current Space": space(1), "Spaces": [space(1)]]])
-        XCTAssertNil(one.spare(near: 1))
+        XCTAssertNil(one.spare)
         let fullScreen = WindowServer.Desktops(displays: [["Current Space": space(9, 4), "Spaces": [space(1), space(9, 4)]]])
-        XCTAssertEqual(fullScreen.spare(near: 1), 1)
-        XCTAssertNil(WindowServer.Desktops(displays: []).spare(near: nil))
+        XCTAssertEqual(fullScreen.spare, 1)
+        XCTAssertNil(WindowServer.Desktops(displays: []).spare)
     }
 }

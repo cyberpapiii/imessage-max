@@ -240,18 +240,18 @@ The `send` tool is agent-native (plan 017):
 - The `confirm` parameter is deprecated and has no effect. The server
   accepts it for compatibility and ignores it.
 - `participants` with `start_new_group: true` starts a group no chat holds
-  yet. `LiveGroupStarter` drives the Messages window on a desktop that is not
-  showing (`HiddenMessagesWindow`), through private SkyLight calls that
+  yet. `LiveGroupStarter` starts a second, hidden copy of Messages
+  (`PrivateMessages`) and drives its window (`HiddenMessagesWindow`) on a
+  desktop that is not showing, through private SkyLight calls that
   `WindowServer` looks up at run time. `GroupStart` holds the order of steps:
   Return comes once, and only after the people and the text read back exactly,
   twice, and a typed letter arrived. Any earlier stop is `not_started`. Never
-  loosen a check there, never activate Messages, and never unhide it before its
-  window is on the other desktop, because that shows it on the user's screen.
-  When the user's Messages is on screen, minimized or holds a draft, the same
-  steps run in a second copy (`PrivateMessages`) that starts hidden and quits.
-  It is known by its `-iMessageMaxPrivateCopy` argument. No AppleScript runs
-  beside it (`ScriptGate.withoutScripts`), because a script names Messages by
-  bundle id and could reach the copy that is about to quit.
+  loosen a check there, never drive the user's own Messages, never activate the
+  copy, never unhide it before it is assigned to the other desktop, and stop
+  unless its window then stays in the corner of the screen. The copy is known by its `-iMessageMaxPrivateCopy <server
+  pid>` argument; never signal a Messages without it. It quits once chat.db has
+  the message. No AppleScript runs beside it (`ScriptGate.withoutScripts`),
+  because a script names Messages by bundle id and could reach the copy.
   See `docs/solutions/architecture-patterns/starting-a-new-group-chat-in-the-background.md`.
 - File transfers keep the bounded Messages.app observation states
   (`pending_confirmation` while a transfer hasn't completed).

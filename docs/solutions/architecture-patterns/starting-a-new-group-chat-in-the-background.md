@@ -37,8 +37,6 @@ Tried live on 27.3 with unsent drafts, with no Messages window on screen in any 
 - Texts of 3,000 and 19,900 characters, emoji, line breaks, and three people.
 - An address Messages cannot reach: about 0.3 s after the link, its chip reads "<name>, <address>, Not registered". Anything after the address counts as unreachable, so the check does not depend on the language.
 - When a group with exactly these people exists, Messages opens it instead of a new message and shows no chips. The read-back then stops the send.
-- Messages open on screen, minimized or with a draft: a second copy does it, see below.
-- Messages open on a desktop that is not showing: used and left as it was. `AXWindows` hides such a window until Messages is hidden, so hide first and look for a draft then.
 
 Two traps in the message box: an empty one answers `kAXErrorNoValue`, not an empty string, and after the link loads, the old box goes on answering that it is empty. Find the box again for every read.
 
@@ -50,13 +48,18 @@ On 27.3 the grant is not where older macOS keeps it. The system TCC database hol
 
 ## A second copy of Messages
 
-Messages allows more than one copy (`NSWorkspace.OpenConfiguration.createsNewApplicationInstance`). With `hides` and `activates = false`, the copy starts with no window on screen. Then the same steps work in it: all 11 unsent drafts worked, none seen on screen. The user's copy read the same before and after, a draft in it stayed, and no message was marked read.
+The first version drove the user's own Messages and refused when it was on screen or held a draft. `send` now starts a second copy every time and leaves the user's alone. Messages allows this (`NSWorkspace.OpenConfiguration.createsNewApplicationInstance`). With `hides` and `activates = false`, the copy starts with no window on screen, and the same steps work in it.
 
-- Let the copy finish launching, then assign it to the other desktop, right before unhiding it. Assigned 46 ms after launch, the assignment was lost and the window came up on the user's desktop.
+- Right after unhiding it, move the window to the corner of the screen through `AXPosition`, and check that it stays. The user can come to the desktop in use, as happened in a test, and would then see a sliver of 1 by 52 points. Moving it while it is hidden does not last: Messages puts it back about 0.1 s after it is first unhidden. For that moment only the desktop hides it.
+- Let the copy finish launching, then assign it, right before unhiding it. Assigned 46 ms after launch, the assignment was lost and the window came up on the user's desktop.
 - Do not hand it the link at launch, for the same reason.
+- A desktop of one's own (`SLSSpaceCreate`) does not work: `SLSProcessAssignToSpace` returns 0 for it and the window opens on the user's desktop.
 - Its icon is in the Dock while it runs. The launch option `_kLSOpenOptionUIElementLaunchKey` keeps the icon out only until the link arrives. Changing `ApplicationType` from another process does nothing.
 - `-ApplePersistenceIgnoreState YES` keeps the user's saved windows out of it.
-- Sending from the second copy has not been tried. Every draft in it was unsent.
+- `NSRunningApplication.processIdentifier` can become -1, and a signal to -1 goes to every process the user has. Read the pid once.
+- macOS lists an app for up to 70 ms after it has gone.
+
+The built code made 10 unsent drafts in a row this way, one of them right after a copy was left behind by a killed process. No window of the copy was seen on any display. Sending from a second copy has not been tried.
 
 ## Not tried
 
