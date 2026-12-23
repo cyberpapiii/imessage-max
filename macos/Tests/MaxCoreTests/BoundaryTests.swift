@@ -100,5 +100,4 @@ import MaxTestSupport
   #expect(ServiceClient.readToken(file) == nil)
   try "abc\n".write(to: file, atomically: true, encoding: .utf8)
   #expect(ServiceClient.readToken(file) == "abc")
-  #expect(ServiceClient().tokenFile.path.hasSuffix("/Library/Application Support/iMessage Max/token"))
 }

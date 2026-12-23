@@ -483,9 +483,10 @@ private func plugContext(_ home: URL, _ plug: FakePlug) throws -> ClientContext 
 
 @Test func claudeDesktopOpensAnExtensionPackedFromTheHelper() async throws {
   let home = try temporaryHome()
-  let files = home.appendingPathComponent("mcpb")
-  try write(#"{"name":"imessage-max"}"#, to: files.appendingPathComponent("manifest.json"))
-  try write("png", to: files.appendingPathComponent("assets/icon-16.png"))
+  // The folder script/assemble_app.sh copies into the app.
+  let files = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("mcpb")
   let helper = home.appendingPathComponent("helper")
   try write("binary", to: helper, mode: 0o755)
   let app = URL(fileURLWithPath: "/Applications/Claude.app")
@@ -503,13 +504,35 @@ private func plugContext(_ home: URL, _ plug: FakePlug) throws -> ClientContext 
   #expect(result.finishInClient)
   let (bundle, opener) = try #require(recorder.opens.first)
   #expect(opener == app && bundle.pathExtension == "mcpb")
-  let listing = try await ProcessRunner.run("/usr/bin/zipinfo", arguments: ["-1", bundle.path])
-  #expect(
-    Set(listing.output.split(separator: "\n").map(String.init))
-      .isSuperset(of: ["manifest.json", "assets/icon-16.png", "server/imessage-max"]))
+  let packed = home.appendingPathComponent("unpacked")
+  let unzip = try await ProcessRunner.run(
+    "/usr/bin/ditto", arguments: ["-x", "-k", bundle.path, packed.path])
+  #expect(unzip.exitCode == 0)
+  struct Manifest: Decodable {
+    struct Icon: Decodable { let src: String }
+    struct Server: Decodable {
+      struct Config: Decodable { let command: String }
+      let entry_point: String
+      let mcp_config: Config
+    }
+    let name: String
+    let icon: String
+    let icons: [Icon]
+    let server: Server
+  }
+  let manifest = try JSONDecoder().decode(
+    Manifest.self, from: Data(contentsOf: packed.appendingPathComponent("manifest.json")))
+  for icon in [manifest.icon] + manifest.icons.map(\.src) {
+    #expect(FileManager.default.fileExists(atPath: packed.appendingPathComponent(icon).path), "\(icon)")
+  }
+  let command = manifest.server.mcp_config.command.replacingOccurrences(
+    of: "${__dirname}", with: packed.path)
+  #expect(command == packed.appendingPathComponent(manifest.server.entry_point).path)
+  #expect(FileManager.default.isExecutableFile(atPath: command))
+  #expect(try String(contentsOfFile: command, encoding: .utf8) == "binary")
 
   try write(
-    #"{"extensions":{"local.mcpb.rob-dezendorf.imessage-max":{"version":"1.8.0"}}}"#,
+    #"{"extensions":{"local.mcpb.rob-dezendorf.\#(manifest.name)":{"version":"1.8.0"}}}"#,
     to: home.appendingPathComponent("Library/Application Support/Claude/extensions-installations.json"))
   #expect(await Client.claudeDesktop.link(context, access) == .connected)
 }

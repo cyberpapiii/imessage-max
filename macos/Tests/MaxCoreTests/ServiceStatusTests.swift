@@ -152,8 +152,9 @@ import Testing
   let filler = String(repeating: "2026-11-08T09:00:00.000Z [imessage-max] INFO noise\n", count: 3000)
   try (filler + "2026-11-08T10:00:00.000Z [imessage-max] ERROR Startup failed: Port 1 is privileged\n")
     .write(to: log, atomically: true, encoding: .utf8)
-  #expect(await LiveServiceSystem().startupFailure(log: log) == "Port 1 is privileged")
-  #expect(await LiveServiceSystem().startupFailure(log: log.appendingPathExtension("missing")) == nil)
+  let system = LiveServiceSystem(tokenFile: log.appendingPathExtension("token"))
+  #expect(await system.startupFailure(log: log) == "Port 1 is privileged")
+  #expect(await system.startupFailure(log: log.appendingPathExtension("missing")) == nil)
 }
 
 @Test func configurationComesFromTheBundledPlist() throws {

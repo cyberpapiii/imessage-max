@@ -47,9 +47,7 @@ public enum SystemCommand: Sendable, Equatable {
 public struct LiveServiceSystem: ServiceSystem {
   private let client: ServiceClient
 
-  public init(tokenFile: URL? = nil) {
-    client = tokenFile.map(ServiceClient.init(tokenFile:)) ?? ServiceClient()
-  }
+  public init(tokenFile: URL) { client = ServiceClient(tokenFile: tokenFile) }
 
   public func agentStatus(plistName: String) async -> AgentStatus {
     switch SMAppService.agent(plistName: plistName).status {

@@ -6,12 +6,7 @@ public struct ServiceClient: Sendable {
   /// a token created after the app launched is picked up.
   let tokenFile: URL
 
-  public init(
-    tokenFile: URL = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent(ServiceDefaults.tokenPath)
-  ) {
-    self.tokenFile = tokenFile
-  }
+  public init(tokenFile: URL) { self.tokenFile = tokenFile }
 
   static let unauthorized = CoreError.commandFailed(
     "iMessage Max refused this app's access token. Restart the service so it reads the token again.")
