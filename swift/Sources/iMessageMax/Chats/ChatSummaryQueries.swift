@@ -178,11 +178,12 @@ enum ChatSummaryQueries {
         var result: [Int64: LastMessage] = [:]
         for (chatId, message, awaitingReply) in rows {
             let rendered = renderer.render(message)
-            let text = rendered.event?.previewText ?? MessagePreviewResolver.messageSummary(
-                text: message.text,
-                maxLength: options.previewMaxLength,
-                attachmentTypes: typesByMessage[message.id] ?? []
-            )
+            let text = rendered.event?.previewText
+                ?? (message.edit == .unsent ? MessagePreviewResolver.unsent : MessagePreviewResolver.messageSummary(
+                    text: message.text,
+                    maxLength: options.previewMaxLength,
+                    attachmentTypes: typesByMessage[message.id] ?? []
+                ))
             result[chatId] = LastMessage(
                 info: LastMessageSummary(
                     from: rendered.from,

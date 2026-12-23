@@ -77,8 +77,8 @@ enum MessageEdit: Equatable {
     /// of an unsent part, so a row with `rp` entries and no text left was
     /// unsent. This check comes before `date_edited`, which an unsent row
     /// may carry too.
-    init(dateEdited: Int64, dateRetracted: Int64, summaryInfo: Data?, hasText: Bool) {
-        if dateRetracted != 0 || (!hasText && Self.hasUnsentParts(summaryInfo)) {
+    init(dateEdited: Int64, dateRetracted: Int64, summaryInfo: Data?, hasText: @autoclosure () -> Bool) {
+        if dateRetracted != 0 || (Self.hasUnsentParts(summaryInfo) && !hasText()) {
             self = .unsent
         } else {
             self = dateEdited != 0 ? .edited : .none

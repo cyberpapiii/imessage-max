@@ -114,6 +114,32 @@ final class UnsentMessageTests: XCTestCase {
         XCTAssertEqual(MessageEdit(dateEdited: 1, dateRetracted: 0, summaryInfo: Data("not a plist".utf8), hasText: false), .edited)
         XCTAssertEqual(MessageEdit(dateEdited: 0, dateRetracted: 0, summaryInfo: nil, hasText: false), .none)
     }
+
+    func testGetChangesCallsAPartialUnsendAnEdit() async throws {
+        let fixture = try makeUnsendFixture()
+        try fixture.execute("UPDATE message SET message_summary_info = NULL, date_edited = 0, date_retracted = 0")
+        let feed = ChangeFeed(db: fixture.database())
+        let start = try decodeJSONDictionary(from: await feed.read(["chat_id": "chat1"]))
+        let cursor = try XCTUnwrap(start["cursor"] as? String)
+        for (row, part) in [(3, 0), (5, 1)] {
+            let info = summaryInfo(["rp": [part]]).map { String(format: "%02X", $0) }.joined()
+            try fixture.execute("UPDATE message SET message_summary_info = X'\(info)', date_edited = 9 WHERE ROWID = \(row)")
+        }
+        let page = try decodeJSONDictionary(from: await feed.read(["chat_id": "chat1", "cursor": .string(cursor)]))
+        let kinds = try decodeJSONArray(page["changes"]).map { "\($0["id"] ?? "") \($0["kind"] ?? "")" }
+        XCTAssertEqual(kinds, ["msg_3 unsent", "msg_5 edited"])
+        XCTAssertFalse(String(describing: page).contains("plan"), "no message body leaves the query")
+    }
+
+    func testChatPreviewsSayUnsent() async throws {
+        let fixture = try makeUnsendFixture()
+        for (last, preview) in [(5, "here's the plan"), (4, "[Unsent]"), (3, "[Unsent]")] {
+            try fixture.execute("DELETE FROM message WHERE ROWID > \(last)")
+            let chats = try await callTool("list_chats", [:], database: fixture.database())
+            let chat = try XCTUnwrap(try decodeJSONArray(chats["chats"]).first)
+            XCTAssertEqual((chat["last_message"] as? [String: Any])?["text"] as? String, preview)
+        }
+    }
 }
 
 private func messagesById(_ value: Any?, file: StaticString = #filePath, line: UInt = #line) throws -> [String: [String: Any]] {
