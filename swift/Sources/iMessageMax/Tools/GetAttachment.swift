@@ -213,7 +213,6 @@ struct GetAttachment: Sendable {
             path: expandedPath,
             type: attachmentType,
             uti: attachment.uti,
-            mimeType: attachment.mimeType,
             totalBytes: attachment.totalBytes,
             displayName: attachment.transferName ?? (expandedPath as NSString).lastPathComponent
         )

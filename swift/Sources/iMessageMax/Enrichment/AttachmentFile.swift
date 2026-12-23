@@ -14,7 +14,6 @@ struct AttachmentFile {
     let path: String
     let type: AttachmentType
     let uti: String?
-    let mimeType: String?
     let totalBytes: Int64?
     let displayName: String
 }

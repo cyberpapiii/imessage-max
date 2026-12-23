@@ -251,7 +251,7 @@ struct GetMessagesTool: Sendable {
             budget: ScanBudget(deadline: ContinuousClock.now + scanBudget)
         )
         var messageRows = page.rows.map(\.message)
-        let split = minimal && sessionFilter == nil 
+        let split = minimal && sessionFilter == nil
             ? (marks: [:], sessions: []) : splitIntoSessions(messageRows)
         let sessionMarks = split.marks
         var sessions = split.sessions
