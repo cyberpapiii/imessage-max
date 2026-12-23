@@ -76,7 +76,7 @@ private final class ScratchProcess {
     init(arguments: [String], stderrFile: String, pipesStdio: Bool) throws {
         stderrURL = URL(fileURLWithPath: stderrFile)
         FileManager.default.createFile(atPath: stderrFile, contents: nil)
-        process.executableURL = try Self.binary()
+        process.executableURL = try helperBinary()
         process.arguments = arguments
         process.standardError = try FileHandle(forWritingTo: stderrURL)
         if pipesStdio {
@@ -131,18 +131,5 @@ private final class ScratchProcess {
         guard process.isRunning else { return }
         Darwin.kill(process.processIdentifier, SIGKILL)
         _ = waitForExit(within: 10)
-    }
-
-    private static func binary() throws -> URL {
-        if let path = ProcessInfo.processInfo.environment["IMESSAGE_MAX_BINARY"] {
-            return URL(fileURLWithPath: path)
-        }
-        let besideTests = Bundle(for: ScratchProcess.self).bundleURL
-            .deletingLastPathComponent()
-            .appendingPathComponent("imessage-max")
-        guard FileManager.default.isExecutableFile(atPath: besideTests.path) else {
-            throw POSIXError(.ENOENT)
-        }
-        return besideTests
     }
 }

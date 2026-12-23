@@ -3,18 +3,6 @@ import XCTest
 @testable import iMessageMax
 
 final class MessageWatcherTests: XCTestCase {
-    private func waitUntil(
-        _ timeout: Duration = .seconds(3),
-        _ condition: @escaping @Sendable () -> Bool
-    ) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            await AsyncTimeout.sleep(.milliseconds(50))
-        }
-        return condition()
-    }
-
     private func makeWalFixture() throws -> ToolTestDatabase {
         let fixture = try ToolTestDatabase(name: "watcher")
         try fixture.execute("PRAGMA journal_mode=WAL;")
@@ -39,7 +27,7 @@ final class MessageWatcherTests: XCTestCase {
         defer { watcher.stop() }
 
         try fixture.insertMessage(rowId: 5, guid: "w-5", text: "hi", date: 1, isFromMe: false, handleId: 1)
-        let fired = await waitUntil { collected.withLock { $0.last } == 5 }
+        let fired = await eventually { collected.withLock { $0.last } == 5 }
         XCTAssertTrue(fired, "watcher did not observe ROWID 5")
     }
 
@@ -65,7 +53,7 @@ final class MessageWatcherTests: XCTestCase {
                 """
         }
         try fixture.execute(batch)
-        _ = await waitUntil { !collected.withLock { $0.isEmpty } }
+        _ = await eventually { !collected.withLock { $0.isEmpty } }
         await AsyncTimeout.sleep(.milliseconds(200))
         let values = collected.withLock { $0 }
         XCTAssertLessThanOrEqual(values.count, 2, "burst produced \(values)")
@@ -90,7 +78,7 @@ final class MessageWatcherTests: XCTestCase {
         let walInode = { (try? FileManager.default.attributesOfItem(atPath: walPath)[.systemFileNumber]) as? Int }
         try fixture.insertMessage(rowId: 6, guid: "w-6", text: "before", date: 1, isFromMe: false, handleId: 1)
         let before = try XCTUnwrap(walInode())
-        let seeded = await waitUntil { collected.withLock { $0.contains(6) } }
+        let seeded = await eventually { collected.withLock { $0.contains(6) } }
         XCTAssertTrue(seeded, "watcher did not observe ROWID 6")
         // Leaving WAL mode has to wait for the watcher's reads to finish.
         try fixture.execute("PRAGMA busy_timeout=2000;")
@@ -101,13 +89,13 @@ final class MessageWatcherTests: XCTestCase {
         try fixture.insertMessage(rowId: 7, guid: "w-7", text: "after", date: 2, isFromMe: false, handleId: 1)
         XCTAssertNotEqual(try XCTUnwrap(walInode()), before, "-wal should be a new file")
 
-        let reported = await waitUntil { collected.withLock { $0.contains(7) } }
+        let reported = await eventually { collected.withLock { $0.contains(7) } }
         XCTAssertTrue(reported, "insert after rotation was not reported")
 
         // The new -wal already exists, so this write raises no directory
         // event. Only a source registered on the new file sees it.
         try fixture.insertMessage(rowId: 8, guid: "w-8", text: "later", date: 3, isFromMe: false, handleId: 1)
-        let followed = await waitUntil { collected.withLock { $0.contains(8) } }
+        let followed = await eventually { collected.withLock { $0.contains(8) } }
         XCTAssertTrue(followed, "watcher did not follow the rotated -wal")
     }
 
@@ -218,7 +206,7 @@ final class MessageWatcherTests: XCTestCase {
         XCTAssertFalse(watcher.isLive)
 
         try fixture.insertMessage(rowId: 9, guid: "w-9", text: "late", date: 3, isFromMe: false, handleId: 1)
-        let fired = await waitUntil(.seconds(1)) { !collected.withLock { $0.isEmpty } }
+        let fired = await eventually(.seconds(1)) { !collected.withLock { $0.isEmpty } }
         XCTAssertFalse(fired, "stopped watcher still fired: \(collected.withLock { $0 })")
     }
 

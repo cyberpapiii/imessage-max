@@ -47,22 +47,26 @@ private actor StuckSystem: ServiceSystem {
   private func hang() async { await withCheckedContinuation { parked.append($0) } }
 }
 
-@MainActor
-private func model(
-  _ system: any ServiceSystem, milestones: Milestones = Milestones(defaults: nil),
-  home: URL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-) throws -> AppModel {
+func serviceConfiguration(home: URL) throws -> ServiceConfiguration {
   let plist = try PropertyListSerialization.data(
     fromPropertyList: [
       "Label": ServiceDefaults.launchdLabel, "BundleProgram": ServiceDefaults.helperBundlePath,
       "AssociatedBundleIdentifiers": [ServiceDefaults.companionBundleID],
       "ProgramArguments": [ServiceDefaults.executableName, "--http", "--port", "8080"],
     ], format: .xml, options: 0)
-  let configuration = try ServiceConfiguration(
+  return try ServiceConfiguration(
     plist: plist, plistName: "\(ServiceDefaults.launchdLabel).plist",
     bundleIdentifier: ServiceDefaults.companionBundleID,
     bundleURL: URL(fileURLWithPath: "/Applications/iMessage Max.app"),
     home: home)
+}
+
+@MainActor
+private func model(
+  _ system: any ServiceSystem, milestones: Milestones = Milestones(defaults: nil),
+  home: URL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+) throws -> AppModel {
+  let configuration = try serviceConfiguration(home: home)
   // These helpers run under the plist this app registered.
   try RegisteredAgent(configuration: configuration).save()
   return AppModel(

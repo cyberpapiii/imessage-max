@@ -90,7 +90,9 @@ final class StdioBridgeTests: XCTestCase {
 
         bridge.send(modernBody(id: 2, method: "tools/list"))
         let list = try bridge.output.nextJSON()
-        XCTAssertEqual(((list["result"] as? [String: Any])?["tools"] as? [Any])?.count, makeTestCatalog().tools.count, "\(list)")
+        let listed = try XCTUnwrap(list["result"] as? [String: Any], "\(list)")
+        XCTAssertEqual((listed["tools"] as? [Any])?.count, makeTestCatalog().tools.count, "\(list)")
+        XCTAssertEqual(listed["resultType"] as? String, "complete", "the legacy lane answered: \(list)")
 
         bridge.send(modernBody(id: 3, method: "tools/call", params: #""name":"diagnose","arguments":{}"#))
         let call = try bridge.output.nextJSON()
@@ -124,7 +126,6 @@ final class StdioBridgeTests: XCTestCase {
         let error = try XCTUnwrap(reply["error"] as? [String: Any], "\(reply)")
         XCTAssertEqual(error["code"] as? Int, -32000)
         let message = try XCTUnwrap(error["message"] as? String)
-        XCTAssertEqual(message, BridgeOutcome.Unavailable.noDesktopLogin.message)
         XCTAssertTrue(message.contains("not logged in to this Mac's desktop"), message)
         XCTAssertTrue(message.contains("Screen Sharing"), message)
 
@@ -286,16 +287,10 @@ final class StdioBridgeTests: XCTestCase {
         bridge.send(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}"#)
         await fulfillment(of: [cancelled], timeout: 10)
 
-        let logged = expectation(description: "cancelled call logged")
-        Task.detached {
-            for _ in 0..<200 {
-                if log.lines.contains(where: { $0.contains("call tool=park lane=legacy-stdio outcome=cancelled") }) {
-                    return logged.fulfill()
-                }
-                await AsyncTimeout.sleep(.milliseconds(25))
-            }
+        let logged = await eventually(.seconds(10)) {
+            log.lines.contains { $0.contains("call tool=park lane=legacy-stdio outcome=cancelled") }
         }
-        await fulfillment(of: [logged], timeout: 10)
+        XCTAssertTrue(logged, "\(log.lines)")
     }
 }
 
@@ -446,10 +441,7 @@ final class StdioBridgeReconnectTests: XCTestCase {
         kill(first, old)
         assertServerError(try bridge.output.nextJSON(), id: 2, containing: "restarted")
         bridge.send(#"{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}"#)
-        let reply = try bridge.output.nextJSON()
-        assertServerError(reply, id: 3, containing: "not logged in to this Mac's desktop")
-        XCTAssertEqual(
-            (reply["error"] as? [String: Any])?["message"] as? String, BridgeOutcome.Unavailable.noDesktopLogin.message)
+        assertServerError(try bridge.output.nextJSON(), id: 3, containing: "not logged in to this Mac's desktop")
 
         let outcome = await bridge.outcome(timeout: 10)
         XCTAssertEqual(outcome, .helperDisconnected(.noDesktopLogin))

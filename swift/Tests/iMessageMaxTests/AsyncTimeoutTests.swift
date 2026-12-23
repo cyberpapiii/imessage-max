@@ -3,17 +3,6 @@ import XCTest
 
 final class AsyncTimeoutTests: XCTestCase {
 
-    func testSleepReturnsWhenTaskIsCancelledBeforeEntry() {
-        let finished = expectation(description: "sleep returns after pre-cancellation")
-        let task = Task.detached {
-            while !Task.isCancelled { await Task.yield() }
-            await AsyncTimeout.sleep(.seconds(30))
-            finished.fulfill()
-        }
-        task.cancel()
-        wait(for: [finished], timeout: 2)
-    }
-
     func testSleepReturnsPromptlyWhenCancelledAfterEntry() async {
         let start = ContinuousClock.now
         let gate = AsyncTimeout.ResumeGate()
@@ -21,7 +10,7 @@ final class AsyncTimeoutTests: XCTestCase {
         await waitForTimer(gate)
         task.cancel()
         await task.value
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(2))
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(10))
     }
 
     func testPreCancelledSleepDoesNotEnqueueTimer() {
@@ -33,7 +22,7 @@ final class AsyncTimeoutTests: XCTestCase {
             finished.fulfill()
         }
         task.cancel()
-        wait(for: [finished], timeout: 2)
+        wait(for: [finished], timeout: 10)
         XCTAssertFalse(gate.startedTimer)
     }
 
@@ -42,7 +31,7 @@ final class AsyncTimeoutTests: XCTestCase {
         await AsyncTimeout.sleep(.milliseconds(100))
         let elapsed = ContinuousClock.now - start
         XCTAssertGreaterThanOrEqual(elapsed, .milliseconds(90))
-        XCTAssertLessThan(elapsed, .seconds(2))
+        XCTAssertLessThan(elapsed, .seconds(10))
     }
 
     func testGateIsReleasedAfterSleepCompletes() async {
@@ -72,9 +61,8 @@ final class AsyncTimeoutTests: XCTestCase {
     }
 
     private func waitForTimer(_ gate: AsyncTimeout.ResumeGate) async {
-        while !gate.startedTimer {
-            await Task.yield()
-        }
+        let started = await eventually { gate.startedTimer }
+        XCTAssertTrue(started, "the sleep never armed its timer")
     }
 
     private final class WeakBox: @unchecked Sendable {

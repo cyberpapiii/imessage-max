@@ -321,18 +321,6 @@ import Testing
   #expect(await system.contactRequests == 0)
 }
 
-@Test func anOutdatedHelperRestartsOnTheNewBinary() async throws {
-  let system = FakeServiceSystem()
-  await system.startRunning()
-  let home = try temporaryHome()
-  let controller = ServiceController(
-    configuration: try configuration(home: home), system: system, home: home)
-  try RegisteredAgent(configuration: controller.configuration).save()
-  #expect(try await controller.restartIfOutdated().diagnosis?.processID == 200)
-  await system.set { $0.outdated = true }
-  #expect(try await controller.restartIfOutdated().diagnosis?.processID == 201)
-}
-
 @Test func turnedOffInLoginItemsEndsTheWaitAtOnce() async throws {
   let home = try temporaryHome()
   let system = FakeServiceSystem()

@@ -88,11 +88,10 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertFalse(expired)
     }
 
-    func testUptimeClockIsMonotonic() {
-        let first = SessionManager.uptime()
-        let second = SessionManager.uptime()
-        XCTAssertGreaterThan(first, 0)
-        XCTAssertGreaterThanOrEqual(second, first)
+    /// A wall clock is decades away from this one.
+    func testUptimeIsTheClockThatStopsWhileTheMacSleeps() {
+        let expected = TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000
+        XCTAssertEqual(SessionManager.uptime(), expected, accuracy: 1)
     }
 
     func testTerminateStopsServer() async {

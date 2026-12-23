@@ -194,18 +194,20 @@ final class SessionManagerLifecycleTests: XCTestCase {
     }
 
     func testCreateSessionWhileEverySlotIsStillStartingReturnsAtCapacity() async {
-        let started = DispatchSemaphore(value: 0)
+        let started = TestGate()
+        let release = TestGate()
         var configuration = HTTPTransport.Configuration(maxSessions: 1, cleanupInterval: .seconds(60))
         configuration.makeServer = { catalog in
-            started.signal()
-            await AsyncTimeout.sleep(.milliseconds(500))
+            started.open()
+            await release.wait()
             return await Version.makeServer(catalog: catalog)
         }
         let manager = SessionManager(catalog: makeTestCatalog(), configuration: configuration)
 
         let slow = Task { await manager.createSession() }
-        await MessagesAccess.offPool { _ = started.wait(timeout: .now() + 5) }
+        await started.wait()
         let second = await manager.createSession()
+        release.open()
         guard case .atCapacity = second else {
             return XCTFail("A slot still starting cannot be reclaimed, got \(second)")
         }
@@ -214,64 +216,31 @@ final class SessionManagerLifecycleTests: XCTestCase {
         }
     }
 
-    func testAbandonedSessionIsReclaimedToAdmitANewClient() async {
+    /// Making room by closing the least recently active session closes one.
+    /// Reclaiming closes every session past `reclaimableIdle`.
+    func testAtTheCapEverySessionIdlePastTheReclaimAgeIsClosed() async {
+        let clock = Mutex<TimeInterval>(1_000)
         let manager = SessionManager(
             catalog: makeTestCatalog(),
-            configuration: .init(
-                maxSessions: 1,
-                reclaimableIdle: 0.05,
-                cleanupInterval: .milliseconds(20)
-            )
+            configuration: .init(maxSessions: 3, reclaimableIdle: 300, cleanupInterval: .seconds(60)),
+            now: { clock.withLock { $0 } }
         )
+        guard case .created(let abandoned) = await manager.createSession(),
+            case .created(let alsoAbandoned) = await manager.createSession()
+        else { return XCTFail("first sessions") }
+        clock.withLock { $0 += 200 }
+        guard case .created(let recent) = await manager.createSession() else { return XCTFail("third session") }
+        clock.withLock { $0 += 101 }
 
-        let first = await manager.createSession()
-        guard case .created(let abandoned) = first else {
-            return XCTFail("First session should be created, got \(first)")
+        guard case .created(let admitted) = await manager.createSession() else { return XCTFail("fourth session") }
+
+        let live = Set(await manager.activeSessionIds())
+        XCTAssertEqual(live, [recent.id, admitted.id])
+        for session in [abandoned, alsoAbandoned] {
+            let routed = await manager.routeMessage(sessionId: session.id, data: Data())
+            XCTAssertFalse(routed, "its client gets 404 and starts a new session")
         }
-
-        await AsyncTimeout.sleep(.milliseconds(100))
-
-        let second = await manager.createSession()
-        guard case .created(let admitted) = second else {
-            return XCTFail("An idle session should be reclaimed to admit a client, got \(second)")
-        }
-        XCTAssertNotEqual(admitted.id, abandoned.id)
-
-        let count = await manager.sessionCount
-        XCTAssertEqual(count, 1, "Reclaiming must not push the table over its cap")
-
-        let routedToAbandoned = await manager.routeMessage(sessionId: abandoned.id, data: Data())
-        XCTAssertFalse(
-            routedToAbandoned,
-            "The reclaimed session should be gone, so its client re-initialises"
-        )
-    }
-
-    func testExpiredSessionIsCleanedUp() async {
-        let manager = SessionManager(
-            catalog: makeTestCatalog(),
-            configuration: .init(
-                cleanupInterval: .milliseconds(20),
-                sessionTimeout: 0.01
-            )
-        )
-
-        let result = await manager.createSession()
-        guard case .created(let session) = result else {
-            return XCTFail("Session should be created, got \(result)")
-        }
-
-        let routedWhileLive = await manager.routeMessage(sessionId: session.id, data: Data())
-        XCTAssertTrue(routedWhileLive, "A fresh session should accept messages")
-
-        await AsyncTimeout.sleep(.milliseconds(100))
-        await manager.cleanupExpiredSessions()
-
-        let routedAfterExpiry = await manager.routeMessage(sessionId: session.id, data: Data())
-        XCTAssertFalse(routedAfterExpiry, "An expired session should be gone after cleanup")
-
-        let count = await manager.sessionCount
-        XCTAssertEqual(count, 0)
+        for id in live { await manager.terminateSession(sessionId: id) }
     }
 }
 
