@@ -31,15 +31,28 @@ Before Return, type one letter, read the body, and take the letter out. This cau
 
 ## The window must not show
 
-The owner requires that nothing appears on screen. The recipe above fails that: focus stays with the front app, but the Messages window becomes visible. Measured on 2026-12-23 by sampling the on-screen window list about every 10 ms, with unsent drafts to fictional numbers.
+The owner requires that nothing appears on screen. No route tested meets that, so this is not built. Measured on 2026-12-23 by sampling the on-screen window list every 4 to 10 ms, with unsent drafts to fictional numbers.
+
+The cause: Messages takes keys, Return included, only once it believes it is active. The focus record that makes it active also orders its window in. After that the window can be hidden again and keys keep arriving, so a run that starts with Messages already in that state looks clean. That made early results look better than they were.
+
+| Messages before activation | Window shows | Keys arrive |
+| --- | --- | --- |
+| Hidden | On activation | Yes |
+| Minimized | No | No |
+| Window closed | When New Message opens one | No |
 
 - Opening the `messages://` link unhides Messages, through `NSWorkspace` with `hides` set and also as a GetURL Apple event sent straight to the process.
-- Parking the window off-screen does not hold. Messages, or the window server, puts it back on the display.
-- `NSRunningApplication.hide()`, then File > New Message through `AXPress`, kept the window off screen in five runs and showed one in two (the first of those counted any on-screen Messages window, whatever its size). The app's hidden flag stayed true in both, so the flag proves nothing. What differs between the runs is unknown.
-- A hidden window still accepts the focus record, typed keys and `AXValue`.
-- Entering two recipients that way is not reliable yet. Typed digits and a comma made one correct recipient, then split the second number into pieces. In later runs the comma was ignored.
+- Parking the window off-screen does not hold. It is put back on the display.
+- `isHidden` can read true while the window is on screen, and `hide()` then does nothing. `unhide()` followed by `hide()` clears it. Sample the window list instead.
+- Edit > Send Message exists, but it was disabled in every state checked, with a recipient and text in place. It was not pressed. Pressing Edit > Select All, disabled in the same way, had no effect while Messages was hidden or minimized, so menu commands are no way around activation.
+- File > New Message through `AXPress` does work while Messages is hidden and inactive. So does setting one recipient with `AXValue` and confirming it with `AXPress` on the body. No way was found to add a second recipient without keys.
 
-## Open before building it
+Traps in the To field:
+
+- Typing can open a list of suggested contacts. It hides the rest of the window from Accessibility, and a stray key could pick a real person. `AXPress` on `PopoverDismissRegion` closes it.
+- The comma that confirms a recipient seems to stay held down. The next number is split into pieces, and later commas are ignored.
+
+## Also open, if a hidden route is ever found
 
 - A group of iMessage users, and one that mixes iMessage and SMS.
 - Messages with no window, minimized, on another Space, or behind a locked screen.
