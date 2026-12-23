@@ -16,8 +16,6 @@ struct LiveScriptRunner: ScriptRunning {
         self.stager = stager
     }
 
-    /// The send blocks its thread while it starts Messages, waits for the
-    /// process and polls the transfer, so it runs off the cooperative pool.
     func send(_ payload: SendPayload, to target: SendTarget) async -> Result<Void, SendFailure> {
         await MessagesAccess.offPool { sendBlocking(payload, to: target) }
     }
@@ -66,7 +64,6 @@ struct LiveScriptRunner: ScriptRunning {
         let deadline: Date
     }
 
-    /// Stages the file, dispatches it, and finds the transfer it created.
     /// The caller holds the lock for the file's name.
     private func handOff(_ source: OutgoingFileStager.Source, to target: SendTarget) -> Result<HandedOffTransfer, SendFailure> {
         let staged: OutgoingFileStager.StagedFile

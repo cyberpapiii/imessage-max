@@ -36,10 +36,8 @@ enum HTTPRequestParsing {
     /// keep-alive clients (http.client) were unaffected because the HTTP1
     /// loop drains before it reads the next request head.
     ///
-    /// The body is a single-iteration sequence, so nothing can drain it
-    /// after `collect` throws. This helper owns the one iteration and does
-    /// both jobs. It rejects a body whose declared Content-Length exceeds
-    /// `drainLimit` without reading it, which keeps the work bounded.
+    /// The body is a single-iteration sequence, so nothing can drain it after
+    /// `collect` throws.
     static func collectBodyDrainingOverflow(
         _ body: RequestBody,
         declaredLength: Int?,

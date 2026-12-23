@@ -119,8 +119,7 @@ extension AudioTranscript {
     /// timeout, or hold up an update that waits for no call in flight.
     static let onDeviceTimeLimit: Duration = .seconds(45)
 
-    /// `work`'s result, or `.unavailable` once `limit` passes. The work is
-    /// cancelled then, and never awaited: a task group would wait for a
+    /// The work is never awaited after `limit`: a task group would wait for a
     /// transcription that ignores cancellation.
     static func bounded(
         within limit: Duration,

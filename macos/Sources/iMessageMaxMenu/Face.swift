@@ -1,7 +1,6 @@
 import MaxBrand
 import SwiftUI
 
-/// The brand colours. Everything else uses the system's semantic colours.
 enum Design {
   static let blue = Color(
     red: MessageMark.blue.red, green: MessageMark.blue.green, blue: MessageMark.blue.blue)

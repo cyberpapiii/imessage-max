@@ -2,7 +2,6 @@ import Darwin
 import Foundation
 
 final class MessageWatcher: @unchecked Sendable {
-    /// New rows above the last poll's MAX(ROWID).
     struct NewRows: Equatable, Sendable {
         let maxRowid: Int64
         /// Every new row is late-synced history (see LateHistory), so a
@@ -172,8 +171,6 @@ final class MessageWatcher: @unchecked Sendable {
         }
     }
 
-    /// Whether every row in (previous, maxRowid] is late against the rows at
-    /// or below `previous`. On a read error the rows count as new.
     private func allLate(after previous: Int64, through maxRowid: Int64) -> Bool {
         let db = Database(path: databasePath)
         do {

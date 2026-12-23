@@ -1,8 +1,6 @@
 import Foundation
 
-/// The one way to run an AppleScript that tells Messages something. Each run
-/// goes through the osascript gate, its failure is classified, and what it
-/// shows about Automation access is remembered, whichever script it was.
+/// The one way to run an AppleScript that tells Messages something.
 struct MessagesScripts: Sendable {
     let memory: AutomationMemory
     let launch: MessagesAccess.Launch
@@ -14,8 +12,7 @@ struct MessagesScripts: Sendable {
         launch(reason)
     }
 
-    /// Runs a script that only reads, and returns what it printed. The caller
-    /// starts Messages first.
+    /// The caller starts Messages first.
     func query(_ script: String, _ arguments: [String] = []) -> Result<String, SendError> {
         let result = execute(script, arguments).flatMap { output -> Result<String, SendError> in
             let printed = output.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -26,7 +23,6 @@ struct MessagesScripts: Sendable {
         return result
     }
 
-    /// Runs a script that sends.
     func dispatch(
         _ script: String, _ arguments: [String],
         sentFileName: String, missingTargetError: SendError

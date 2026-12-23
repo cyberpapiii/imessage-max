@@ -27,8 +27,8 @@ public enum ProcessRunner {
   }
 }
 
-/// One actor owns the process, file handles, timers and continuation. Output
-/// goes to a temporary file, not a pipe, so a verbose child cannot deadlock.
+/// Output goes to a temporary file, not a pipe, so a verbose child cannot
+/// deadlock.
 private actor CommandExecution {
   private var process: Process?
   private var outputFile: URL?

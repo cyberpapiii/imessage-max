@@ -135,9 +135,7 @@ struct SendTool: Sendable {
 
     /// A send that Messages took but chat.db does not confirm, or shows as
     /// failed, most often means iMessage is signed out, which nobody sees
-    /// while Messages runs hidden. Such a result names the account state
-    /// when it is anything but signed in. Only these results ask, so a
-    /// confirmed send never waits on the check.
+    /// while Messages runs hidden.
     func explainingAccount(_ response: SendResponse) async -> SendResponse {
         guard [.uncertain, .failedDelivery].contains(response.status),
               let status = await accountStatus(),
@@ -253,8 +251,6 @@ struct SendTool: Sendable {
             return .sent(deliveredTo: resolved.deliveredTo, chat: resolved.chat)
         }
 
-        // A pending file does not skip this: the text's result is reported
-        // beside the file's, so the caller knows whether to resend the text.
         let verification: VerificationResult
         do {
             verification = try await verifier.verify(

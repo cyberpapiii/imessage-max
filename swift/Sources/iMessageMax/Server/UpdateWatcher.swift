@@ -46,21 +46,14 @@ struct ExecutableFile: Equatable, Sendable {
 }
 
 /// Decides when a helper whose executable was replaced on disk stops, so
-/// launchd starts the new one (088 #19). Pure: the watcher feeds it what it
-/// reads on each tick.
-///
-/// A new file must look the same on two ticks in a row before it counts,
-/// so a copy still being written is not launched half done. Then the helper
-/// waits for no tool call to be in flight, up to `idleWait`, and stops.
+/// launchd starts the new one (088 #19). A new file must look the same on two
+/// ticks in a row, so a copy still being written is not launched half done.
 struct ExecutableReplacement: Sendable {
     enum Decision: Equatable, Sendable {
-        /// The file is the one this process started from, or none is there.
         case unchanged
-        /// A new file appeared and may still be being written.
         case settling
-        /// The new file is complete, and tool calls are in flight.
         case waitingForIdle(calls: Int)
-        /// Stop now. `idle` false means the wait ran out with calls in flight.
+        /// `idle` false means the wait ran out with calls in flight.
         case restart(idle: Bool)
 
         var isWaitingForIdle: Bool {
@@ -100,19 +93,14 @@ struct ExecutableReplacement: Sendable {
     }
 }
 
-/// Watches the helper's own executable with a Dispatch timer (no Task.sleep
-/// in the service, see AGENTS.md) and calls `onReplaced` once, when an
-/// update has replaced it and the helper is idle. The caller then drains as
-/// on SIGTERM and exits with `KeepRunning.relaunchExitCode`, so launchd
-/// starts the new binary whether or not the companion is running.
+/// Calls `onReplaced` once. The caller then drains as on SIGTERM and exits
+/// with `KeepRunning.relaunchExitCode`, so launchd starts the new binary
+/// whether or not the companion is running. A Dispatch timer, because the
+/// service allows no Task.sleep (AGENTS.md).
 final class UpdateWatcher: @unchecked Sendable {
     struct Timing: Sendable {
-        /// Between reads of the executable while it is unchanged.
         var interval: TimeInterval = 5
-        /// Between checks for idle once a replacement is complete.
         var idlePoll: TimeInterval = 1
-        /// The longest a replacement waits for in-flight calls to finish.
-        /// Past it the helper stops anyway and the drain bounds the rest.
         var idleWait: TimeInterval = 120
     }
 
@@ -147,14 +135,12 @@ final class UpdateWatcher: @unchecked Sendable {
         state = Mutex(State(replacement: ExecutableReplacement(original: original, idleWait: timing.idleWait)))
     }
 
-    /// The watcher for this process's executable, nil when its path cannot
-    /// be found or read.
+    /// nil when the path cannot be found or read.
     static func forThisProcess() -> UpdateWatcher? {
         guard let path = executablePath() else { return nil }
         return UpdateWatcher(path: path)
     }
 
-    /// Whether the watcher asked the helper to stop for an update.
     var requestedRestart: Bool { state.withLock { $0.fired } }
 
     /// `onPending(true)` runs when a new file is complete, before the wait
@@ -228,7 +214,6 @@ final class UpdateWatcher: @unchecked Sendable {
             action?()
             return
         }
-        // Poll for idle quickly once the new file is complete, and slowly otherwise.
         if let timer, decision.isWaitingForIdle != previous.isWaitingForIdle {
             schedule(timer, every: decision.isWaitingForIdle ? timing.idlePoll : timing.interval)
         }
@@ -277,7 +262,6 @@ enum AgentDefinitionCheck {
             + "open -n \"\(app.path)\" --args \(CompanionOption.registerHelper.flag)"
     }
 
-    /// The `.app` folder whose `Contents/MacOS` holds `executablePath`.
     static func appBundle(containing executablePath: String) -> URL? {
         let macOS = URL(fileURLWithPath: executablePath).deletingLastPathComponent()
         let contents = macOS.deletingLastPathComponent()

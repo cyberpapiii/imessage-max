@@ -18,8 +18,6 @@ enum Busy: Equatable {
   var isPermissionRequest: Bool { self == .askingPermission }
 }
 
-/// A short line that answers an action. The window shows it where the
-/// action was, and VoiceOver reads it out.
 struct Notice: Equatable {
   let text: String
 
@@ -51,11 +49,9 @@ enum ClientActivity: Equatable {
 }
 
 struct SetupFacts: Equatable {
-  /// Detected clients whose config reaches the helper, in table order. nil
-  /// until the first scan.
+  /// nil until the first scan.
   var connected: [String]?
-  /// The user chose Not now, or an assistant has connected or called a
-  /// tool. Kept across launches, so the connect prompt does not come back.
+  /// The user chose Not now, or an assistant has connected or called a tool.
   var connectSettled = false
 }
 
@@ -91,8 +87,7 @@ extension SetupStep {
     }
   }
 
-  /// The permission as a running helper reports it. Answering diagnose is
-  /// itself the check for background activity.
+  /// Answering diagnose is itself the check for background activity.
   func grant(_ diagnosis: DiagnoseResult?) -> Grant {
     guard let diagnosis else { return self == .backgroundActivity ? .missing("Off") : .unknown }
     let granted = diagnosis.hasGrant(for: self)
@@ -112,8 +107,6 @@ extension SetupStep {
   }
 }
 
-/// The four permissions, the same during first run and after. The first
-/// missing one opens with what to do.
 struct Permissions: Equatable {
   let rows: [PermissionRow]
 
@@ -136,8 +129,6 @@ struct Permissions: Equatable {
   }
 }
 
-/// The pages of the Settings window, in sidebar order. General sits under
-/// the identity row at the top of the sidebar.
 enum SettingsPage: String, CaseIterable, Identifiable {
   case general, permissions, connections, about
 
@@ -173,10 +164,8 @@ struct PageHistory: Equatable {
   mutating func forward() { if canGoForward { index += 1 } }
 }
 
-/// What the status menu and the sidebar say beside the face.
 enum Status: Equatable {
   case running, attention, stopped, settingUp
-  /// A check or a change is under way, with what it is doing.
   case working(String)
 
   var word: String {
@@ -190,12 +179,9 @@ enum Status: Equatable {
   }
 }
 
-/// The one thing to do next, as a line in the status menu. Choosing it opens
-/// Settings on `page`.
 struct Attention: Equatable {
   let text: String
   let page: SettingsPage
-  /// false for a suggestion, such as connecting the first assistant.
   var urgent = true
 }
 
@@ -206,15 +192,12 @@ struct PanelState: Equatable {
     case notSetUp
     /// Background activity is off, because the user turned it off in Login Items.
     case blocked
-    /// A running helper's first missing permission.
     case setup(SetupStep)
     case ready
     case misplaced
     case olderInstall
     case stopped
-    /// launchd keeps starting the helper and it stops at launch, for this reason.
     case failing(String)
-    /// Another process holds the helper's port.
     case portInUse
     /// The helper answered 401: it holds another token than this app reads.
     case keyMismatch
@@ -237,14 +220,11 @@ struct PanelState: Equatable {
 
   let phase: Phase
   let permissions: Permissions?
-  /// Every permission is on, and no assistant has connected yet.
   let offersConnect: Bool
-  /// Who is connected, or None. nil until the first scan.
+  /// nil until the first scan.
   let connections: String?
   let busy: Busy?
   let troubled: Bool
-  /// Setup was finished once: an assistant connected or called a tool, or
-  /// the user chose Not now. A permission missing after that needs attention.
   let settled: Bool
 
   init(
@@ -280,7 +260,6 @@ struct PanelState: Equatable {
     }
   }
 
-  /// The permission to turn on now.
   var step: SetupStep? {
     switch phase {
     case .notSetUp, .blocked: .backgroundActivity
@@ -351,8 +330,6 @@ struct PanelState: Equatable {
     }
   }
 
-  /// The service row's button, for states outside the permissions. A missing
-  /// permission carries its own on the Permissions page.
   var primary: Primary? {
     switch phase {
     case .misplaced: .move

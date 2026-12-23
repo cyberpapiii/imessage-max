@@ -1,8 +1,6 @@
 import Foundation
 import IMessageMaxContract
 
-/// What to tell the person when a permission or an account stops the helper.
-/// Diagnose and a failed send give the same steps.
 enum SetupFix {
     private static func openStep(_ step: SetupStep) -> String {
         "Open iMessage Max and turn on \(step.title)."

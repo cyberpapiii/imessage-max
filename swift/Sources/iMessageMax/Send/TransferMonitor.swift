@@ -1,15 +1,10 @@
 import Foundation
 
-/// Follows the Messages file transfer a send created, by its id.
-///
 /// Messages finds transfers by file name only, and a staged copy keeps the
-/// name the recipient sees, so two sends of files with the same name used to
-/// read each other's status. Now a send holds `nameLocks` for its name from
-/// the snapshot of existing transfer ids, through the dispatch, until its own
-/// new transfer id shows up. After that it polls that id alone, and another
-/// send of the same name can start.
+/// name the recipient sees, so two sends of files with the same name would
+/// read each other's status. A send holds `nameLocks` for its name until its
+/// own new transfer id shows up, then polls that id alone.
 enum TransferMonitor {
-    /// Runs a script that reads from Messages and returns what it printed.
     typealias Query = (_ script: String, _ arguments: [String]) -> Result<String, SendError>
 
     enum Observation {
@@ -93,10 +88,8 @@ enum TransferMonitor {
         return .unknown
     }
 
-    /// Waits for the transfers this send created: ids named like the staged
-    /// file that were not in `baseline`. Call it while holding the name's lock,
-    /// so no other send of the same name can add one. Returns an empty list
-    /// when none appeared by `deadline`.
+    /// Call it while holding the name's lock, so no other send of the same
+    /// name can add a transfer. Empty when none appeared by `deadline`.
     static func newTransferIds(
         named trackingName: String,
         excluding baseline: Set<String>,
@@ -111,8 +104,6 @@ enum TransferMonitor {
         }
     }
 
-    /// Polls the status of `transferIds` until they finish, fail or
-    /// `deadline` passes, and removes the staged copy once it is no longer needed.
     static func waitForCompletion(
         of staged: OutgoingFileStager.StagedFile,
         transferIds: [String],

@@ -2,7 +2,6 @@ import Foundation
 import IMessageMaxContract
 import Synchronization
 
-/// One account as Messages reports it through AppleScript.
 struct MessagesAccountRecord: Equatable, Sendable {
     /// The sdef's `service type`: "iMessage", "SMS" or "RCS". "other" when
     /// Messages cannot name it, which some built-in accounts do (-10000).
@@ -15,11 +14,8 @@ struct MessagesAccountRecord: Equatable, Sendable {
     var isConnected: Bool { connection == "connected" }
 }
 
-/// Reads Messages' accounts without changing anything. The script asks for
-/// three read-only properties of each `account` in the Messages sdef:
-/// `service type`, `enabled` and `connection status`. It asks one account at
-/// a time, because `service type of every account` fails as a whole (-10000)
-/// when any account's type has no name in the sdef.
+/// Asks one account at a time, because `service type of every account` fails
+/// as a whole (-10000) when any account's type has no name in the sdef.
 enum IMessageAccountScript {
     static let accountMarker = "IMESSAGE_MAX_ACCOUNT"
     static let doneMarker = "IMESSAGE_MAX_ACCOUNTS_DONE"
@@ -50,8 +46,7 @@ enum IMessageAccountScript {
         end run
         """
 
-    /// The accounts the script listed, or nil when its output is not a whole
-    /// report.
+    /// nil when the output is not a whole report.
     static func parse(_ stdout: String) -> [MessagesAccountRecord]? {
         var accounts: [MessagesAccountRecord] = []
         var expected: Int?
@@ -71,13 +66,10 @@ enum IMessageAccountScript {
         return accounts
     }
 
-    /// What the accounts mean for sending.
-    ///
     /// SMS on a Mac goes through a paired iPhone (Text Message Forwarding),
     /// which Apple ties to iMessage being signed in with the same Apple
     /// Account. So a Mac with no iMessage account on but a connected SMS
-    /// account is rare. When Messages does report one, the send script uses
-    /// it for phone numbers, and this reports `sms_only` rather than broken.
+    /// account is rare.
     static func status(of accounts: [MessagesAccountRecord]) -> IMessageAccountStatus {
         let iMessage = accounts.filter { $0.service == "iMessage" }
         let enabled = iMessage.filter(\.enabled)
@@ -89,12 +81,6 @@ enum IMessageAccountScript {
     }
 }
 
-/// Answers "can Messages send iMessages?" for diagnose. The answer costs an
-/// osascript run, so a definite one is kept for `cacheLifetime`. A caller
-/// waits at most `timeout`; a read that takes longer goes on in the
-/// background, and its answer is kept for the next caller. Only one read
-/// runs at a time.
-///
 /// Messages is started (hidden) for the check only until the helper has read
 /// the account once. After that, a Messages that someone quit stays closed
 /// and the check reports `messages_not_running`: diagnose is polled, and a
@@ -106,8 +92,6 @@ final class IMessageAccountMonitor: Sendable {
     static let timeout: DispatchTimeInterval = .seconds(2)
     static let cacheLifetime: Duration = .seconds(60)
 
-    /// Answers about the account itself. The rest (still connecting, or the
-    /// check could not run) are read again on the next call.
     static let definite: Set<IMessageAccountStatus> = [.signedIn, .signedOut, .disabled, .noAccount, .smsOnly]
 
     private final class Flight: Sendable {
@@ -192,8 +176,6 @@ final class IMessageAccountMonitor: Sendable {
         flight.done.leave()
     }
 
-    /// The real check: starts Messages hidden when allowed, then runs the
-    /// read-only account script through the osascript gate.
     static func liveRead(
         scripts: MessagesScripts,
         isRunning: @escaping @Sendable () -> Bool = { MessagesLauncher.isRunning }

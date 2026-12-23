@@ -4,7 +4,6 @@ import IMessageMaxContract
 typealias IMessageAccountProbe = @Sendable () async -> IMessageAccountStatus?
 
 extension IMessageAccountStatus {
-    /// Messages has nothing to send through.
     var blocksSending: Bool { [.signedOut, .disabled, .noAccount].contains(self) }
 
     var capability: Capability {

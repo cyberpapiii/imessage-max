@@ -24,11 +24,9 @@ struct SendVerifier: Sendable {
         try db.query("SELECT COALESCE(MAX(ROWID), 0) FROM message") { $0.int(0) }.first ?? 0
     }
 
-    /// Looks for the sent text in `intendedChatId`, then in the chats of
-    /// `handle` (a `to:` send). A row in another 1:1 chat with the handle is
-    /// the same person, so it confirms: duplicate DMs (one per service, or an
-    /// old thread) are common, and calling that a mismatch made agents resend.
-    /// A row in a group with the handle is a mismatch.
+    /// A row in another 1:1 chat with the handle is the same person, so it
+    /// confirms: duplicate DMs (one per service, or an old thread) are
+    /// common, and calling that a mismatch made agents resend.
     func verify(
         intendedChatId: Int64?,
         handle: String?,

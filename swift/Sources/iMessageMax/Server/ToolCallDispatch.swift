@@ -4,7 +4,6 @@ import MCP
 import Synchronization
 
 enum ToolCallDispatch {
-
     enum InvalidParam { case name, arguments }
 
     enum Execution {
@@ -36,13 +35,8 @@ enum ToolCallDispatch {
     /// companion shows a one-time notice when it first rises above zero.
     static let assistantCalls = Mutex(0)
 
-    /// The tools/call requests running now, on every lane. A helper whose
-    /// executable an update replaced waits for this to reach zero before
-    /// it stops (`UpdateWatcher`).
     static let callsInFlight = Mutex(0)
 
-    /// The lane of the tools/call running in this task, so a tool can answer
-    /// for the connection that asked (diagnose's live_inbox).
     @TaskLocal static var lane: Lane?
 
     static func execute(_ message: JSONRPCMessage, lane: Lane, catalog: ToolCatalog) async -> Execution {

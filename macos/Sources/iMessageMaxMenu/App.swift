@@ -22,10 +22,8 @@ struct iMessageMaxMenuApp {
   }
 }
 
-/// AppKit owns the status item, its menu and the Settings window. The public
-/// MenuBarExtra and Settings scenes cannot open a window on launch or reopen,
-/// and a new user needs both to find the app. The window's content and its
-/// state use SwiftUI and Observation.
+/// The public MenuBarExtra and Settings scenes cannot open a window on launch
+/// or reopen, and a new user needs both to find the app.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
   private let design: DesignOptions
@@ -76,8 +74,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if registers { model.registerHelper() }
       if unregisters { model.unregisterHelperAndQuit() }
     }
-    // A person who opens the app sees Settings, on Permissions. A launch at
-    // login stays quiet in the menu bar.
     if design.isActive || !(registers || unregisters || Self.launchedAtLogin) { settings.show(.permissions) }
   }
 

@@ -12,7 +12,6 @@ public struct ClientAccess: Sendable, Equatable {
   public var url: String { endpoint.absoluteString }
   public var authorization: String { "Bearer \(token)" }
 
-  /// Whether `url` names this endpoint, with or without the trailing slash.
   func isEndpoint(_ url: String) -> Bool {
     func trimmed(_ text: String) -> Substring {
       text.hasSuffix("/") ? text.dropLast() : Substring(text)
@@ -21,9 +20,8 @@ public struct ClientAccess: Sendable, Equatable {
   }
 }
 
-/// Everything on this Mac a connector reads or touches. The app passes the
-/// real home and system; tests and the sandboxed live lanes pass a fixture
-/// folder and stubs, so no real client config is ever read or written.
+/// Tests and the sandboxed live lanes pass a fixture folder and stubs, so no
+/// real client config is ever read or written.
 public struct ClientContext: Sendable {
   public var home: URL
   /// Folders searched for a client's command-line tool.
@@ -37,7 +35,6 @@ public struct ClientContext: Sendable {
   /// The Claude Desktop extension's manifest and icons, and the helper it runs.
   public var extensionFiles: URL?
   public var helper: URL?
-  /// Where the extension bundle is written before Claude Desktop opens it.
   public var scratch: URL
 
   public init(
@@ -79,8 +76,6 @@ public struct ClientContext: Sendable {
       .first { FileManager.default.isExecutableFile(atPath: $0.path) }
   }
 
-  /// The whole environment a client's command runs with: this home folder,
-  /// and a PATH that starts at the command's own folder.
   func environment(for command: URL) -> [String: String] {
     [
       "HOME": home.path,
@@ -108,7 +103,6 @@ public enum ClientID: String, Sendable, CaseIterable, Identifiable {
   public var id: String { rawValue }
 }
 
-/// Whether a client's config already reaches this helper.
 public enum ClientLink: Sendable, Equatable {
   case notConnected
   /// An iMessage entry exists but holds another address or token, as one
@@ -156,7 +150,6 @@ public struct Client: Sendable, Identifiable {
     }
   }
 
-  /// The server name every client gets.
   static let entry = "imessage"
 }
 
@@ -253,10 +246,8 @@ extension Client {
         next: "Restart Codex, or run /mcp, to load it.")
     })
 
-  /// Plug's `[servers.imessage]`. With the `plug` command, Plug's own CLI
-  /// does the work: the token goes to the Keychain on stdin, never in argv,
-  /// and the entry refers to it. Without the command, the entry is written
-  /// into the file with the token in `auth_token`.
+  /// With the `plug` command, Plug's own CLI does the work: the token goes to
+  /// the Keychain on stdin, never in argv.
   static let plug = Client(
     id: .plug, name: "Plug",
     detect: { $0.exists(plugConfig) },
@@ -284,11 +275,9 @@ extension Client {
   /// refers to for the token.
   static let plugSecret = "imessage-max-token"
 
-  /// Plug's running service, when it answers, says whether the entry reaches
-  /// this helper: a healthy connection to this address proves the token
-  /// works, whether the file holds it or refers to the Keychain. Otherwise
-  /// the file decides, and a `keychain:` reference counts, since only Plug
-  /// can read it.
+  /// A healthy connection in Plug's running service proves the token works.
+  /// When that service does not answer, a `keychain:` reference in the file
+  /// counts, since only Plug can read it.
   static func plugLink(_ context: ClientContext, _ access: ClientAccess) async -> ClientLink {
     if let plug = context.command("plug"), let link = await plugService(context, plug, access) {
       return link
@@ -304,9 +293,8 @@ extension Client {
       })
   }
 
-  /// What `plug servers` says of the entry, or nil when Plug's service is
-  /// not running or the command fails. Plug routes calls to a server that is
-  /// Healthy or Degraded, so both count.
+  /// nil when Plug's service is not running or the command fails. Plug routes
+  /// calls to a server that is Healthy or Degraded, so both count.
   private static func plugService(_ context: ClientContext, _ plug: URL, _ access: ClientAccess)
     async -> ClientLink?
   {
@@ -360,8 +348,7 @@ extension Client {
           ?? "") + ". Plug picks up the change by itself.")
   }
 
-  /// Plug's service reloads its config a moment after the file changes. Up
-  /// to five seconds of waiting lets the row read Connected after the click.
+  /// Plug's service reloads its config a moment after the file changes.
   private static func waitForPlug(_ context: ClientContext, _ plug: URL, _ access: ClientAccess)
     async
   {
