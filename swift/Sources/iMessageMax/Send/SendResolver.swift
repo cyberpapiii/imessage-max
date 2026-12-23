@@ -79,40 +79,43 @@ struct SendResolver: Sendable {
     }
 
     private func resolveRecipient(_ to: String) async -> SendResolution {
-        if to.hasPrefix("+") || PhoneUtils.isPhoneNumber(to) {
-            return await resolvePhoneNumber(to)
+        switch PersonReference(to, region: resolver.region) {
+        case .number(let number): return await resolveNumber(number, written: to)
+        case .unreadableNumber(let text): return await resolveUnreadableNumber(text)
+        case .email(let email): return await resolveEmail(email)
+        case .name(let name): return await resolveContactName(name)
         }
-
-        if PhoneUtils.isEmail(to) {
-            return await resolveEmail(to)
-        }
-
-        return await resolveContactName(to)
     }
 
     /// "+" and 7 digits, the shortest E.164 numbers in use. A shorter one
     /// is a short code, which only an existing conversation can reach.
     static let shortestNewNumber = 8
 
-    private func resolvePhoneNumber(_ phone: String) async -> SendResolution {
-        let raw = phone.trimmingCharacters(in: .whitespaces)
-        let normalized = PhoneUtils.normalizeToE164(raw, region: resolver.region)
-        if normalized == nil && raw.hasPrefix("+") {
-            return .failure("Invalid phone number format: \(phone)")
-        }
-
+    private func resolveNumber(_ number: String, written: String) async -> SendResolution {
         do {
-            var known = try HandleLookup.messagesHandle(for: normalized ?? raw, db: db)
-            if known == nil, let normalized, normalized != raw {
-                known = try HandleLookup.messagesHandle(for: raw, db: db)
+            let raw = written.trimmingCharacters(in: .whitespacesAndNewlines)
+            let known = try HandleLookup.messagesHandle(for: number, db: db)
+                ?? HandleLookup.messagesHandle(for: raw, db: db)
+            if known == nil, number.count < Self.shortestNewNumber {
+                return .failure("No conversation found with \(written)")
             }
-            if known == nil, let normalized, normalized.count < Self.shortestNewNumber {
-                return .failure("No conversation found with \(phone)")
+            return try await resolvedAddress(known ?? number, isNew: known == nil)
+        } catch {
+            return .failure(ClientErrorMessages.sanitized(error))
+        }
+    }
+
+    /// Only a handle that Messages already has, or a contact saved under
+    /// these digits, can be meant.
+    private func resolveUnreadableNumber(_ text: String) async -> SendResolution {
+        if text.hasPrefix("+") {
+            return .failure("Invalid phone number format: \(text)")
+        }
+        do {
+            guard let known = try HandleLookup.messagesHandle(for: text, db: db) else {
+                return await resolveContactName(text)
             }
-            guard let handle = known ?? normalized else {
-                return await resolveContactName(phone)
-            }
-            return try await resolvedAddress(handle, isNew: known == nil)
+            return try await resolvedAddress(known, isNew: false)
         } catch {
             return .failure(ClientErrorMessages.sanitized(error))
         }
@@ -121,8 +124,7 @@ struct SendResolver: Sendable {
     private func resolveEmail(_ email: String) async -> SendResolution {
         do {
             let known = try HandleLookup.messagesHandle(for: email, db: db)
-            let handle = known ?? email.trimmingCharacters(in: .whitespaces).lowercased()
-            return try await resolvedAddress(handle, isNew: known == nil)
+            return try await resolvedAddress(known ?? email, isNew: known == nil)
         } catch {
             return .failure(ClientErrorMessages.sanitized(error))
         }
@@ -194,10 +196,7 @@ struct SendResolver: Sendable {
     /// Whether `query` names every word of `name`, ignoring case, so a
     /// prefix ("Sam" for "Samira Khan") is not a full name.
     private static func isFullName(_ query: String, of name: String) -> Bool {
-        func words(_ text: String) -> [String] {
-            text.lowercased().split(whereSeparator: { $0.isWhitespace || $0 == "-" }).map(String.init)
-        }
-        return words(query) == words(name)
+        ContactResolver.nameWords(query) == ContactResolver.nameWords(name)
     }
 
     /// A recipient goes through their existing 1:1 chat when there is one,

@@ -273,13 +273,16 @@ actor ContactResolver {
         return nil
     }
 
+    static func nameWords(_ text: String) -> [String] {
+        text.lowercased().split(whereSeparator: { $0.isWhitespace || $0 == "-" }).map(String.init)
+    }
+
     func searchByName(_ query: String) -> [(handle: String, name: String)] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard q.count >= 2 else { return [] }
+        let queryWords = Self.nameWords(query)
+        guard queryWords.joined().count >= 2 else { return [] }
         refreshIfStale()
-        let queryWords = q.split(separator: " ").map(String.init)
         return cache.compactMap { handle, name in
-            let nameWords = name.lowercased().split(whereSeparator: { $0 == " " || $0 == "-" }).map(String.init)
+            let nameWords = Self.nameWords(name)
             let ok = queryWords.allSatisfy { qw in nameWords.contains { $0.hasPrefix(qw) } }
             return ok ? (handle, name) : nil
         }
@@ -295,12 +298,12 @@ actor ContactResolver {
     /// number or email `query`, each with every number and email it has.
     /// Contacts that share a display name read as one.
     func contacts(matching query: String) -> [Contact] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let names: Set<String>
-        if PhoneUtils.normalizeToE164(trimmed, region: region) != nil || PhoneUtils.isEmail(trimmed) {
-            names = resolve(trimmed).map { [$0] } ?? []
-        } else {
-            names = Set(searchByName(trimmed).map(\.name))
+        switch PersonReference(query, region: region) {
+        case .number(let handle), .email(let handle):
+            names = resolve(handle).map { [$0] } ?? []
+        case .unreadableNumber(let text), .name(let text):
+            names = Set(searchByName(text).map(\.name))
         }
         guard !names.isEmpty else { return [] }
         var handlesByName: [String: [String]] = [:]

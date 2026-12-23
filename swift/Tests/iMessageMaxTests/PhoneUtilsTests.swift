@@ -43,24 +43,8 @@ final class PhoneUtilsTests: XCTestCase {
         XCTAssertEqual(PhoneUtils.formatDisplay("+447911123456"), "+447911123456")
     }
 
-    func testIsPhoneNumberBounds() {
-        XCTAssertTrue(PhoneUtils.isPhoneNumber(String(repeating: "5", count: 10)), "10 digits")
-        XCTAssertTrue(PhoneUtils.isPhoneNumber(String(repeating: "5", count: 15)), "15 digits")
-        XCTAssertFalse(PhoneUtils.isPhoneNumber(String(repeating: "5", count: 9)), "9 digits")
-        XCTAssertFalse(PhoneUtils.isPhoneNumber(String(repeating: "5", count: 16)), "16 digits")
-        XCTAssertFalse(PhoneUtils.isPhoneNumber("alice@example.com"), "email")
-    }
-
-    func testShortCodesArePhoneNumbersButDoNotNormalize() {
-        XCTAssertTrue(PhoneUtils.isPhoneNumber("55555"), "5-digit short code")
-        XCTAssertFalse(PhoneUtils.isPhoneNumber("+5555"), "short code with + is not a handle")
-        XCTAssertFalse(PhoneUtils.isPhoneNumber("5555"), "4 digits is too short")
-        XCTAssertNil(PhoneUtils.normalizeToE164("55555", region: "US"), "short codes have no E.164 form")
-    }
-
-    func testLettersAreNotPhoneNumbers() {
-        XCTAssertFalse(PhoneUtils.isPhoneNumber("call 5551234567 now"), "letters present")
-        XCTAssertTrue(PhoneUtils.isPhoneNumber("(555) 123-4567"), "punctuation only")
+    func testShortCodesHaveNoE164Form() {
+        XCTAssertNil(PhoneUtils.normalizeToE164("55555", region: "US"))
     }
 
     func testIsEmail() {

@@ -99,15 +99,6 @@ enum PhoneUtils {
         return normalized
     }
 
-    static func isPhoneNumber(_ input: String) -> Bool {
-        let trimmed = input.trimmingCharacters(in: .whitespaces)
-        let digits = trimmed.filter { $0.isNumber }
-        let nonDigitsAllowed = trimmed.allSatisfy { $0.isNumber || " -()+.".contains($0) }
-        guard nonDigitsAllowed else { return false }
-        if digits.count >= 10 && digits.count <= 15 { return true }
-        return !trimmed.hasPrefix("+") && digits.count >= 5 && digits.count <= 8
-    }
-
     static func isEmail(_ input: String) -> Bool {
         input.contains("@") && input.contains(".")
     }

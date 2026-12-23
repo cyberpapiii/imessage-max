@@ -99,7 +99,7 @@ struct SendVerifier: Sendable {
                 JOIN chat_handle_join chj ON c.ROWID = chj.chat_id
                 JOIN handle h ON chj.handle_id = h.ROWID
                 """
-            filter = "h.id = ?"
+            filter = HandleLookup.matches([handle])
             scopeParam = handle
             direct = HandleLookup.isDirectChat()
         }
