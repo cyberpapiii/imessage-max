@@ -1,7 +1,7 @@
 import Foundation
 import MCP
 
-enum ListChatsSort: String {
+enum ListChatsSort: String, CaseIterable {
     case recent = "recent"
     case alphabetical = "alphabetical"
     case mostActive = "most_active"
@@ -97,13 +97,13 @@ enum ListChatsTool {
             )
         ) { arguments in
             let limit = Self.limit.read(arguments)
-            let since = try AppleTime.checkedBound(arguments?["since"]?.stringValue, name: "since")
+            let since = try AppleTime.bound(arguments, "since")
             let isGroup = arguments?["is_group"]?.boolValue
             let includeFiltered = arguments?["include_filtered"]?.boolValue ?? false
             let minParticipants = arguments?["min_participants"]?.intValue
             let maxParticipants = arguments?["max_participants"]?.intValue
-            let sort = arguments?["sort"]?.stringValue ?? "recent"
-            let cursor = arguments?["cursor"]?.stringValue
+            let sort: ListChatsSort = try ChoiceArgument.read(arguments, "sort") ?? .recent
+            let cursor = try CursorArgument.text(arguments, tool: "list_chats")
 
             let result = try await execute(
                 limit: limit,
@@ -124,11 +124,11 @@ enum ListChatsTool {
 
     static func execute(
         limit: Int = ListChatsTool.limit.defaultValue,
-        since: String? = nil,
+        since: Int64? = nil,
         isGroup: Bool? = nil,
         minParticipants: Int? = nil,
         maxParticipants: Int? = nil,
-        sort: String = "recent",
+        sort: ListChatsSort = .recent,
         cursor: String? = nil,
         includeFiltered: Bool = false,
         db: Database,
@@ -136,25 +136,19 @@ enum ListChatsTool {
     ) async throws -> ListChatsResponse {
         let clampedLimit = Self.limit.clamp(limit)
 
-        let sortOrder = ListChatsSort(rawValue: sort) ?? .recent
-
-        let sinceApple = since.flatMap(AppleTime.parse)
+        let pageStart = try cursor.map { try PageStart($0, sort: sort) }
         let scope = ChatScope(named: nil, includeFiltered: includeFiltered)
 
         let participants = ParticipantFilter(isGroup: isGroup, min: minParticipants, max: maxParticipants)
 
-        let needsMessageAggregate = sinceApple != nil || sortOrder != .alphabetical
-
-        let recentCursorDate: Int64? = sortOrder == .recent
-            ? cursor.flatMap(ChatListCursor.decode)?.primary
-            : nil
+        let needsMessageAggregate = since != nil || sort != .alphabetical
 
         func buildPageQuery(candidateWidth: Int?) -> (String, [Any]) {
             var innerFilter = SQLFragments.notReaction()
             var innerParams: [Any] = []
-            if let sinceApple {
+            if let since {
                 innerFilter += "\n                       AND m.date >= ?"
-                innerParams.append(sinceApple)
+                innerParams.append(since)
             }
 
             let messageAggregate: String
@@ -198,7 +192,7 @@ enum ListChatsTool {
             }
             participants.apply(to: qb)
 
-            if sinceApple != nil || candidateWidth != nil {
+            if since != nil || candidateWidth != nil {
                 qb.join(messageAggregate, params: innerParams)
             } else if needsMessageAggregate {
                 qb.leftJoin(messageAggregate)
@@ -206,42 +200,9 @@ enum ListChatsTool {
 
             qb.groupBy("c.ROWID")
 
-            if let cursor {
-                switch sortOrder {
-                case .recent:
-                    if let decoded = ChatListCursor.decode(cursor) {
-                        qb.having(
-                            "(last_message_date < ? OR (last_message_date = ? AND c.ROWID < ?))",
-                            decoded.primary, decoded.primary, decoded.chatId
-                        )
-                    }
-                case .mostActive:
-                    if let decoded = ChatListCursor.decode(cursor) {
-                        let lastDate = decoded.secondary ?? 0
-                        qb.having(
-                            """
-                            (message_count < ?
-                             OR (message_count = ? AND last_message_date < ?)
-                             OR (message_count = ? AND last_message_date = ? AND c.ROWID < ?))
-                            """,
-                            decoded.primary, decoded.primary, lastDate,
-                            decoded.primary, lastDate, decoded.chatId
-                        )
-                    }
-                case .alphabetical:
-                    if let nameCursor = ChatListCursor.decodeName(cursor) {
-                        qb.having(
-                            """
-                            (COALESCE(c.display_name, '') > ?
-                             OR (COALESCE(c.display_name, '') = ? AND c.ROWID > ?))
-                            """,
-                            nameCursor.name, nameCursor.name, nameCursor.chatId
-                        )
-                    }
-                }
-            }
+            pageStart?.apply(to: qb)
 
-            switch sortOrder {
+            switch sort {
             case .recent:
                 qb.orderBy("last_message_date DESC", "c.ROWID DESC")
             case .mostActive:
@@ -255,7 +216,7 @@ enum ListChatsTool {
             return qb.build()
         }
 
-        let candidateWidths: [Int?] = sortOrder == .recent && recentCursorDate == nil
+        let candidateWidths: [Int?] = sort == .recent && pageStart == nil
             ? [2_000, 20_000, 200_000, nil]
             : [nil]
 
@@ -299,12 +260,12 @@ enum ListChatsTool {
 
         let totals = cursor == nil ? try getTotals(db: db, scope: scope) : nil
         let filteredHidden = try scope.filteredHidden(firstPage: cursor == nil) {
-            try getFilteredHidden(db: db, participants: participants, sinceApple: sinceApple)
+            try getFilteredHidden(db: db, participants: participants, since: since)
         }
 
         let nextCursor: String?
         if hasMore, let last = chatRows.last {
-            switch sortOrder {
+            switch sort {
             case .recent:
                 nextCursor = ChatListCursor.encode(
                     primary: last.lastMessageDate,
@@ -350,6 +311,63 @@ enum ListChatsTool {
         }
     }
 
+    /// The row a page starts after, in its sort order.
+    private enum PageStart {
+        case recent(date: Int64, chatId: Int64)
+        case mostActive(count: Int64, date: Int64, chatId: Int64)
+        case alphabetical(name: String, chatId: Int64)
+
+        /// Throws for a cursor from another sort, whose numbers mean something else.
+        init(_ cursor: String, sort: ListChatsSort) throws {
+            let numbers = ChatListCursor.decode(cursor)
+            switch sort {
+            case .recent:
+                if let numbers, numbers.secondary == nil {
+                    self = .recent(date: numbers.primary, chatId: numbers.chatId)
+                    return
+                }
+            case .mostActive:
+                if let numbers, let date = numbers.secondary {
+                    self = .mostActive(count: numbers.primary, date: date, chatId: numbers.chatId)
+                    return
+                }
+            case .alphabetical:
+                if let last = ChatListCursor.decodeName(cursor) {
+                    self = .alphabetical(name: last.name, chatId: last.chatId)
+                    return
+                }
+            }
+            throw ToolFailure.invalidCursor(tool: "list_chats with sort \(sort.rawValue)")
+        }
+
+        func apply(to query: QueryBuilder) {
+            switch self {
+            case let .recent(date, chatId):
+                query.having(
+                    "(last_message_date < ? OR (last_message_date = ? AND c.ROWID < ?))",
+                    date, date, chatId
+                )
+            case let .mostActive(count, date, chatId):
+                query.having(
+                    """
+                    (message_count < ?
+                     OR (message_count = ? AND last_message_date < ?)
+                     OR (message_count = ? AND last_message_date = ? AND c.ROWID < ?))
+                    """,
+                    count, count, date, count, date, chatId
+                )
+            case let .alphabetical(name, chatId):
+                query.having(
+                    """
+                    (COALESCE(c.display_name, '') > ?
+                     OR (COALESCE(c.display_name, '') = ? AND c.ROWID > ?))
+                    """,
+                    name, name, chatId
+                )
+            }
+        }
+    }
+
     private struct ChatRow {
         let id: Int64
         let guid: String?
@@ -384,14 +402,14 @@ enum ListChatsTool {
     }
 
     private static func getFilteredHidden(
-        db: Database, participants: ParticipantFilter, sinceApple: Int64?
+        db: Database, participants: ParticipantFilter, since: Int64?
     ) throws -> Int {
         let query = QueryBuilder()
             .select("COUNT(*)")
             .from("chat c")
             .where(SQLFragments.hiddenChat())
         participants.apply(to: query)
-        if let sinceApple {
+        if let since {
             query.where(
                 """
                 EXISTS (
@@ -403,7 +421,7 @@ enum ListChatsTool {
                     AND m.date >= ?
                 )
                 """,
-                sinceApple
+                since
             )
         }
         let (sql, params) = query.build()

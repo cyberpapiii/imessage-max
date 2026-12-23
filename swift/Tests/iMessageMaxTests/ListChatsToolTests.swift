@@ -23,7 +23,7 @@ final class ListChatsToolTests: XCTestCase {
         func run(cursor: String?) async throws -> ListChatsResponse {
             let result = try await ListChatsTool.execute(
                 limit: 1,
-                sort: "recent",
+                sort: .recent,
                 cursor: cursor,
                 db: fixture.database(),
                 resolver: ContactResolver(seedCache: [:])
@@ -52,7 +52,7 @@ final class ListChatsToolTests: XCTestCase {
 
         let result = try await ListChatsTool.execute(
             limit: 1,
-            sort: "recent",
+            sort: .recent,
             db: fixture.database(),
             resolver: ContactResolver(seedCache: [:])
         )
@@ -102,7 +102,7 @@ final class ListChatsToolTests: XCTestCase {
 
         let result = try await ListChatsTool.execute(
             limit: 5,
-            sort: "recent",
+            sort: .recent,
             cursor: nil,
             db: fixture.database(),
             resolver: ContactResolver(seedCache: [:])
@@ -125,7 +125,7 @@ final class ListChatsToolTests: XCTestCase {
 
         let hidden = try await ListChatsTool.execute(
             limit: 10,
-            sort: "recent",
+            sort: .recent,
             db: fixture.database(),
             resolver: ContactResolver(seedCache: [:])
         )
@@ -135,7 +135,7 @@ final class ListChatsToolTests: XCTestCase {
 
         let shown = try await ListChatsTool.execute(
             limit: 10,
-            sort: "recent",
+            sort: .recent,
             includeFiltered: true,
             db: fixture.database(),
             resolver: ContactResolver(seedCache: [:])

@@ -57,8 +57,7 @@ enum ChatSummaryQueries {
 
     static func recentSendersByChat(
         db: Database,
-        chatIds: [Int64],
-        perChatLimit: Int = 50
+        chatIds: [Int64]
     ) throws -> [Int64: [String]] {
         guard !chatIds.isEmpty else { return [:] }
 
@@ -76,18 +75,15 @@ enum ChatSummaryQueries {
                 AND m.is_from_me = 0
                 AND h.id IS NOT NULL
             )
-            WHERE rn <= ?
+            WHERE rn <= 50
             ORDER BY chat_id, rn
             """
-
-        var params: [Any] = chatIds.map { $0 as Any }
-        params.append(perChatLimit)
 
         var result: [Int64: [String]] = [:]
         for chatId in chatIds {
             result[chatId] = []
         }
-        let rows = try db.query(sql, params: params) { row in
+        let rows = try db.query(sql, params: chatIds) { row in
             (chatId: row.int(0), handle: row.string(1) ?? "")
         }
         for row in rows {

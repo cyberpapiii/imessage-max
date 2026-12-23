@@ -4,7 +4,7 @@ struct SearchFilters {
     var words: SearchWords?
     var sender: SenderFilter?
     var isGroup: Bool?
-    var has: String?
+    var has: ContentKind?
     var since: Int64?
     var before: Int64?
     var unansweredHours: Int?
@@ -27,7 +27,7 @@ struct SearchFilters {
         words?.prefilter(query)
         if let sender = unansweredHours == nil ? sender : .me { query.where(sender) }
         if let isGroup { query.where(isGroup ? SQLFragments.isGroup() : SQLFragments.isDirect()) }
-        if let has = SQLFragments.has(has) { query.where(has) }
+        if let has { query.where(SQLFragments.has(has)) }
     }
 
     func listed(scope: ChatScope, schema: SchemaCapabilities, sort: TimelineOrder,

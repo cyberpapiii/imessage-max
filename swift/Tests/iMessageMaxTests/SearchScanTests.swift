@@ -97,7 +97,7 @@ final class SearchScanTests: XCTestCase {
     func testGroupedResultsAlsoSayWhereTheyStopped() async throws {
         let fixture = try buriedMatchFixture(match: "the volcano erupted")
         let page = try await decodeJSONDictionary(from: SearchTool.execute(
-            query: "volcno", format: "grouped_by_chat", fuzzy: true, scanBudget: .zero,
+            query: "volcno", format: .groupedByChat, fuzzy: true, scanBudget: .zero,
             db: fixture.database(), resolver: makeSeededResolver()))
         XCTAssertEqual(page["partial"] as? Bool, true)
         XCTAssertNotNil(page["searched_to"] as? String)

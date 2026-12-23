@@ -74,7 +74,7 @@ actor ChangeFeed {
         let chat = try ChatIdentifier.resolve(raw, db: db)
         let cursor = args?["cursor"]?.stringValue
         if args?["cursor"] != nil && cursor.flatMap(UUID.init(uuidString:)) == nil {
-            throw ToolFailure("invalid_cursor", "Use the cursor returned by get_changes")
+            throw ToolFailure.invalidCursor(tool: "get_changes")
         }
         snapshots = snapshots.filter { ContinuousClock.now - $0.value.created < .seconds(900) }
         let previous = cursor.flatMap { snapshots[$0] }

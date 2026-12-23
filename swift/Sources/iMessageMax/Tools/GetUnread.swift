@@ -123,16 +123,13 @@ final class GetUnread {
             )
         ) { arguments in
             let chatId = arguments?["chat_id"]?.stringValue
-            let since = arguments?["since"]?.stringValue ?? defaultSince
-            if since.lowercased() != "all" {
-                _ = try AppleTime.checkedBound(since, name: "since")
-            }
-            let formatStr = arguments?["format"]?.stringValue ?? "summary"
+            let allTime = arguments?["since"]?.stringValue?.lowercased() == "all"
+            let since = allTime ? nil : try AppleTime.bound(arguments, "since") ?? AppleTime.parse(defaultSince)
+            let format: UnreadFormat = try ChoiceArgument.read(arguments, "format") ?? .summary
             let limit = Self.limit.read(arguments)
             let includeFiltered = arguments?["include_filtered"]?.boolValue ?? false
-            let cursor = arguments?["cursor"]?.stringValue
+            let cursor = try CursorArgument.text(arguments, tool: "get_unread")
 
-            let format = UnreadFormat(rawValue: formatStr) ?? .summary
             let params = Parameters(
                 chatId: chatId,
                 since: since,
@@ -150,7 +147,8 @@ final class GetUnread {
 
     struct Parameters {
         var chatId: String?
-        var since: String
+        /// nil for all time.
+        var since: Int64?
         var format: UnreadFormat
         var limit: Int
         var includeFiltered: Bool
@@ -158,7 +156,7 @@ final class GetUnread {
 
         init(
             chatId: String? = nil,
-            since: String = GetUnread.defaultSince,
+            since: Int64? = nil,
             format: UnreadFormat = .summary,
             limit: Int = GetUnread.limit.defaultValue,
             includeFiltered: Bool = false,
@@ -174,11 +172,7 @@ final class GetUnread {
     }
 
     func execute(params: Parameters) async throws -> any Encodable {
-        var sinceApple: Int64?
-        if params.since.lowercased() != "all" {
-            sinceApple = AppleTime.parse(params.since)
-        }
-
+        let cursor = try CursorArgument.timeline(params.cursor, tool: "get_unread")
         let scope = ChatScope(
             named: try params.chatId.map { try ChatIdentifier.resolve($0, db: database) },
             includeFiltered: params.includeFiltered
@@ -186,13 +180,13 @@ final class GetUnread {
 
         switch params.format {
         case .summary:
-            return try await getUnreadSummary(scope: scope, sinceApple: sinceApple, limit: params.limit)
+            return try await getUnreadSummary(scope: scope, sinceApple: params.since, limit: params.limit)
         case .messages:
             return try await getUnreadMessages(
                 scope: scope,
-                sinceApple: sinceApple,
+                sinceApple: params.since,
                 limit: params.limit,
-                cursor: params.cursor.flatMap(TimelineCursor.decode)
+                cursor: cursor
             )
         }
     }

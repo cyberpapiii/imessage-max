@@ -78,7 +78,7 @@ final class ProductOpenItemsTests: XCTestCase {
         let fixture = try makeMostActiveFixture()
         let result = try await ListChatsTool.execute(
             limit: 10,
-            sort: "most_active",
+            sort: .mostActive,
             db: fixture.database(),
             resolver: makeSeededResolver()
         )

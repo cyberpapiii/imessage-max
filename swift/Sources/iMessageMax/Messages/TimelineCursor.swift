@@ -1,6 +1,6 @@
 import Foundation
 
-enum TimelineOrder: String {
+enum TimelineOrder: String, CaseIterable {
     case recentFirst = "recent_first"
     case oldestFirst = "oldest_first"
 }

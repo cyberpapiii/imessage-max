@@ -172,7 +172,7 @@ struct GetMessagesTool: Sendable {
                     "contains": .string(description: "Text to search for within messages"),
                     "has": .string(
                         description: "Filter by content type",
-                        enumValues: ["links", "attachments", "images"]
+                        enumValues: ["links", "attachments", "images", "videos"]
                     ),
                     "detail": .detail,
                     "include_reactions": .boolean(description: "Include reaction data (default true)"),
@@ -208,15 +208,15 @@ struct GetMessagesTool: Sendable {
 
         let chatId = args["chat_id"]?.stringValue
         let participants = args["participants"]?.arrayValue?.compactMap { $0.stringValue }
-        let since = try AppleTime.checkedBound(args["since"]?.stringValue, name: "since")
-        let before = try AppleTime.checkedBound(args["before"]?.stringValue, name: "before")
+        let since = try AppleTime.bound(args, "since")
+        let before = try AppleTime.bound(args, "before")
         let limit = Self.limit.read(args)
         let fromPerson = args["from_person"]?.stringValue
         let contains = args["contains"]?.stringValue
-        let has = args["has"]?.stringValue
+        let has = try ContentKind.read(args)
         let minimal = try ResponseDetail.read(args) == .minimal
         let includeReactions = args["include_reactions"]?.boolValue ?? !minimal
-        let cursor = args["cursor"]?.stringValue
+        let cursor = try CursorArgument.timeline(CursorArgument.text(args, tool: "get_messages"), tool: "get_messages")
         let unanswered = args["unanswered"]?.boolValue ?? false
         let unansweredHours = IntArgument.unansweredHours.read(args)
         let sessionFilter = args["session"]?.stringValue
@@ -238,18 +238,16 @@ struct GetMessagesTool: Sendable {
             people.add(handle: participant.handle, name: participant.name, position: position)
         }
 
-        let sinceApple = since.flatMap { AppleTime.parse($0) }
-        let beforeApple = before.flatMap { AppleTime.parse($0) }
         let filters = SearchFilters(
             words: SearchWords(phrase: contains),
             sender: await SenderFilter.resolve(fromPerson, resolver: resolver),
-            has: has, since: sinceApple, before: beforeApple,
+            has: has, since: since, before: before,
             unansweredHours: unanswered ? unansweredHours : nil
         )
         let scan = SearchScan(db: db, schema: try db.schema(), filters: filters, sort: .recentFirst, pageSize: limit)
         let page = try scan.results(
             scope: ChatScope(named: chat.id, includeFiltered: true),
-            cursor: cursor.flatMap(TimelineCursor.decode),
+            cursor: cursor,
             budget: ScanBudget(deadline: ContinuousClock.now + scanBudget)
         )
         var messageRows = page.rows.map(\.message)

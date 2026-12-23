@@ -1,7 +1,7 @@
 import Foundation
 import MCP
 
-enum SearchFormat: String {
+enum SearchFormat: String, CaseIterable {
     case flat = "flat"
     case groupedByChat = "grouped_by_chat"
 }
@@ -220,13 +220,13 @@ enum SearchTool {
             let inChat = arguments?["in_chat"]?.stringValue
             let isGroup = arguments?["is_group"]?.boolValue
             let includeFiltered = arguments?["include_filtered"]?.boolValue ?? false
-            let has = arguments?["has"]?.stringValue
-            let since = try AppleTime.checkedBound(arguments?["since"]?.stringValue, name: "since")
-            let before = try AppleTime.checkedBound(arguments?["before"]?.stringValue, name: "before")
-            let cursor = arguments?["cursor"]?.stringValue
+            let has = try ContentKind.read(arguments)
+            let since = try AppleTime.bound(arguments, "since")
+            let before = try AppleTime.bound(arguments, "before")
+            let cursor = try CursorArgument.text(arguments, tool: "search")
             let limit = Self.limit.read(arguments)
-            let sort = arguments?["sort"]?.stringValue ?? "recent_first"
-            let format = arguments?["format"]?.stringValue ?? "flat"
+            let sort: TimelineOrder = try ChoiceArgument.read(arguments, "sort") ?? .recentFirst
+            let format: SearchFormat = try ChoiceArgument.read(arguments, "format") ?? .flat
             let includeContext = arguments?["include_context"]?.boolValue ?? false
             let unanswered = arguments?["unanswered"]?.boolValue ?? false
             let unansweredHours = IntArgument.unansweredHours.read(arguments)
@@ -265,13 +265,13 @@ enum SearchTool {
         fromPerson: String? = nil,
         inChat: String? = nil,
         isGroup: Bool? = nil,
-        has: String? = nil,
-        since: String? = nil,
-        before: String? = nil,
+        has: ContentKind? = nil,
+        since: Int64? = nil,
+        before: Int64? = nil,
         cursor: String? = nil,
         limit: Int = SearchTool.limit.defaultValue,
-        sort: String = "recent_first",
-        format: String = "flat",
+        sort: TimelineOrder = .recentFirst,
+        format: SearchFormat = .flat,
         includeContext: Bool = false,
         minimal: Bool = false,
         unanswered: Bool = false,
@@ -294,22 +294,21 @@ enum SearchTool {
 
         let clampedLimit = Self.limit.clamp(limit)
         let clampedUnansweredHours = IntArgument.unansweredHours.clamp(unansweredHours)
-        let sortOrder = TimelineOrder(rawValue: sort) ?? .recentFirst
-        let responseFormat = SearchFormat(rawValue: format) ?? .flat
+        let resumeAt = try CursorArgument.timeline(cursor, tool: "search")
 
         let senderFilter = await SenderFilter.resolve(fromPerson, resolver: resolver)
         let chatFilter = try inChat.map { try ChatIdentifier.resolve($0, db: db) }
 
         let filters = SearchFilters(
             words: words, sender: senderFilter, isGroup: isGroup, has: has,
-            since: since.flatMap { AppleTime.parse($0) }, before: before.flatMap { AppleTime.parse($0) },
+            since: since, before: before,
             unansweredHours: unanswered ? clampedUnansweredHours : nil
         )
         let scope = ChatScope(named: chatFilter, includeFiltered: includeFiltered)
-        let scan = SearchScan(db: db, schema: try db.schema(), filters: filters, sort: sortOrder, pageSize: clampedLimit)
+        let scan = SearchScan(db: db, schema: try db.schema(), filters: filters, sort: sort, pageSize: clampedLimit)
         let deadline = ContinuousClock.now + scanBudget
         let page = try scan.results(
-            scope: scope, cursor: cursor.flatMap(TimelineCursor.decode), budget: ScanBudget(deadline: deadline)
+            scope: scope, cursor: resumeAt, budget: ScanBudget(deadline: deadline)
         )
         let countsHidden = scope.hidesChats && cursor == nil
         let hiddenChats = countsHidden ? try scan.hiddenChats(until: deadline) : []
@@ -318,7 +317,7 @@ enum SearchTool {
         }
         let countIncomplete = hiddenChats == nil
 
-        if responseFormat == .groupedByChat {
+        if format == .groupedByChat {
             return try await buildGroupedResponse(
                 db: db,
                 rows: page.rows,

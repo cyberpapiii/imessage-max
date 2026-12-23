@@ -52,12 +52,12 @@ final class URLPreviewBalloonTests: XCTestCase {
     func testBalloonRowCountsOnceInUnread() async throws {
         let fixture = try makeBalloonFixture()
         let tool = GetUnread(database: fixture.database(), contactResolver: makeSeededResolver())
-        let summaryAny = try await tool.execute(params: GetUnread.Parameters(since: "all", format: .summary, limit: 10))
+        let summaryAny = try await tool.execute(params: GetUnread.Parameters(format: .summary, limit: 10))
         let summary = try XCTUnwrap(summaryAny as? UnreadSummaryResponse)
         XCTAssertEqual(summary.totalUnread, 1)
         XCTAssertEqual(summary.chats.first?.unreadCount, 1)
 
-        let messagesAny = try await tool.execute(params: GetUnread.Parameters(since: "all", format: .messages, limit: 10))
+        let messagesAny = try await tool.execute(params: GetUnread.Parameters(format: .messages, limit: 10))
         let messages = try XCTUnwrap(messagesAny as? UnreadMessagesResponse)
         XCTAssertEqual(messages.messages.count, 1)
         XCTAssertEqual(messages.messages.first?.text, "https://example.com/article")
@@ -93,7 +93,7 @@ final class URLPreviewBalloonTests: XCTestCase {
         let json = try decodeJSONDictionary(from:
             await SearchTool.execute(
                 query: "example",
-                has: "link",
+                has: .link,
                 db: fixture.database(),
                 resolver: makeSeededResolver()
             )
@@ -167,7 +167,7 @@ final class URLPreviewBalloonTests: XCTestCase {
         let hidden = try decodeJSONDictionary(from:
             await SearchTool.execute(
                 query: "example",
-                has: "attachment",
+                has: .attachment,
                 db: fixture.database(),
                 resolver: makeSeededResolver()
             )
@@ -183,7 +183,7 @@ final class URLPreviewBalloonTests: XCTestCase {
         let visible = try decodeJSONDictionary(from:
             await SearchTool.execute(
                 query: "example",
-                has: "attachment",
+                has: .attachment,
                 db: fixture.database(),
                 resolver: makeSeededResolver()
             )

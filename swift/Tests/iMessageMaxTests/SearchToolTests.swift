@@ -116,7 +116,7 @@ final class SearchToolTests: XCTestCase {
         let response = try await decodeJSONDictionary(from:
             SearchTool.execute(
                 inChat: "chat20",
-                has: "link",
+                has: .link,
                 limit: 10,
                 db: fixture.database(),
                 resolver: resolver
@@ -157,7 +157,7 @@ final class SearchToolTests: XCTestCase {
 
         let response = try await decodeJSONDictionary(from:
             SearchTool.execute(
-                has: "link",
+                has: .link,
                 limit: 10,
                 db: fixture.database(),
                 resolver: makeSeededResolver()
@@ -178,7 +178,7 @@ final class SearchToolTests: XCTestCase {
         try fixture.joinChatMessage(chatId: 1, messageId: 2)
 
         let response = try await decodeJSONDictionary(from:
-            SearchTool.execute(has: "link", db: fixture.database(), resolver: makeSeededResolver())
+            SearchTool.execute(has: .link, db: fixture.database(), resolver: makeSeededResolver())
         )
         let results = try decodeJSONArray(try XCTUnwrap(response["results"]))
         XCTAssertEqual(results.compactMap { $0["id"] as? String }, ["msg_2"])
@@ -192,7 +192,7 @@ final class SearchToolTests: XCTestCase {
             SearchTool.execute(
                 fromPerson: "Bob",
                 limit: 10,
-                format: "grouped_by_chat",
+                format: .groupedByChat,
                 db: fixture.database(),
                 resolver: resolver
             )
@@ -227,7 +227,7 @@ final class SearchToolTests: XCTestCase {
             SearchTool.execute(
                 query: "hello",
                 limit: 10,
-                format: "grouped_by_chat",
+                format: .groupedByChat,
                 db: fixture.database(),
                 resolver: makeSeededResolver()
             )
@@ -488,7 +488,7 @@ final class SearchToolTests: XCTestCase {
                 let response = try await decodeJSONDictionary(from:
                     SearchTool.execute(
                         query: "batchname",
-                        format: "grouped_by_chat",
+                        format: .groupedByChat,
                         db: fixture.database(),
                         resolver: makeSeededResolver()
                     )
@@ -540,7 +540,7 @@ final class SearchToolTests: XCTestCase {
         let response = try await decodeJSONDictionary(from:
             SearchTool.execute(
                 query: "unnamedpreview",
-                format: "grouped_by_chat",
+                format: .groupedByChat,
                 db: fixture.database(),
                 resolver: makeSeededResolver()
             )

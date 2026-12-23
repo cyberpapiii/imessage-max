@@ -24,8 +24,11 @@ enum AttachmentType: String, Codable {
         }?.type ?? .other
     }
 
-    static func sqlPredicate(for typeFilter: String?, alias: String = "a") -> String? {
-        guard let marker = markers.first(where: { $0.type.rawValue == typeFilter }) else { return nil }
+    /// The types a query can select. `other` is only what matches none of them.
+    static let filterable = markers.map(\.type)
+
+    static func sqlPredicate(for type: AttachmentType?, alias: String = "a") -> String? {
+        guard let marker = markers.first(where: { $0.type == type }) else { return nil }
 
         let mime = "LOWER(COALESCE(\(alias).mime_type, ''))"
         let uti = "LOWER(COALESCE(\(alias).uti, ''))"

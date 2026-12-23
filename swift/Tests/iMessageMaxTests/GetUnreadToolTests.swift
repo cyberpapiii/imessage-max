@@ -26,7 +26,7 @@ final class GetUnreadToolTests: XCTestCase {
 
         let tool = GetUnread(database: fixture.database(), contactResolver: makeSeededResolver())
         let responseAny = try await tool.execute(
-            params: GetUnread.Parameters(since: "all", format: .summary, limit: 5)
+            params: GetUnread.Parameters(format: .summary, limit: 5)
         )
         let response = try XCTUnwrap(responseAny as? UnreadSummaryResponse)
         XCTAssertEqual(response.chats.count, 5)
@@ -39,7 +39,7 @@ final class GetUnreadToolTests: XCTestCase {
         let hostile = "abc\"\\def"
         do {
             _ = try await tool.execute(
-                params: GetUnread.Parameters(chatId: hostile, since: "all", format: .summary, limit: 5)
+                params: GetUnread.Parameters(chatId: hostile, format: .summary, limit: 5)
             )
             XCTFail("expected ToolFailure")
         } catch let error as ToolFailure {
@@ -60,7 +60,7 @@ final class GetUnreadToolTests: XCTestCase {
         let tool = GetUnread(database: fixture.database(), contactResolver: makeSeededResolver())
 
         let summaryHiddenAny = try await tool.execute(
-            params: GetUnread.Parameters(since: "all", format: .summary, limit: 5)
+            params: GetUnread.Parameters(format: .summary, limit: 5)
         )
         let summaryHidden = try XCTUnwrap(summaryHiddenAny as? UnreadSummaryResponse)
         XCTAssertEqual(summaryHidden.chats.count, 1)
@@ -69,7 +69,7 @@ final class GetUnreadToolTests: XCTestCase {
         XCTAssertEqual(summaryHidden.filteredHidden, 2)
 
         let summaryShownAny = try await tool.execute(
-            params: GetUnread.Parameters(since: "all", format: .summary, limit: 5, includeFiltered: true)
+            params: GetUnread.Parameters(format: .summary, limit: 5, includeFiltered: true)
         )
         let summaryShown = try XCTUnwrap(summaryShownAny as? UnreadSummaryResponse)
         XCTAssertEqual(summaryShown.chats.count, 3)
@@ -77,7 +77,7 @@ final class GetUnreadToolTests: XCTestCase {
         XCTAssertNil(summaryShown.filteredHidden)
 
         let messagesHiddenAny = try await tool.execute(
-            params: GetUnread.Parameters(since: "all", format: .messages, limit: 5)
+            params: GetUnread.Parameters(format: .messages, limit: 5)
         )
         let messagesHidden = try XCTUnwrap(messagesHiddenAny as? UnreadMessagesResponse)
         XCTAssertEqual(messagesHidden.messages.count, 1)
@@ -86,7 +86,7 @@ final class GetUnreadToolTests: XCTestCase {
         XCTAssertEqual(messagesHidden.filteredHidden, 2)
 
         let messagesShownAny = try await tool.execute(
-            params: GetUnread.Parameters(since: "all", format: .messages, limit: 5, includeFiltered: true)
+            params: GetUnread.Parameters(format: .messages, limit: 5, includeFiltered: true)
         )
         let messagesShown = try XCTUnwrap(messagesShownAny as? UnreadMessagesResponse)
         XCTAssertEqual(messagesShown.messages.count, 3)
