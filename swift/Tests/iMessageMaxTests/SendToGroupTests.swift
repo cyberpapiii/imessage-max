@@ -224,6 +224,22 @@ final class SendToGroupTests: XCTestCase {
         XCTAssertEqual(reply["actual_chat_id"] as? String, "chat40")
     }
 
+    /// "Not delivered" invites a resend, so a failure stands only when no
+    /// delivered copy follows it.
+    func testADeliveredCopyAfterAFailedOneConfirms() async throws {
+        let fixture = try makeFixture()
+        let failing = starter(fixture, error: 4)
+        let both = StubGroupStarter {
+            _ = try failing.write()
+            try fixture.insertMessage(rowId: 91, guid: "new-2", text: "hi", date: 9_001, isFromMe: true)
+            try fixture.joinChatMessage(chatId: 40, messageId: 91)
+            return .success(())
+        }
+        let reply = try await send([.string(sam), "Kim"], in: fixture, runner: StubScriptRunner(), starter: both, extra: startNew)
+        XCTAssertEqual(reply["status"] as? String, "confirmed")
+        XCTAssertEqual(reply["verified_message_guid"] as? String, "new-2")
+    }
+
     func testAnUndeliveredNewGroupNamesItsChat() async throws {
         let fixture = try makeFixture()
         let reply = try await send(
@@ -251,6 +267,8 @@ final class StubGroupStarter: GroupStarting, @unchecked Sendable {
     var started: [[String]] { calls.current }
 
     init(_ result: @escaping () throws -> Result<Void, SendFailure>) { self.result = result }
+
+    func write() throws -> Result<Void, SendFailure> { try result() }
 
     func start(handles: [String], text: String) async -> Result<Void, SendFailure> {
         calls.update { $0.append(handles) }

@@ -7,8 +7,10 @@ enum GroupStartProblem: Error, Equatable {
     case messagesInUse
     case messagesMinimized
     case draftInMessages
+    case severalWindows
     case noSpareDesktop
     case windowNotFound
+    case notAnswering
     case recipientsDiffer
     case notReachable([String])
     case textDiffers
@@ -27,10 +29,14 @@ enum GroupStartProblem: Error, Equatable {
             "The Messages window is minimized. Close it or hide Messages, then try again."
         case .draftInMessages:
             "Messages holds an unsent draft, and starting a group would replace it. Send or clear the draft, then try again."
+        case .severalWindows:
+            "Messages has more than one window open, and iMessage Max cannot tell which one a new group would replace. Close all but one, then try again."
         case .noSpareDesktop:
             "iMessage Max starts a group on a desktop that is not showing, and this Mac has only one. Add a desktop in Mission Control, then try again."
         case .windowNotFound:
             "Messages did not open a new message in time."
+        case .notAnswering:
+            "Messages did not answer in time."
         case .recipientsDiffer:
             "Messages did not show exactly the people asked for."
         case .notReachable(let handles):
@@ -132,7 +138,10 @@ struct GroupStart {
             throw error
         }
         window.pressReturn()
-        guard try wait(times.send, undisturbed: false, until: { window.body() != text }) else {
+        guard try wait(times.send, undisturbed: false, until: {
+            // An unreadable box says nothing about the message.
+            window.body().map { $0 != text } ?? false
+        }) else {
             window.clearBody()
             throw .notAcknowledged
         }

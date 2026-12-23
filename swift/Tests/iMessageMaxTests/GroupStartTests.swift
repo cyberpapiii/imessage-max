@@ -147,6 +147,13 @@ final class GroupStartTests: XCTestCase {
         XCTAssertEqual(window.steps.suffix(2), ["clear", "close"])
     }
 
+    func testABoxThatCannotBeReadAfterReturnIsNotASuccess() {
+        let window = FakeWindow()
+        window.takesReturn = false
+        window.before = { if $0 == "return" { window.draft = nil } }
+        XCTAssertEqual(run(window), .notAcknowledged)
+    }
+
     func testARecipientIsReadFromItsAddressAndNotItsName() {
         func read(_ description: String) -> DraftRecipient? { DraftRecipient(description: description, among: Self.people) }
         XCTAssertEqual(read("Lee, Sam, Jr., +15550000001")?.handle, Self.people[0])

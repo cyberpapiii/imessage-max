@@ -38,6 +38,9 @@ Tried live on 27.3 with unsent drafts, with no Messages window on screen in any 
 - An address Messages cannot reach: about 0.3 s after the link, its chip reads "<name>, <address>, Not registered". Anything after the address counts as unreachable, so the check does not depend on the language.
 - When a group with exactly these people exists, Messages opens it instead of a new message and shows no chips. The read-back then stops the send.
 - Messages open on screen: refused.
+- Messages open on a desktop that is not showing: used and left as it was. With a draft in it: refused, and the draft stays. `AXWindows` hides such a window until Messages is hidden, so hide first and look for a draft then.
+
+Two traps in the message box: an empty one answers `kAXErrorNoValue`, not an empty string, and after the link loads, the old box goes on answering that it is empty. Find the box again for every read.
 
 `SLSProcessAssignToSpace(pid, 0)` ends the assignment and leaves the windows where they are, so Messages is not tied to a desktop afterwards.
 

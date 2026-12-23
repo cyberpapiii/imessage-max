@@ -13,6 +13,8 @@ final class HiddenMessagesWindow: DraftWindow {
     private static let bodyIdentifier = "messageBodyField"
     /// A hung Messages must not hold the caller for AX's default 6 s a call.
     private static let answerTimeout: Float = 2
+    /// Reading the whole window takes milliseconds.
+    private static let walkLimit: Duration = .seconds(3)
 
     private let server: WindowServer
     private let pid: pid_t
@@ -25,12 +27,15 @@ final class HiddenMessagesWindow: DraftWindow {
     private var parked: UInt64?
     private var startedHidden = true
     private var hasKeyboard = false
+    /// The last walk through the window was cut short.
+    private var stalled = false
 
     init(server: WindowServer, pid: pid_t) {
         self.server = server
         self.pid = pid
         app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, Self.answerTimeout)
+        // Set on the app alone, it would not cover the windows inside it.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Self.answerTimeout)
     }
 
     // MARK: - Out of sight and back
@@ -38,13 +43,20 @@ final class HiddenMessagesWindow: DraftWindow {
     func open() throws(GroupStartProblem) {
         guard !server.isFrontmost(pid), !server.hasWindowOnScreen(pid) else { throw .messagesInUse }
         startedHidden = isHidden
-        findWindow()
-        if let window, read(window, kAXMinimizedAttribute) as? Bool == true { throw .messagesMinimized }
-        home = window.flatMap(server.windowNumber).flatMap(server.desktop(ofWindow:))
-        let desktops = server.desktops()
-        guard let desktop = desktops.spare(near: home) else { throw .noSpareDesktop }
-
+        // `AXWindows` leaves out a window on a desktop that is not showing,
+        // unless the app is hidden. That window may hold a draft.
         setHidden(true)
+        let desktop: UInt64
+        let desktops = server.desktops()
+        do throws(GroupStartProblem) {
+            guard waitUntil(2, { self.isHidden }) else { throw .notAnswering }
+            try findUsableWindow()
+            guard let spare = desktops.spare(near: home) else { throw .noSpareDesktop }
+            desktop = spare
+        } catch {
+            if !startedHidden { setHidden(false) }
+            throw error
+        }
         server.assign(pid, to: desktop)
         parked = desktop
         // Left where it was opened, it would later pull the user to a desktop
@@ -67,15 +79,15 @@ final class HiddenMessagesWindow: DraftWindow {
 
     func close() {
         guard parked != nil else { return }
-        if hasKeyboard, let number = window.flatMap(server.windowNumber) {
-            server.setKeyWindow(number, of: pid, false)
-        }
-        hasKeyboard = false
         defer { parked = nil }
-        // The user came to Messages meanwhile. Leave it where they see it.
+        // The user came to Messages meanwhile. Leave it, and the keyboard,
+        // where they have it.
         guard !server.isFrontmost(pid) else {
             server.assign(pid, to: 0)
             return
+        }
+        if hasKeyboard, let number = window.flatMap(server.windowNumber) {
+            server.setKeyWindow(number, of: pid, false)
         }
         // Moving it back before it is hidden would flash the window.
         setHidden(true)
@@ -128,7 +140,7 @@ final class HiddenMessagesWindow: DraftWindow {
         guard waitUntil(5, { self.hasParkedWindow }) else { throw .windowNotFound }
         setHidden(true)
         let found = waitUntil(2) {
-            self.findWindow()
+            self.window = self.windows().first { self.messageBox(in: $0) != nil }
             return self.window != nil
         }
         setHidden(false)
@@ -140,9 +152,20 @@ final class HiddenMessagesWindow: DraftWindow {
     }
 
     func body() -> String? {
-        if let bodyField, let text = read(bodyField, kAXValueAttribute) as? String { return text }
-        bodyField = descendants { string($0, kAXIdentifierAttribute) == Self.bodyIdentifier }.first
-        return bodyField.flatMap { read($0, kAXValueAttribute) as? String }
+        // Found again each time: the link replaces the box, and the old one
+        // goes on answering that it is empty.
+        bodyField = window.flatMap(messageBox(in:))
+        return bodyField.flatMap(text(in:))
+    }
+
+    /// An empty box has no value, which is not the same as no answer (nil).
+    private func text(in field: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(field, kAXValueAttribute as CFString, &value) {
+        case .success: return value as? String
+        case .noValue: return ""
+        default: return nil
+        }
     }
 
     func clearBody() {
@@ -187,12 +210,31 @@ final class HiddenMessagesWindow: DraftWindow {
         AXUIElementSetAttributeValue(app, kAXHiddenAttribute as CFString, hidden as CFBoolean)
     }
 
-    private func findWindow() {
-        let windows = read(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-        window = windows.first { candidate in
-            descendants(of: candidate) { string($0, kAXIdentifierAttribute) == Self.bodyIdentifier }.first != nil
-        } ?? windows.first
-        bodyField = nil
+    private func windows() -> [AXUIElement] { read(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
+
+    private func messageBox(in window: AXUIElement) -> AXUIElement? {
+        descendants(of: window) { string($0, kAXIdentifierAttribute) == Self.bodyIdentifier }.first
+    }
+
+    /// Messages is hidden, so every window it has is listed. The link loads
+    /// into one of them, so only one may hold a message box, an empty one.
+    private func findUsableWindow() throws(GroupStartProblem) {
+        let windows = windows()
+        var boxes: [(window: AXUIElement, field: AXUIElement)] = []
+        for window in windows {
+            if let field = messageBox(in: window) { boxes.append((window, field)) }
+            guard !stalled else { throw .notAnswering }
+        }
+        guard boxes.count <= 1 else { throw .severalWindows }
+        guard let window = boxes.first?.window ?? windows.first else { return }
+        if read(window, kAXMinimizedAttribute) as? Bool == true { throw .messagesMinimized }
+        if let field = boxes.first?.field {
+            guard let draft = text(in: field) else { throw .notAnswering }
+            guard draft.isEmpty else { throw .draftInMessages }
+        }
+        self.window = window
+        bodyField = boxes.first?.field
+        home = server.windowNumber(window).flatMap(server.desktop(ofWindow:))
     }
 
     private var hasParkedWindow: Bool {
@@ -216,12 +258,21 @@ final class HiddenMessagesWindow: DraftWindow {
     private func descendants(of root: AXUIElement, _ matches: (AXUIElement) -> Bool) -> [AXUIElement] {
         var found: [AXUIElement] = []
         var queue = [root]
-        var visited = 0
-        while !queue.isEmpty, visited < 5_000 {
-            let element = queue.removeFirst()
-            visited += 1
+        var next = 0
+        let deadline = ContinuousClock.now + Self.walkLimit
+        stalled = false
+        while next < queue.count, next < 5_000 {
+            let element = queue[next]
+            next += 1
             if matches(element) { found.append(element) }
-            queue += read(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            var children: CFTypeRef?
+            let answer = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
+            // Part of the window is not enough to judge the people or a draft.
+            if answer == .cannotComplete || ContinuousClock.now > deadline {
+                stalled = true
+                return []
+            }
+            queue += children as? [AXUIElement] ?? []
         }
         return found
     }

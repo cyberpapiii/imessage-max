@@ -80,8 +80,9 @@ struct SendVerifier: Sendable {
                 guard case .failedDelivery = result else { return (result, group.id) }
                 failure = (result, group.id)
             }
-            if let failure { return failure }
         }
+        // Only now: a row can recover, or a second one follow over SMS.
+        if let failure { return failure }
         // Messages may have sent it to fewer people, or one by one.
         for handle in handles {
             if let row = try candidateRows(.handle(handle), afterRowId: afterRowId).first(where: {
