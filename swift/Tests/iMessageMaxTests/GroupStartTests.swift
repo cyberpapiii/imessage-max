@@ -146,11 +146,47 @@ final class GroupStartTests: XCTestCase {
         let saved = PrivateMessages.savedFrame(CGRect(x: 1727, y: 1116, width: 852, height: 1000), mainHeight: 1117)
         XCTAssertTrue(saved.hasPrefix("1727 -999 852 1000 0 0 "), saved)
         XCTAssertTrue(saved.hasSuffix(" 1117 "), saved)
-        XCTAssertTrue(SavedPosition.isCorner("1727 -948 852 1000 0 0 1728 1084 "))
-        XCTAssertTrue(SavedPosition.isCorner("-851 -948 852 1000 0 0 1728 1084 "))
-        XCTAssertFalse(SavedPosition.isCorner("352 -63 852 1068 0 0 1728 1084 "))
-        XCTAssertFalse(SavedPosition.isCorner("1900 40 852 900 1728 0 1920 1080 "))
-        XCTAssertFalse(SavedPosition.isCorner("nonsense"))
+    }
+
+    /// Both copies of Messages save their window position in one setting.
+    func testTheUsersWindowPositionComesBack() throws {
+        final class Setting: @unchecked Sendable { var value: String?; var copyIsRunning = false }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let setting = Setting()
+        let file = folder.appendingPathComponent("position")
+        let saved = SavedPosition(
+            file: file, read: { setting.value }, write: { setting.value = $0 }, isCopyRunning: { setting.copyIsRunning })
+        let users = "352 -63 852 1068 0 0 1728 1084 "
+        let corner = "1727 -948 853 1000 0 0 1728 1084 "
+
+        // Another server's copy still runs, so its corner stays until it quits.
+        setting.value = users
+        saved.remember()
+        setting.value = corner
+        setting.copyIsRunning = true
+        saved.remember()
+        saved.putBack()
+        XCTAssertEqual(setting.value, corner)
+        setting.copyIsRunning = false
+        saved.putBack()
+        XCTAssertEqual(setting.value, users)
+        XCTAssertFalse(saved.needsPuttingBack)
+
+        // The user moved their own window meanwhile.
+        saved.remember()
+        setting.value = "10 10 900 900 0 0 1728 1084 "
+        saved.putBack()
+        XCTAssertEqual(setting.value, "10 10 900 900 0 0 1728 1084 ")
+
+        // There was none before, and macOS moved the copy out of the corner.
+        setting.value = nil
+        saved.remember()
+        setting.value = "875 0 853 1000 0 0 1728 1084 "
+        XCTAssertTrue(saved.needsPuttingBack)
+        saved.putBack()
+        XCTAssertNil(setting.value)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
     func testAProcessIsKnownByItsArguments() {

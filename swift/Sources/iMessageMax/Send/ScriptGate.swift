@@ -16,7 +16,8 @@ final class ScriptGate: Sendable {
     static let shared = ScriptGate(slots: 4, waitLimit: .seconds(60)) { script, arguments in
         // Messages may have quit while the script waited for its slot, and the
         // script would start it with its window.
-        if !MessagesLauncher.isRunning { _ = MessagesLauncher.ensureRunningHidden(reason: "a script") }
+        guard MessagesLauncher.isRunning || MessagesLauncher.ensureRunningHidden(reason: "a script")
+        else { return .failure(.messagesAppUnavailable) }
         return Osascript.run(script, arguments: arguments)
     }
 

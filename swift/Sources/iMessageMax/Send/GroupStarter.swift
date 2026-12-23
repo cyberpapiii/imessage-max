@@ -103,7 +103,7 @@ struct LiveGroupStarter: GroupStarting {
 
     /// For the start of the helper. Blocks its thread.
     static func quitLeftovers() {
-        guard !PrivateMessages.leftovers().isEmpty || SavedPosition.isInCorner else { return }
+        guard !PrivateMessages.leftovers().isEmpty || SavedPosition.shared.needsPuttingBack else { return }
         turn.wait()
         defer { turn.signal() }
         _ = ScriptGate.shared.withoutScripts { PrivateMessages.quitLeftovers() }

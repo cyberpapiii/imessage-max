@@ -51,7 +51,7 @@ On 27.3 the grant is not where older macOS keeps it. The system TCC database hol
 The first version drove the user's own Messages and refused when it was on screen or held a draft. `send` now starts a second copy every time and leaves the user's alone. Messages allows this (`NSWorkspace.OpenConfiguration.createsNewApplicationInstance`). With `hides` and `activates = false`, the copy starts with no window on screen, and the same steps work in it.
 
 - Launch it with its window in the corner of the screen: the argument `-NSWindow Frame CKMessagesSceneDelegate "<x y w h> <screen>"` overrides the saved position for that process. The user can come to the desktop in use, as happened in a test, and would then see a sliver of 1 by 52 points. Moving the window through `AXPosition` works too, but only about 0.1 s after it is unhidden, when Messages has put it where it last was.
-- The copy saves its corner over the user's own window position (the same key in `com.apple.MobileSMS`). Without a repair, the user's Messages would open in the corner next time. Read the key before the launch and write it back after the copy has quit.
+- The copy saves its corner over the user's own window position (the same key in `com.apple.MobileSMS`). Without a repair, the user's Messages would open in the corner next time. Keep the key's value in a file before the launch, which also outlasts a crash, and write it back once no copy runs. The copy's own width, 853, tells its position from the user's.
 - Use a fresh copy for each try. A window that is hidden and shown a second time is moved fully onto the screen.
 - After unhiding, check that the window server lists the window on the assigned desktop. That is the only proof that the assignment held.
 - Let the copy finish launching, then assign it, right before unhiding it. Assigned 46 ms after launch, the assignment was lost and the window came up on the user's desktop.
@@ -62,7 +62,7 @@ The first version drove the user's own Messages and refused when it was on scree
 - `NSRunningApplication.processIdentifier` can become -1, and a signal to -1 goes to every process the user has. Read the pid once.
 - macOS lists an app for up to 70 ms after it has gone.
 
-The built code made 7 unsent drafts in a row this way. One came right after a copy was left behind by a killed process, and one started over after a simulated visit by the user. No window of the copy was seen on any display. Sending from a second copy has not been tried.
+The built code made 5 unsent drafts in a row this way. One came right after a copy was left behind by a killed process, and one started over after a simulated visit by the user. No window of the copy was seen on any display. Sending from a second copy has not been tried.
 
 ## Not tried
 

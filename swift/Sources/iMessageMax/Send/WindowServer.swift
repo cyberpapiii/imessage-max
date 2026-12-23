@@ -44,7 +44,7 @@ struct WindowServer: @unchecked Sendable {
         static func corner(on display: CGRect, among all: [CGRect]) -> CGRect {
             // macOS keeps this much of Messages on the screen.
             let titleBar: CGFloat = 52
-            let size = CGSize(width: 852, height: min(display.height * 0.9, 1000).rounded())
+            let size = CGSize(width: SavedPosition.copyWidth, height: min(display.height * 0.9, 1000).rounded())
             let corners = [display.maxX - 1, display.minX - size.width + 1].map {
                 CGRect(origin: CGPoint(x: $0, y: display.maxY - titleBar), size: size)
             }
@@ -54,7 +54,7 @@ struct WindowServer: @unchecked Sendable {
             return spill(corners[0]) <= spill(corners[1]) ? corners[0] : corners[1]
         }
 
-        private static func activeDisplays() -> [CGDirectDisplayID] {
+        fileprivate static func activeDisplays() -> [CGDirectDisplayID] {
             var active = [CGDirectDisplayID](repeating: 0, count: 16)
             var count: UInt32 = 0
             CGGetActiveDisplayList(UInt32(active.count), &active, &count)
@@ -174,11 +174,15 @@ struct WindowServer: @unchecked Sendable {
         return CGRect(dictionaryRepresentation: bounds)
     }
 
-    func hasWindowOnScreen(_ pid: pid_t) -> Bool {
+    func showsMoreThanSliver(_ pid: pid_t) -> Bool {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        return windows.contains {
-            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
-                && ($0[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0
+        let displays = Desktops.activeDisplays().map(CGDisplayBounds)
+        return windows.contains { window in
+            guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
+                  let bounds = (window[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:))
+            else { return false }
+            return displays.contains { $0.intersection(bounds).width > 2 }
         }
     }
 }

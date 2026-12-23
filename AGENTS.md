@@ -254,7 +254,7 @@ The `send` tool is agent-native (plan 017):
   AppleScript runs beside it (`ScriptGate.withoutScripts`), because a script
   names Messages by bundle id and could reach the copy. The copy shares the
   user's settings and saves its corner as their window position, so
-  `SavedPosition` puts theirs back.
+  `SavedPosition` keeps theirs in a file until no copy runs, then puts it back.
   See `docs/solutions/architecture-patterns/starting-a-new-group-chat-in-the-background.md`.
 - File transfers keep the bounded Messages.app observation states
   (`pending_confirmation` while a transfer hasn't completed).

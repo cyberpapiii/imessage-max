@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import IMessageMaxContract
 import Synchronization
 
 /// A second copy of Messages, so that the user's own never changes. It starts
@@ -15,11 +16,6 @@ struct PrivateMessages {
     /// Read once: `NSRunningApplication` can answer -1 later, and a signal to
     /// -1 goes to every process the user has.
     let pid: pid_t
-    /// Where the user's Messages opens its window next. Unknown for a copy
-    /// left behind.
-    private var usersPosition: String?
-
-    init(pid: pid_t) { self.pid = pid }
 
     // MARK: - Telling copies apart
 
@@ -36,6 +32,8 @@ struct PrivateMessages {
         NSRunningApplication.runningApplications(withBundleIdentifier: MessagesLauncher.bundleID)
             .map(\.processIdentifier).filter { $0 > 0 }
     }
+
+    static var isAnyRunning: Bool { running().contains { owner(of: $0) != nil } }
 
     /// The server that started this copy, or nil for the user's own.
     private static func owner(of pid: pid_t) -> pid_t? {
@@ -66,7 +64,7 @@ struct PrivateMessages {
         running().filter { pid in
             guard let owner = owner(of: pid), owner == getpid() || kill(owner, 0) != 0 else { return false }
             guard let server = WindowServer.shared else { return true }
-            return !server.isFrontmost(pid) && !server.hasWindowOnScreen(pid)
+            return !server.isFrontmost(pid) && !server.showsMoreThanSliver(pid)
         }.map { PrivateMessages(pid: $0) }
     }
 
@@ -75,8 +73,8 @@ struct PrivateMessages {
             Log.warning("Closing a private copy of Messages left by an earlier run")
             copy.quit()
         }
-        // The Mac may have stopped before a copy could put it back.
-        SavedPosition.putBack(nil)
+        // That copy may be gone already.
+        SavedPosition.shared.putBack()
     }
 
     /// nil when no copy started in time. Its window opens at `frame`, which
@@ -93,7 +91,8 @@ struct PrivateMessages {
             marker, "\(getpid())", "-ApplePersistenceIgnoreState", "YES",
             "-\(SavedPosition.key)", "\"\(savedFrame(frame))\"",
         ]
-        let usersPosition = SavedPosition.current
+        SavedPosition.shared.remember()
+        defer { SavedPosition.shared.putBack() }
         let isLate = OneWaySwitch()
         let earlier = Set(running())
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { copy, error in
@@ -106,9 +105,7 @@ struct PrivateMessages {
         while ContinuousClock.now < deadline {
             if let pid = running().first(where: { !earlier.contains($0) && owner(of: $0) == getpid() }),
                NSRunningApplication(processIdentifier: pid)?.isFinishedLaunching == true {
-                var copy = PrivateMessages(pid: pid)
-                copy.usersPosition = usersPosition.flatMap { SavedPosition.isCorner($0) ? nil : $0 }
-                return copy
+                return PrivateMessages(pid: pid)
             }
             Thread.sleep(forTimeInterval: 0.05)
         }
@@ -130,9 +127,9 @@ struct PrivateMessages {
     /// Asks the copy to quit, and after `patience` seconds makes it. Returns
     /// once it is gone and macOS no longer lists it.
     func quit(patience: Double = quitTimeout) {
+        defer { SavedPosition.shared.putBack() }
         // Never the user's, whatever the pid stands for by now.
         guard pid > 0, Self.owner(of: pid) != nil else { return }
-        defer { SavedPosition.putBack(usersPosition) }
         NSRunningApplication(processIdentifier: pid)?.terminate()
         if waitUntilGone(patience) { return }
         guard Self.owner(of: pid) != nil else { return }
@@ -152,33 +149,69 @@ struct PrivateMessages {
     }
 }
 
-/// The window position both copies of Messages keep in one place. The private
-/// copy saves its corner there while it runs.
-enum SavedPosition {
+/// The window position both copies of Messages keep in one setting. The private
+/// copy saves its corner there while it runs, so the user's waits in a file,
+/// which also outlasts a crash.
+struct SavedPosition: Sendable {
     static let key = "NSWindow Frame CKMessagesSceneDelegate"
-    private static var app: CFString { MessagesLauncher.bundleID as CFString }
+    /// Tells the copy's window from the user's, wherever macOS moves it.
+    static let copyWidth: CGFloat = 853
 
-    static var current: String? {
-        CFPreferencesAppSynchronize(app)
-        return CFPreferencesCopyAppValue(key as CFString, app) as? String
-    }
+    static let shared = SavedPosition(
+        file: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(ServiceDefaults.tokenPath)
+            .deletingLastPathComponent().appendingPathComponent(ServiceDefaults.windowPositionFileName),
+        read: {
+            let app = MessagesLauncher.bundleID as CFString
+            CFPreferencesAppSynchronize(app)
+            return CFPreferencesCopyAppValue(key as CFString, app) as? String
+        },
+        write: {
+            let app = MessagesLauncher.bundleID as CFString
+            CFPreferencesSetAppValue(key as CFString, $0 as CFString?, app)
+            CFPreferencesAppSynchronize(app)
+        },
+        isCopyRunning: { PrivateMessages.isAnyRunning })
 
-    /// Leaves a position alone that the user's Messages has saved meanwhile.
+    let file: URL
+    let read: @Sendable () -> String?
     /// With nil, Messages picks a position itself.
-    static func putBack(_ position: String?) {
-        guard isInCorner else { return }
-        CFPreferencesSetAppValue(key as CFString, position as CFString?, app)
-        CFPreferencesAppSynchronize(app)
+    let write: @Sendable (String?) -> Void
+    let isCopyRunning: @Sendable () -> Bool
+
+    /// Call before a copy starts.
+    func remember() {
+        let current = read()
+        // Then the file has the user's, from a copy that crashed or belongs to
+        // another server.
+        if let current, Self.isTheCopys(current) { return }
+        do {
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            try Data((current ?? "").utf8).write(to: file, options: .atomic)
+        } catch {
+            Log.warning("Cannot keep the position of the Messages window: \(error.localizedDescription)")
+        }
     }
 
-    static var isInCorner: Bool { current.map(isCorner) ?? false }
+    /// Does nothing while any copy runs: the last one to quit does it. A
+    /// position that the user's Messages saved last stays.
+    func putBack() {
+        guard needsPuttingBack, !isCopyRunning() else { return }
+        if let current = read(), Self.isTheCopys(current) {
+            let kept = (try? Data(contentsOf: file)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+            write(kept.isEmpty ? nil : kept)
+        }
+        try? FileManager.default.removeItem(at: file)
+    }
 
-    /// Only a sliver of the window is on its screen.
-    static func isCorner(_ position: String) -> Bool {
-        let numbers = position.split(separator: " ").prefix(8).compactMap { Double($0) }
-        guard numbers.count == 8 else { return false }
-        let (x, width, screenX, screenWidth) = (numbers[0], numbers[2], numbers[4], numbers[6])
-        return x >= screenX + screenWidth - 2 || x + width <= screenX + 2
+    var needsPuttingBack: Bool {
+        FileManager.default.fileExists(atPath: file.path) || read().map(Self.isTheCopys) ?? false
+    }
+
+    static func isTheCopys(_ position: String) -> Bool {
+        let numbers = position.split(separator: " ").compactMap { Double($0) }
+        return numbers.count >= 4 && numbers[2] == Double(copyWidth)
     }
 }
 
