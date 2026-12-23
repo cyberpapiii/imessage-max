@@ -107,7 +107,7 @@ struct GeneralPage: View {
       Section {
         Toggle(
           isOn: Binding(
-            get: { model.loginStatus == .enabled || model.loginStatus == .requiresApproval },
+            get: { model.opensAtLogin },
             set: { model.setLaunchAtLogin($0) })
         ) {
           Text("Open at login")
@@ -147,8 +147,8 @@ struct GeneralPage: View {
         ProgressView().controlSize(.small)
         Text(busy.title).foregroundStyle(.secondary)
       }
-    } else if state.primary != nil {
-      Button(state.primaryTitle, action: model.runPrimary)
+    } else if let primary = state.primary {
+      Button(primary.title, action: model.runPrimary)
         .buttonStyle(.borderedProminent)
         .disabled(!state.primaryEnabled)
     } else if model.service?.isRunning == true {
@@ -203,8 +203,8 @@ struct PermissionsPage: View {
           } description: {
             Text(state.subtitle)
           } actions: {
-            if state.primary != nil {
-              Button(state.primaryTitle, action: model.runPrimary)
+            if let primary = state.primary {
+              Button(primary.title, action: model.runPrimary)
                 .buttonStyle(.borderedProminent).disabled(!state.primaryEnabled)
             }
           }
@@ -417,7 +417,8 @@ struct ConnectionsPage: View {
           ContentUnavailableView {
             Label("No Assistants Found", systemImage: "sparkle.magnifyingglass")
           } description: {
-            Text("iMessage Max looks for Claude, Claude Code, Codex, Cursor and Plug.")
+            Text(
+              "iMessage Max looks for \(Client.all.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))).")
           } actions: {
             Button("Look Again") { Task { await model.refreshClients() } }
           }

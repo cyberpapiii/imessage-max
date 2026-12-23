@@ -221,7 +221,19 @@ struct PanelState: Equatable {
     case disconnected
   }
 
-  enum Primary { case start, restart, migrate, move, recheck }
+  enum Primary {
+    case start, restart, migrate, move, recheck
+
+    var title: String {
+      switch self {
+      case .start: "Start iMessage Max"
+      case .restart: "Restart iMessage Max"
+      case .migrate: "Replace Older Helper"
+      case .move: "Move to Applications"
+      case .recheck: "Check Again"
+      }
+    }
+  }
 
   let phase: Phase
   let permissions: Permissions?
@@ -349,16 +361,6 @@ struct PanelState: Equatable {
     case .keyMismatch: .restart
     case .checking, .disconnected, .failing, .portInUse: .recheck
     case .notSetUp, .blocked, .setup, .ready: nil
-    }
-  }
-
-  var primaryTitle: String {
-    switch phase {
-    case .misplaced: "Move to Applications"
-    case .olderInstall: "Replace Older Helper"
-    case .stopped: "Start iMessage Max"
-    case .keyMismatch: "Restart iMessage Max"
-    default: "Check Again"
     }
   }
 

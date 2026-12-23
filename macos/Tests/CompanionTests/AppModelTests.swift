@@ -10,7 +10,7 @@ import Testing
 /// A macOS whose SMAppService calls and helper permission requests never
 /// answer, as when a prompt is left open or the service manager stalls.
 private actor StuckSystem: ServiceSystem {
-  let running: Bool
+  private(set) var running: Bool
   private var parked: [CheckedContinuation<Void, Never>] = []
 
   init(running: Bool) { self.running = running }
@@ -36,6 +36,8 @@ private actor StuckSystem: ServiceSystem {
     throw CoreError.invalidResponse
   }
   func pause() async {}
+
+  func helperComesUp() { running = true }
 
   func release() {
     parked.forEach { $0.resume() }
@@ -129,6 +131,64 @@ private func model(
     #expect(model.busy == nil)
     #expect(model.problem == CoreError.timeout.localizedDescription)
     #expect(model.service == .notRegistered)
+    await system.release()
+  }
+
+  @MainActor @Test func aFailedSettingStaysOnScreenUntilTheSettingChanges() async throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let folder = home.appendingPathComponent(ServiceDefaults.tokenPath).deletingLastPathComponent()
+    func setMode(_ mode: Int) throws {
+      try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+    }
+    let model = try model(StuckSystem(running: false), home: home)
+    try setMode(0o500)
+    model.setKeepAwake(true)
+    let failure = try #require(model.problem)
+    await model.refresh()
+    #expect(model.problem == failure, "a check says nothing about the setting that failed")
+
+    try setMode(0o700)
+    try Data().write(to: folder.appendingPathComponent(ServiceDefaults.keepAwakeFileName))
+    await model.refresh()
+    #expect(model.keepAwake == true)
+    #expect(model.problem == nil)
+  }
+
+  @MainActor @Test func theNextActionClearsTheLastFailure() async throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let folder = home.appendingPathComponent(ServiceDefaults.tokenPath).deletingLastPathComponent()
+    let model = try model(StuckSystem(running: false), home: home)
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+    model.setKeepAwake(true)
+    #expect(model.problem != nil)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    model.setKeepRunning(false)
+    #expect(model.problem == nil)
+  }
+
+  @MainActor @Test func aFailedStartClearsOnceTheHelperRuns() async throws {
+    let system = StuckSystem(running: false)
+    let model = try model(system)
+    model.perform(.start)
+    await model.prepareToQuit()
+    await model.refresh()
+    #expect(model.problem == CoreError.timeout.localizedDescription)
+    await system.helperComesUp()
+    await model.refresh()
+    #expect(model.problem == nil)
+    await system.release()
+  }
+
+  @MainActor @Test func aFailedRestartStaysWhileTheOldHelperRuns() async throws {
+    let system = StuckSystem(running: true)
+    let model = try model(system)
+    await model.refresh()
+    model.perform(.restart)
+    await model.prepareToQuit()
+    await model.refresh()
+    #expect(model.problem == CoreError.timeout.localizedDescription)
     await system.release()
   }
 
