@@ -2,23 +2,6 @@ import XCTest
 @testable import iMessageMax
 
 final class AppleScriptRunnerValidationTests: XCTestCase {
-    private var createdPaths: [URL] = []
-
-    override func tearDown() {
-        for url in createdPaths {
-            try? FileManager.default.removeItem(at: url)
-        }
-        createdPaths.removeAll()
-        super.tearDown()
-    }
-
-    private func makeStager() -> OutgoingFileStager {
-        let root = URL(fileURLWithPath: SecurePath.absoluteLexicalPath(FileManager.default.temporaryDirectory.path)!)
-            .appendingPathComponent("xctest-imessage-max-staging-\(UUID().uuidString)", isDirectory: true)
-        createdPaths.append(root)
-        return OutgoingFileStager(root: root)
-    }
-
     private func stage(_ path: String, with stager: OutgoingFileStager) throws -> OutgoingFileStager.StagedFile {
         let source = try stager.openSource(path)
         defer { source.close() }
@@ -45,8 +28,8 @@ final class AppleScriptRunnerValidationTests: XCTestCase {
         }
     }
 
-    func testSendFileToParticipantRejectsMissingFileBeforeAutomation() {
-        let result = LiveScriptRunner(access: makeTestMessagesAccess(), stager: makeStager()).sendBlocking(
+    func testSendFileToParticipantRejectsMissingFileBeforeAutomation() throws {
+        let result = LiveScriptRunner(access: makeTestMessagesAccess(), stager: try makeStager()).sendBlocking(
             .file(path: "/definitely/missing/file.png"),
             to: .participant(handle: "+19175551234")
         )
@@ -63,13 +46,14 @@ final class AppleScriptRunnerValidationTests: XCTestCase {
         }
     }
 
-    /// Verbatim stderr from a real failed send: a chat-route send to an
-    /// `any;-;` service chat. AppleScript spells "can’t" with the typographic
+    /// stderr from a real failed send: a chat-route send to an `any;-;`
+    /// service chat. AppleScript spells "can’t" with the typographic
     /// apostrophe; it must still classify as `.chatNotFound` rather than
-    /// reach the client as raw stderr.
+    /// reach the client as raw stderr. The error number is left out, because
+    /// a known number decides before the text is read.
     func testCurlyApostropheStderrClassifiesAsMissingTarget() {
         let stderr = "186:202: execution error: messages got an error: "
-            + "can\u{2019}t get chat id \"any;-;+15555550123\". (-1728)"
+            + "can\u{2019}t get chat id \"any;-;+15555550123\"."
 
         let error = SendScript.classifyStderr(
             stderr,
@@ -102,7 +86,7 @@ final class AppleScriptRunnerValidationTests: XCTestCase {
 
     func testCurlyApostropheFileNotFoundStderrReportsFilenameOnly() {
         let error = SendScript.classifyStderr(
-            "execution error: the file photo.png wasn\u{2019}t found. (-43)",
+            "execution error: the file photo.png wasn\u{2019}t found.",
             sentFileName: "photo.png",
             missingTargetError: .chatNotFound("chat1")
         )
@@ -163,7 +147,7 @@ final class AppleScriptRunnerValidationTests: XCTestCase {
         try "hello".write(to: sourceURL, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: sourceURL) }
 
-        let stager = makeStager()
+        let stager = try makeStager()
         let prepared = try stage(sourceURL.path, with: stager)
 
         XCTAssertNotEqual(prepared.fileURL.path, sourceURL.path)
@@ -180,7 +164,7 @@ final class AppleScriptRunnerValidationTests: XCTestCase {
         try "hello".write(to: sourceURL, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: sourceURL) }
 
-        let stager = makeStager()
+        let stager = try makeStager()
         let prepared = try stage(sourceURL.path, with: stager)
 
         let stagedDirectory = prepared.fileURL.deletingLastPathComponent()

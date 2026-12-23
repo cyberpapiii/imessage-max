@@ -23,7 +23,7 @@ final class AppleScriptStagingTests: XCTestCase {
 
         let forged = OutgoingFileStager.StagedFile(fileURL: outsideFile, trackingName: "precious.txt")
 
-        makeStager().remove(forged)
+        try makeStager().remove(forged)
 
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: outsideDirectory.path),
@@ -36,7 +36,7 @@ final class AppleScriptStagingTests: XCTestCase {
     }
 
     func testSweepRemovesDirectoriesOlderThanCutoff() throws {
-        let stager = makeStager()
+        let stager = try makeStager()
         let testDir = stager.root.appendingPathComponent(
             "xctest-\(UUID().uuidString)",
             isDirectory: true
@@ -95,11 +95,17 @@ final class AppleScriptStagingTests: XCTestCase {
         }
         return false
     }
+}
 
-    private func makeStager() -> OutgoingFileStager {
-        let root = FileManager.default.temporaryDirectory
+extension XCTestCase {
+    /// A stager with a root of its own in the temporary folder, removed
+    /// after the test.
+    func makeStager() throws -> OutgoingFileStager {
+        // The stager refuses a root behind a symlink, and /var is one.
+        let tmp = try XCTUnwrap(SecurePath.absoluteLexicalPath(FileManager.default.temporaryDirectory.path))
+        let root = URL(fileURLWithPath: tmp, isDirectory: true)
             .appendingPathComponent("xctest-imessage-max-staging-\(UUID().uuidString)", isDirectory: true)
-        createdPaths.append(root)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         return OutgoingFileStager(root: root)
     }
 }
