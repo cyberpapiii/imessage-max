@@ -362,6 +362,39 @@ final class MessagesAccessTests: XCTestCase {
         XCTAssertEqual(AutomationMemory(folder: folder).answer, .authorized)
     }
 
+    /// macOS has not asked yet, so there is no switch in System Settings to
+    /// turn on.
+    func testASendNeverAskedAboutGetsTheFixDiagnoseGives() async throws {
+        for answer in [PermissionStatus.notDetermined, .denied] {
+            let fake = FakeMessages(running: true, answer: answer)
+            let access = fake.access(memory: AutomationMemory(folder: folder))
+            let result = LiveScriptRunner(
+                access: access, runScript: fake.script(output: "")
+            ).sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+            guard case .failure(let failure) = result else { return XCTFail("expected a stop, got \(result)") }
+
+            let diagnosed = try await DiagnoseTool.execute(
+                resolver: ContactResolver(seedCache: [:]),
+                dbProbe: { (true, .accessible) },
+                automationProbe: { access.automationStatus() })
+            let fix = try XCTUnwrap(diagnosed.capabilities[CapabilityKey.permAutomation.rawValue]?.fix)
+            XCTAssertTrue(
+                failure.error.localizedDescription.contains(fix), "\(answer): \(failure.error.localizedDescription)")
+        }
+    }
+
+    /// -1744 means macOS would have to ask, which is not a refusal.
+    func testAScriptThatNeedsConsentIsNotRememberedAsDenied() {
+        let memory = AutomationMemory(folder: folder)
+        memory.remember(.authorized)
+        let fake = FakeMessages(running: true, answer: .authorized)
+        _ = LiveScriptRunner(
+            access: fake.access(memory: memory),
+            runScript: fake.script(output: Self.resultLine("failure", "not_started", "-1744", "Consent needed."))
+        ).sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+        XCTAssertEqual(AutomationMemory(folder: folder).answer, .notDetermined)
+    }
+
     // MARK: Diagnose
 
     func testDiagnoseWithMessagesClosedReportsRememberedAccess() async throws {

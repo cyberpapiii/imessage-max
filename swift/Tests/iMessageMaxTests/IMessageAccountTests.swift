@@ -269,11 +269,11 @@ final class IMessageAccountTests: XCTestCase {
             let account = try XCTUnwrap(result[.imessageAccount])
             XCTAssertEqual(account.state, .degraded, status.rawValue)
             XCTAssertEqual(account.detail, status.rawValue)
-            XCTAssertEqual(account.fix, DiagnoseTool.iMessageSignInFix)
+            XCTAssertEqual(account.fix, SetupFix.iMessageSignIn)
             XCTAssertNotNil(account.note)
             for key in sendKeys {
                 XCTAssertEqual(result[key]?.state, .degraded, "\(status) \(key)")
-                XCTAssertEqual(result[key]?.fix, DiagnoseTool.iMessageSignInFix)
+                XCTAssertEqual(result[key]?.fix, SetupFix.iMessageSignIn)
                 XCTAssertEqual(result[key]?.detail, "imessage_account")
             }
             XCTAssertEqual(result[.permAutomation]?.state, .supported, "the grant itself is fine")
@@ -331,7 +331,7 @@ final class IMessageAccountTests: XCTestCase {
         XCTAssertTrue(failure.disposition.retrySafe)
         let text = try XCTUnwrap(failure.error.errorDescription)
         XCTAssertTrue(text.hasPrefix("Nothing was sent"), text)
-        XCTAssertTrue(text.contains(DiagnoseTool.iMessageSignInFix))
+        XCTAssertTrue(text.contains(SetupFix.iMessageSignIn))
 
         let response = SendResponse.error(ClientErrorMessages.sanitized(failure.error), disposition: failure.disposition)
         XCTAssertEqual(response.status, .failed)
@@ -360,7 +360,7 @@ final class IMessageAccountTests: XCTestCase {
 
         let uncertain = await tool.explainingAccount(.uncertain(deliveredTo: ["+15555550100"], chat: nil))
         XCTAssertTrue(uncertain.message?.contains("signed_out") == true, uncertain.message ?? "")
-        XCTAssertTrue(uncertain.message?.contains(DiagnoseTool.iMessageSignInFix) == true)
+        XCTAssertTrue(uncertain.message?.contains(SetupFix.iMessageSignIn) == true)
 
         let failed = await tool.explainingAccount(.failedDelivery(guid: "g", errorCode: 22, deliveredTo: [], chat: nil))
         XCTAssertTrue(failed.message?.contains("signed_out") == true)

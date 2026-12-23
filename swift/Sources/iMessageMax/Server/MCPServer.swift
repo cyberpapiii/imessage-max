@@ -14,7 +14,7 @@ enum ServerStartup {
         if !dbOk {
             Log.info("Database: \(dbStatus)")
             if dbStatus == .permissionDenied {
-                Log.info(DiagnoseTool.fullDiskAccessFix())
+                Log.info(SetupFix.fullDiskAccess())
             }
         }
 

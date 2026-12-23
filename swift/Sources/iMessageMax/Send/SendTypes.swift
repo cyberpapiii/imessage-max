@@ -1,4 +1,5 @@
 import Foundation
+import IMessageMaxContract
 
 enum SendPayload: Sendable, Equatable {
     case text(String)
@@ -94,7 +95,8 @@ enum SendTarget: Sendable, Equatable {
 }
 
 enum SendError: LocalizedError {
-    case automationPermissionRequired
+    /// What macOS said about Automation for Messages: denied, or never asked.
+    case automationPermissionRequired(PermissionStatus)
     case messagesAppUnavailable
     /// Messages has no account the send could go through: no iMessage
     /// account is turned on, and no SMS account fits.
@@ -111,16 +113,16 @@ enum SendError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .automationPermissionRequired:
+        case .automationPermissionRequired(let status):
             return "iMessage Max needs Automation permission for Messages.app. "
-                + DiagnoseTool.automationFix(holder: .current)
+                + (SetupFix.automation(status, holder: .current) ?? "Run diagnose for the fix.")
         case .messagesAppUnavailable:
             // No "try again": after the send began, this error does not say
             // whether the message went out. retry_safe does.
             return "Messages.app is not responding."
         case .noSendingAccount:
             return "Nothing was sent: no iMessage account is turned on in Messages on this Mac. "
-                + DiagnoseTool.iMessageSignInFix
+                + SetupFix.iMessageSignIn
         case .recipientNotFound(let recipient):
             return "Could not find recipient '\(recipient)' in Messages.app."
         case .chatNotFound(let guid):

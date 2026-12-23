@@ -145,11 +145,11 @@ struct SendTool: Sendable {
     func explainingAccount(_ response: SendResponse) async -> SendResponse {
         guard [.uncertain, .failedDelivery].contains(response.status),
               let status = await accountStatus(),
-              [.signedOut, .disabled, .noAccount, .connecting].contains(status)
+              status.blocksSending || status == .connecting
         else { return response }
         return response.adding(
             note: "Messages reports its iMessage account as \(status.rawValue), which may be why. "
-                + (DiagnoseTool.accountCapability(status).fix ?? "Run diagnose again in a minute."))
+                + (status.capability.fix ?? "Run diagnose again in a minute."))
     }
 
     private func send(

@@ -145,8 +145,10 @@ enum SendScript {
     /// AppleScript error numbers. The message text is localized (and differs
     /// even between en_US and en_GB), so the number decides wherever it is known.
     enum ErrorNumber {
-        /// errAEEventNotPermitted, errAEEventWouldRequireUserConsent
-        static let permission: Set<Int> = [-1743, -1744]
+        /// errAEEventNotPermitted
+        static let denied = -1743
+        /// errAEEventWouldRequireUserConsent
+        static let notDetermined = -1744
         /// errAENoSuchObject ("Can't get …"), errAECoercionFail
         static let missingTarget: Set<Int> = [-1728, -1700]
         /// procNotFound, connectionInvalid
@@ -175,8 +177,10 @@ enum SendScript {
         switch errorNumber ?? trailingErrorNumber(rawStderr) {
         case ErrorNumber.noSendingAccount?:
             return .noSendingAccount
-        case let number? where ErrorNumber.permission.contains(number):
-            return .automationPermissionRequired
+        case ErrorNumber.denied?:
+            return .automationPermissionRequired(.denied)
+        case ErrorNumber.notDetermined?:
+            return .automationPermissionRequired(.notDetermined)
         case let number? where ErrorNumber.unavailable.contains(number):
             return .messagesAppUnavailable
         case let number? where ErrorNumber.fileNotFound.contains(number):
@@ -193,7 +197,7 @@ enum SendScript {
             stderr.contains("not authorized") ||
             stderr.contains("assistive access")
         {
-            return .automationPermissionRequired
+            return .automationPermissionRequired(.denied)
         }
 
         if stderr.contains("connection is invalid") ||

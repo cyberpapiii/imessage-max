@@ -98,7 +98,7 @@ final class MessagesAccess: Sendable {
         switch answer.status {
         case .denied, .notDetermined:
             Log.warning("Send not started: Automation for Messages is \(answer.status.rawValue)")
-            return .automationPermissionRequired
+            return .automationPermissionRequired(answer.status)
         case .messagesNotResponding:
             Log.warning("Send not started: Messages did not answer the Automation check")
             return .messagesAppUnavailable
@@ -107,14 +107,13 @@ final class MessagesAccess: Sendable {
         }
     }
 
-    /// A script Messages ran proves access, and one refused with
-    /// errAEEventNotPermitted (-1743) proves the opposite.
+    /// A script Messages ran proves access, and a refused one says why.
     func noteScriptOutcome(_ result: Result<Void, SendFailure>) {
         switch result {
         case .success:
             memory.remember(.authorized)
         case .failure(let failure):
-            if case .automationPermissionRequired = failure.error { memory.remember(.denied) }
+            if case .automationPermissionRequired(let status) = failure.error { memory.remember(status) }
         }
     }
 
