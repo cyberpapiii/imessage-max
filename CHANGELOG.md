@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 2.3.0
+
+Assistants can send to a group by naming its people, and start a new group chat without anything appearing on your screen.
 
 - `send` takes `participants`, the people in an existing group chat, and sends to the group that holds exactly them. When several groups have the same people, or a name fits several contacts, it sends nothing and lists the choices, each group with its name, people and last message.
-- `send` can start a new group chat. Pass `participants` with `start_new_group: true` and a text. iMessage Max fills in the message in a second, hidden copy of Messages and then quits it, so nothing appears on screen, focus stays put and your own Messages does not change. The copy's icon is in the Dock for a few seconds. It presses Return only after Messages shows exactly those people and that text, then checks chat.db. It needs the new, optional Accessibility permission, and a Mac with at least two desktops. `diagnose` reports `start_group` and `perm_accessibility`.
+- `send` can start a new group chat. Pass `participants` with `start_new_group: true` and a text. iMessage Max fills in the message in a second, hidden copy of Messages and then quits it, so nothing appears on screen, focus stays put and your own Messages does not change. The copy's icon is in the Dock for a few seconds. It presses Return only after Messages shows exactly those people and that text, then checks chat.db. It needs the new, optional Accessibility permission, and a Mac with at least two desktops. `diagnose` reports `start_group` and `perm_accessibility`. This relies on macOS internals and was tried on macOS 27.3 with one display. When a step does not check out, it sends nothing and says why.
 - Reads no longer stall for seconds while the Mac is busy. The helper ran at the default priority for background daemons, so a chat list could wait 10 s or more for a turn on the processor. It now runs at interactive priority (`ProcessType`).
 - Two `diagnose` calls at the same moment no longer crash the helper. macOS's sleep-settings call is not safe to run twice at once, so the helper now runs it one at a time. launchd restarted the helper after such a crash, but any call in progress failed.
 
