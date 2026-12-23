@@ -81,7 +81,7 @@ The bridge (`Server/StdioBridge.swift`) outlives helper restarts, so an update, 
 - reconnects with backoff (100 ms doubling to 500 ms), on its own threads, with no Swift task sleep. For a legacy session it replays the client's last successful `initialize` under a bridge-owned id (`imessage-max-bridge-replay-<n>`), drops the reply, sends the client's `notifications/initialized`, and then the queue. Modern-era (2026-07-28) messages are stateless and need no replay. A helper that accepts but never answers the replay is cut off when the grace runs out.
 - gives up after 15 s, answers the queue with the reason, and exits 75. When this user has no desktop login (the State:/Users/ConsoleUser session list in SystemConfiguration), the reason says so: the helper runs only inside a desktop login, so SSH alone cannot start it. Never reaching a helper at start still exits 69.
 
-When the client closes stdin, the bridge closes its side of the socket and the helper still answers the tool calls it has received, on either era, before it closes too. Calls still running after 60 s (`DualEraStdio.endOfInputBound`) are cancelled first. `--direct` does the same.
+When the client closes stdin, the bridge closes its side of the socket and the helper still answers every request it has received, on either era, before it closes too. Calls still running after 60 s (`DualEraStdio.endOfInputBound`) are cancelled first. `--direct` does the same.
 
 The bridge parses JSON-RPC only to track replies and the handshake. `StdioBridgeReconnectTests` drives each step against a fake helper, and `BridgeRestartTests` SIGKILLs and restarts a real scratch helper under a real bridge process.
 

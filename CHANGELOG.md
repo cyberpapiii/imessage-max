@@ -18,14 +18,16 @@
 - `get_attachment` returns what a voice message or other audio says. For a voice message it returns the transcript Messages already stored in the message (`transcript_source: "messages"`). Other audio is transcribed on the Mac with `SpeechTranscriber` on macOS 26 or later (`transcript_source: "on_device"`, with `locale`). Neither needs a new permission: the on-device path does not use the Speech Recognition grant. The metadata gives `duration_s`, and `transcript_unavailable` with the reason when there is no transcript. On-device transcription stops after 45 s and says so, so a stuck transcription never holds the call or an update. Before, audio returned `unsupported_type`.
 - `get_messages` with `contains` or `unanswered`, and `find_chat` with `contains_recent`, read on past rows that do not match, for up to 3 seconds. Before, they checked one batch and could miss an older match. `find_chat` reports a true `more`, and `partial` with `searched_to` when time ran out. It returns `filtered_hidden_incomplete` when it could not finish counting hidden chats.
 - An unknown `sort`, `format`, `has` or `type` is a `validation_error`, and a cursor the tool did not make is `invalid_cursor`. Before, the filter was dropped or the first page came back again. `get_messages` also takes `has: "videos"`.
-- A page that ends on a message with no date still returns a cursor.
+- Paging newest first reaches messages with no date, which come last.
+- A page that holds every match says `more: false` in `search` and `get_messages`. Before, a full page always said `more: true`.
 - `list_attachments` with `sort: "largest_first"` says `more: true` when `limit` cut it off, and refuses a cursor, which it used to ignore.
 - `from_person` with a name, number or email returns only what that person sent, as documented. Before, `search`, `get_messages` and `list_attachments` could include your own messages to them.
 - `has: "link"` also finds a URL in a message whose text Messages keeps only in its rich-text body.
 - `get_messages` with `session` spends its 10 images on that session only.
+- `filtered_hidden` in `search` no longer counts a chat whose only match was unsent.
 - `filtered_hidden` in `list_chats` counts only the chats the page's own filters would list.
 - Search excerpts are cut around the word that matched, also for fuzzy and multi-word queries.
-- `get_messages_since` marks late-synced history the same with and without a chat or sender filter.
+- `get_messages_since` marks late-synced history the same with and without a chat or sender filter, and through a sync of any length. Before, old messages past the first 64 of a run could pass as new, also in notifications.
 - An unsent last message previews as `[Unsent]`. `get_changes` calls a message that kept some text edited, not unsent.
 - Names with a hyphen, emails in any case, national numbers of 9 digits and numbers with an extension now resolve the same way in every tool. Text that holds two numbers is refused.
 - `send` tells a Mac that was never asked about Automation how to be asked, instead of naming a switch that does not exist yet.
@@ -33,6 +35,9 @@
 ### Server
 
 - Updated to Swift MCP SDK 1.0.0. Session-based and stateless clients can still share the same helper. CI checks the 2025-11-25 and 2026-07-28 protocols against separate baselines.
+- Every request sent before a stdio client closes stdin is answered. Before, `echo '<request>' | imessage-max` got no reply to anything but a tool call.
+- On stdio, a stateless request that reuses the id of a running one is refused, and a cancelled one gets no reply, as the protocol asks.
+- A send starts Messages hidden again if it quit just before the message goes out, so its window never shows.
 - A call that is running when a stdio client closes stdin finishes and is answered on both protocol eras, within 60 s. Calls over the socket get the same 15 s to finish as HTTP calls when the helper stops.
 - A client that disconnects while its event stream opens no longer keeps its session.
 - Every `tools/call` logs one line, malformed ones included (`outcome=invalid_params`).
