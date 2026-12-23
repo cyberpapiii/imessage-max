@@ -1,5 +1,13 @@
 import Foundation
 
+enum Seconds {
+    static let minute: Double = 60
+    static let hour: Double = 3600
+    static let day: Double = 86_400
+    static let week: Double = 604_800
+    static let month: Double = 30 * day
+}
+
 enum TimeUtils {
     private static let monthDayFormatter: DateFormatter = {
         let f = DateFormatter()

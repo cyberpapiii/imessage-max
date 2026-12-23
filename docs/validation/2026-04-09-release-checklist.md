@@ -30,12 +30,13 @@ Confirm a fresh HTTP session works against the running service:
 Expected:
 - initialize succeeds
 - the session id is present
-- `tools/list` returns 14 tools
+- `tools/list` returns every tool that `README.md` describes
 
 Recommended quick check:
 
 ```bash
-curl -X POST http://127.0.0.1:8080 \
+printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/Library/Application\ Support/iMessage\ Max/token)" |
+curl -K - -X POST http://127.0.0.1:47821 \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"release-check","version":"1.0"}}}'
@@ -44,7 +45,8 @@ curl -X POST http://127.0.0.1:8080 \
 Then reuse the returned session id for:
 
 ```bash
-curl -X POST http://127.0.0.1:8080 \
+printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/Library/Application\ Support/iMessage\ Max/token)" |
+curl -K - -X POST http://127.0.0.1:47821 \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -H "Mcp-Session-Id: <session-id>" \
@@ -110,18 +112,18 @@ Minimum release-level send checks:
 
 Go deeper on send only if these checks turn something up.
 
-## 7. Docs and tool-count check
+## 7. Docs check
 
 Before shipping, confirm the public docs still match the running server:
 
-- tool count is 13 everywhere
+- `README.md` describes every tool that `tools/list` returns
 - no references to the retired Python implementation as if it were active
 - usage examples still match current argument names and behavior
 
 Quick search:
 
 ```bash
-rg -n "1[012] tools|MCP Router|(four|five) version sites|contacts_authorized|Formula" README.md swift/README.md AGENTS.md mcpb docs/RELEASING.md
+rg -n "[0-9]+ tools|MCP Router|(four|five) version sites|contacts_authorized|Formula" README.md swift/README.md AGENTS.md mcpb docs/RELEASING.md
 ```
 
 ## 8. Final release questions

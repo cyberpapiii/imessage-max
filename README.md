@@ -22,7 +22,7 @@ There is one Swift implementation, in `swift/`. It ships as:
 
 ## Features
 
-- 14 tools, each shaped around a question people ask rather than around a database table
+- Tools shaped around a question people ask rather than around a database table
 - Phone numbers resolve to names through macOS Contacts
 - Three image variants: vision (1568px), thumb (400px), and full (original), so an agent can fetch a photo below full size
 - A gap of 4 hours or more starts a new message session
@@ -272,7 +272,7 @@ get_chat_details(chat_id="chat123", include_shared_summary=false) # Skip recent 
 ### get_messages
 Retrieve messages, filtered by time, sender, or content type. For media, it returns metadata. A lookup by explicit `chat_id` is never filtered.
 
-Time bounds (`since`, `before`) on every tool take ISO 8601 (`2026-01-15T10:30:00Z`), relative (`30min`, `24h`, `7d`, `2w`, `3mo`) or natural (`yesterday`, `last tuesday`, `2 weeks ago`) forms. A bare `m` is refused with an error, because previews write minutes as `5m ago`: write `min` for minutes or `mo` for months. A bound that does not parse is an error, not a filter left out.
+Time bounds (`since`, `before`) on every tool take ISO 8601 (`2026-01-15T10:30:00Z`), relative (`30min`, `24h`, `7d`, `2w`, `3mo`) or natural (`yesterday`, `last tuesday`, `2 weeks ago`) forms. A bare `m` is refused with an error, because previews write minutes as `5m ago`: write `min` for minutes or `mo` for months. A bound that does not parse is an error, not a filter left out. The same goes for an unknown `has`, `type`, `sort` or `format` (`validation_error`) and for a cursor the tool did not return (`invalid_cursor`).
 
 ```text
 get_messages(chat_id="chat123", limit=50)           # Recent messages
@@ -281,7 +281,7 @@ get_messages(chat_id="chat123", from_person="Contact A")  # From specific person
 get_messages(chat_id="chat123", has="links")        # Messages that contain a URL
 ```
 
-`has` filters by content type: `links`, `attachments`, or `images`. `links` also matches link messages that Messages stores as URL preview balloons, which is the common case on macOS 26.
+`has` filters by content type: `links`, `attachments`, `images` or `videos`. `links` also matches link messages that Messages stores as URL preview balloons, which is the common case on macOS 26.
 
 Group system messages (renames, members added or removed, someone
 leaving) come back with `text: null` and an `event` object:
@@ -549,7 +549,7 @@ diagnose()  # Returns: database status, contacts count, permissions, capabilitie
 
 `database.features` lists which optional `chat.db` columns exist on this Mac, keyed `table.column` (for example `message.date_edited`). When one is `false`, the tools that read it degrade instead of failing: no `reply_to` or `reply_count` without `message.thread_originator_guid`, no `edited` without `message.date_edited`, no `unsent` when neither `message.message_summary_info` nor `message.date_retracted` exists (an unsent message then shows as an edit with no text), no custom-emoji reaction text without `message.associated_message_emoji`.
 
-`contacts.status` is one of `authorized`, `limited`, `denied`, `restricted`, `not_determined`, `not_requested_headless`, or `<status>_load_failed`. A headless process that skipped the prompt reports `not_requested_headless`.
+`contacts.status` is one of `authorized`, `limited`, `denied`, `restricted`, `not_determined`, `not_requested_headless`, `missing_usage_description`, `unknown`, or `<status>_load_failed`. A headless process that skipped the prompt reports `not_requested_headless`.
 
 Every `fix` for the helper inside `iMessage Max.app` names a permission in the app, such as "Open iMessage Max and turn on Full Disk Access." The permissions are Background activity, Full Disk Access, Contacts and Automation. For a bare executable, a fix names the System Settings switch to turn on. No fix names a terminal command.
 

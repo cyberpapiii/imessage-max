@@ -1,13 +1,5 @@
 import Foundation
 
-enum Seconds {
-    static let minute: Double = 60
-    static let hour: Double = 3600
-    static let day: Double = 86_400
-    static let week: Double = 604_800
-    static let month: Double = 30 * day
-}
-
 /// chat.db stores times as nanoseconds since 2001-01-01 UTC.
 enum AppleTime {
     private static let epoch = Date(timeIntervalSinceReferenceDate: 0)

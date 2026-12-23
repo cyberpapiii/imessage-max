@@ -446,6 +446,7 @@ final class AppModel {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         _ = try await NSWorkspace.shared.openApplication(at: target, configuration: configuration)
+        busy = nil  // Quitting waits for a busy action, and this one is what quits.
         NSApp.terminate(nil)
       } catch let error as AppMover.Failure {
         failure = ActionFailure(message: error.localizedDescription)
