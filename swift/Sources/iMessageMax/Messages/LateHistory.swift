@@ -32,6 +32,15 @@ enum LateHistory {
         return newest.map { min($0, AppleTime.fromDate(now)) }
     }
 
+    /// The newest date among the `baselineRows` rows before message `m`, in any
+    /// chat. A read that filters by chat or sender never sees those rows, so
+    /// each row brings the date with it.
+    static let nearbyDateSQL = """
+        (SELECT MAX(date) FROM (
+            SELECT nm.date FROM message nm WHERE nm.ROWID < m.ROWID ORDER BY nm.ROWID DESC LIMIT \(baselineRows)
+        ))
+        """
+
     /// Whether a row dated `date` is late against the high-water date of the
     /// rows before it.
     static func isLate(_ date: Int64?, highWater: Int64?) -> Bool {
@@ -49,13 +58,18 @@ enum LateHistory {
             ceiling = AppleTime.fromDate(now)
         }
 
-        /// Returns whether the row is late, then counts its date.
-        mutating func observe(_ date: Int64?) -> Bool {
+        /// Returns whether the row is late, then counts its date. `nearby` is
+        /// the row's `nearbyDateSQL`.
+        mutating func observe(_ date: Int64?, nearby: Int64?) -> Bool {
+            count(nearby)
             let late = LateHistory.isLate(date, highWater: highWater)
-            if let date, date > 0 {
-                highWater = min(max(highWater ?? date, date), ceiling)
-            }
+            count(date)
             return late
+        }
+
+        private mutating func count(_ date: Int64?) {
+            guard let date, date > 0 else { return }
+            highWater = min(max(highWater ?? date, date), ceiling)
         }
     }
 }

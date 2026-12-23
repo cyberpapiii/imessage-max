@@ -9,8 +9,9 @@ final class CursorCodecTests: XCTestCase {
         XCTAssertEqual(TimelineCursor.decode("123:456"), TimelineCursor(date: 123, messageId: 456))
     }
 
-    func testTimelineCursorNilDateEncodesNil() {
-        XCTAssertNil(TimelineCursor.encode(date: nil, messageId: 1))
+    func testTimelineCursorWithoutADateRoundTrips() {
+        XCTAssertEqual(
+            TimelineCursor.decode(TimelineCursor.encode(date: nil, messageId: 7)), TimelineCursor(date: nil, messageId: 7))
     }
 
     func testTimelineCursorDecodeRejectsMalformed() {

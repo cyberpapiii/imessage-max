@@ -463,7 +463,7 @@ func filteredChatsFixture() throws -> ToolTestDatabase {
     return fixture
 }
 
-func blobTextFixture(fillerCount: Int) throws -> ToolTestDatabase {
+func blobTextFixture(fillerCount: Int, hit: String = "off to Lisbon") throws -> ToolTestDatabase {
     let fixture = try ToolTestDatabase(name: "blob-text")
     try fixture.insertHandle(rowId: 1, handle: "+15550000001")
     try fixture.insertChat(rowId: 1, guid: "iMessage;-;+15550000001")
@@ -472,7 +472,7 @@ func blobTextFixture(fillerCount: Int) throws -> ToolTestDatabase {
     try fixture.execute("BEGIN")
     try fixture.insertMessage(
         rowId: 1, guid: "HIT", date: base, isFromMe: false, handleId: 1,
-        attributedBody: typedstreamBlob(payload: Array("off to Lisbon".utf8))
+        attributedBody: typedstreamBlob(payload: Array(hit.utf8))
     )
     try fixture.joinChatMessage(chatId: 1, messageId: 1)
     for row in 2...(fillerCount + 1) {

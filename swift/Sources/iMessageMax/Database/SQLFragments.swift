@@ -90,7 +90,7 @@ enum SQLFragments {
             + " OR \(alias).balloon_bundle_id = '\(BalloonBundle.urlPreview)')"
     }
 
-    static func hasAttachment(ofType type: String? = nil, _ alias: String = "m") -> String {
+    static func hasAttachment(ofType type: AttachmentType? = nil, _ alias: String = "m") -> String {
         let typeClause = AttachmentType.sqlPredicate(for: type, alias: "a").map { "\n  AND (\($0))" } ?? ""
         return """
             EXISTS (
@@ -102,13 +102,12 @@ enum SQLFragments {
             """
     }
 
-    static func has(_ value: String?, _ alias: String = "m") -> String? {
-        switch value {
-        case "link", "links": hasLink(alias)
-        case "attachment", "attachments": hasAttachment(ofType: nil, alias)
-        case "image", "images": hasAttachment(ofType: "image", alias)
-        case "video", "videos": hasAttachment(ofType: "video", alias)
-        default: nil
+    static func has(_ kind: ContentKind, _ alias: String = "m") -> String {
+        switch kind {
+        case .link: hasLink(alias)
+        case .attachment: hasAttachment(ofType: nil, alias)
+        case .image: hasAttachment(ofType: .image, alias)
+        case .video: hasAttachment(ofType: .video, alias)
         }
     }
 

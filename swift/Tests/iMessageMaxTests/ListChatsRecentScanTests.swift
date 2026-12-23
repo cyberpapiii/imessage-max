@@ -16,7 +16,7 @@ final class ListChatsRecentScanTests: XCTestCase {
         let result = try await ListChatsTool.execute(
             limit: limit,
             isGroup: isGroup,
-            sort: "recent",
+            sort: .recent,
             cursor: cursor,
             db: fixture.database(),
             resolver: ContactResolver(seedCache: [:])

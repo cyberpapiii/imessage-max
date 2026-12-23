@@ -218,7 +218,7 @@ actor GetMessagesSinceTool {
                     continue
                 }
                 consumed = Int(row.message.id)
-                let late = lateness.observe(row.message.date)
+                let late = lateness.observe(row.message.date, nearby: row.nearbyDate)
                 if scope.hidesChats && row.chatIsFiltered != 0 {
                     hiddenChats.insert(row.chatId ?? 0)
                     continue
@@ -313,7 +313,8 @@ actor GetMessagesSinceTool {
                 schema,
                 "\(scope.listedChat()) AS chat_id",
                 "c.display_name AS chat_display_name",
-                "c.is_filtered AS chat_is_filtered"
+                "c.is_filtered AS chat_is_filtered",
+                LateHistory.nearbyDateSQL
             )
         scope.read(query, screened: false)
         let rowid = scope.messageRowid
@@ -335,7 +336,8 @@ actor GetMessagesSinceTool {
                 message: MessageRecord(row),
                 chatId: row.optionalInt(extra),
                 chatDisplayName: row.string(extra + 1),
-                chatIsFiltered: Int(row.int(extra + 2))
+                chatIsFiltered: Int(row.int(extra + 2)),
+                nearbyDate: row.optionalInt(extra + 3)
             )
         }
     }
@@ -346,4 +348,5 @@ private struct SinceScanRow {
     let chatId: Int64?
     let chatDisplayName: String?
     let chatIsFiltered: Int
+    let nearbyDate: Int64?
 }

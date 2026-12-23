@@ -134,7 +134,7 @@ struct MessageAnnotations {
     static func attachmentsByMessage(
         db: Database,
         messageIds: [Int64],
-        ofType type: String? = nil
+        ofType type: AttachmentType? = nil
     ) throws -> [Int64: [Attachment]] {
         guard !messageIds.isEmpty else { return [:] }
         let typeClause = AttachmentType.sqlPredicate(for: type, alias: "a").map { "\n  AND (\($0))" } ?? ""

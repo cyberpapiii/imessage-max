@@ -238,6 +238,50 @@ final class FindChatToolTests: XCTestCase {
         let both = try await callTool("find_chat", ["participants": ["Bob"], "name": "Trip"], database: fixture.database())
         XCTAssertEqual(both["filtered_hidden"] as? Int, 1)
     }
+
+    /// Every blob names the class NSString, so SQL lets all 300 newer rows
+    /// through and only the decoded text tells them apart from the match.
+    func testContainsRecentReadsPastRowsThatOnlyMatchInTheBlob() async throws {
+        let fixture = try blobTextFixture(fillerCount: 300, hit: "a string quartet")
+        let found = try await callTool("find_chat", ["contains_recent": "string"], database: fixture.database())
+        XCTAssertEqual(try itemIds(found, "chats"), ["chat1"])
+        let identity = try decodeJSONArray(found["chats"]).first?["identity"] as? [String: Any]
+        XCTAssertEqual(identity?["guid"] as? String, "iMessage;-;+15550000001")
+        XCTAssertNil(found["partial"])
+
+        try fixture.execute("UPDATE chat SET is_filtered = 1")
+        let hidden = try await callTool("find_chat", ["contains_recent": "string"], database: fixture.database())
+        XCTAssertEqual(try itemIds(hidden, "chats"), [])
+        XCTAssertEqual(hidden["filtered_hidden"] as? Int, 1)
+    }
+
+    func testContainsRecentOutOfTimeSaysHowFarItGot() async throws {
+        let fixture = try blobTextFixture(fillerCount: 700, hit: "a string quartet")
+        let found = try decodeJSONDictionary(from: await FindChatTool.execute(
+            arguments: ["contains_recent": "string"], database: fixture.database(), resolver: makeSeededResolver(), scanBudget: .zero))
+        XCTAssertEqual(try itemIds(found, "chats"), [])
+        XCTAssertEqual(found["partial"] as? Bool, true)
+        XCTAssertEqual(found["more"] as? Bool, true)
+        XCTAssertNotNil(found["searched_to"] as? String)
+        XCTAssertEqual(found["filtered_hidden_incomplete"] as? Bool, true)
+        XCTAssertNil(found["filtered_hidden"])
+    }
+
+    func testMoreSaysThatTheLimitCutTheChatsOff() async throws {
+        let fixture = try participantsFixture()
+        let resolver = ContactResolver(seedCache: aliceAndBob)
+        func more(_ arguments: [String: Value]) async throws -> Bool? {
+            try await callTool("find_chat", arguments, database: fixture.database(), resolver: resolver)["more"] as? Bool
+        }
+        let cut = try await more(["participants": ["Alice"], "limit": 3])
+        XCTAssertEqual(cut, true)
+        let whole = try await more(["participants": ["Bob"], "limit": 1])
+        XCTAssertEqual(whole, false)
+        let named = try await more(["name": "Alice", "limit": 3])
+        XCTAssertEqual(named, true)
+        let recent = try await more(["contains_recent": "hello", "limit": 3])
+        XCTAssertEqual(recent, true)
+    }
 }
 
 private func makeContainsRecentRichFixture() throws -> ToolTestDatabase {

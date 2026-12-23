@@ -68,11 +68,11 @@ final class OverviewResponseTests: XCTestCase {
         let result = try await tool.execute(
             chatId: nil,
             fromPerson: nil,
-            type: "any",
+            type: nil,
             since: nil,
             before: nil,
             limit: 30,
-            sort: "recent_first"
+            sort: .recentFirst
         )
 
         let response = result

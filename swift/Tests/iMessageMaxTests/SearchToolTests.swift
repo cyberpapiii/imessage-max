@@ -116,7 +116,7 @@ final class SearchToolTests: XCTestCase {
         let response = try await decodeJSONDictionary(from:
             SearchTool.execute(
                 inChat: "chat20",
-                has: "link",
+                has: .link,
                 limit: 10,
                 db: fixture.database(),
                 resolver: resolver
@@ -157,7 +157,7 @@ final class SearchToolTests: XCTestCase {
 
         let response = try await decodeJSONDictionary(from:
             SearchTool.execute(
-                has: "link",
+                has: .link,
                 limit: 10,
                 db: fixture.database(),
                 resolver: makeSeededResolver()
@@ -178,7 +178,7 @@ final class SearchToolTests: XCTestCase {
         try fixture.joinChatMessage(chatId: 1, messageId: 2)
 
         let response = try await decodeJSONDictionary(from:
-            SearchTool.execute(has: "link", db: fixture.database(), resolver: makeSeededResolver())
+            SearchTool.execute(has: .link, db: fixture.database(), resolver: makeSeededResolver())
         )
         let results = try decodeJSONArray(try XCTUnwrap(response["results"]))
         XCTAssertEqual(results.compactMap { $0["id"] as? String }, ["msg_2"])
@@ -192,7 +192,7 @@ final class SearchToolTests: XCTestCase {
             SearchTool.execute(
                 fromPerson: "Bob",
                 limit: 10,
-                format: "grouped_by_chat",
+                format: .groupedByChat,
                 db: fixture.database(),
                 resolver: resolver
             )
@@ -227,7 +227,7 @@ final class SearchToolTests: XCTestCase {
             SearchTool.execute(
                 query: "hello",
                 limit: 10,
-                format: "grouped_by_chat",
+                format: .groupedByChat,
                 db: fixture.database(),
                 resolver: makeSeededResolver()
             )
@@ -488,7 +488,7 @@ final class SearchToolTests: XCTestCase {
                 let response = try await decodeJSONDictionary(from:
                     SearchTool.execute(
                         query: "batchname",
-                        format: "grouped_by_chat",
+                        format: .groupedByChat,
                         db: fixture.database(),
                         resolver: makeSeededResolver()
                     )
@@ -540,7 +540,7 @@ final class SearchToolTests: XCTestCase {
         let response = try await decodeJSONDictionary(from:
             SearchTool.execute(
                 query: "unnamedpreview",
-                format: "grouped_by_chat",
+                format: .groupedByChat,
                 db: fixture.database(),
                 resolver: makeSeededResolver()
             )
@@ -760,13 +760,13 @@ final class SearchToolTests: XCTestCase {
 
     func testExcerptSurvivesTextWhoseLowercaseIsLonger() {
         let text = String(repeating: "İ", count: 300) + " needle " + String(repeating: "x", count: 300)
-        let excerpt = SearchTool.makeExcerpt(text: text, query: "needle")
+        let excerpt = SearchTool.makeExcerpt(text: text, words: SearchWords("needle", matchAll: false, fuzzy: false))
         XCTAssertTrue(excerpt.contains("needle"), excerpt)
     }
 
     func testExcerptCentresOnTheMatchPastEmoji() {
         let text = String(repeating: "👍", count: 200) + " needle " + String(repeating: "👍", count: 200)
-        let excerpt = SearchTool.makeExcerpt(text: text, query: "NEEDLE")
+        let excerpt = SearchTool.makeExcerpt(text: text, words: SearchWords("NEEDLE", matchAll: false, fuzzy: false))
         XCTAssertTrue(excerpt.contains("needle"), excerpt)
         XCTAssertTrue(excerpt.hasPrefix("..."))
         XCTAssertTrue(excerpt.hasSuffix("..."))
@@ -788,6 +788,23 @@ final class SearchToolTests: XCTestCase {
         let inSecond = try await callTool("search", ["query": "hello", "in_chat": "chat2"], database: fixture.database())
         XCTAssertEqual(try itemIds(inSecond, "results"), ["msg_2"])
         XCTAssertEqual(try itemChatIds(inSecond, "results"), ["chat2"])
+    }
+
+    func testTheExcerptShowsTheWordThatMatched() async throws {
+        let fixture = try directChatFixture(name: "search-excerpt")
+        let padding = String(repeating: "lorem ipsum ", count: 40)
+        try fixture.insertMessage(
+            rowId: 1, guid: "E1", text: padding + "the pizza place " + padding,
+            date: fixtureDay(0), isFromMe: false, handleId: 1)
+        try fixture.joinChatMessage(chatId: 1, messageId: 1)
+        for arguments: [String: Value] in [
+            ["query": "pizza tonight"], ["query": "place pizza", "match_all": true],
+            ["query": " pizza "], ["query": "piza", "fuzzy": true],
+        ] {
+            let page = try await callTool("search", arguments, database: fixture.database())
+            let excerpt = try XCTUnwrap(try decodeJSONArray(page["results"]).first?["excerpt"] as? String, "\(arguments)")
+            XCTAssertTrue(excerpt.contains("pizza"), "\(arguments): \(excerpt)")
+        }
     }
 }
 

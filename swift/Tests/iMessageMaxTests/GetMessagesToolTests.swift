@@ -411,7 +411,7 @@ final class GetMessagesToolTests: XCTestCase {
         XCTAssertEqual(chat["id"] as? String, "chat50")
     }
 
-    func testMoreAndCursorAgreeOnNullDatePageBoundary() async throws {
+    func testAPageEndingOnAnUndatedMessageHasACursor() async throws {
         let fixture = try ToolTestDatabase(name: "get-messages-null-date")
         try fixture.insertHandle(rowId: 1, handle: "+15550000001")
         try fixture.insertChat(rowId: 7, guid: "null-date-chat", displayName: "Null Date")
@@ -431,18 +431,10 @@ final class GetMessagesToolTests: XCTestCase {
         }
         try fixture.execute("UPDATE message SET date = NULL WHERE ROWID IN (1, 4)")
 
-        let tool = GetMessagesTool(db: fixture.database(), resolver: ContactResolver(seedCache: [:]))
-        let response = try decodeJSONDictionary(from:
-            await tool.execute(args: [
-                "chat_id": .string("chat7"),
-                "limit": .int(3),
-            ])
+        let pages = try await collectPages(
+            "get_messages", ["chat_id": "chat7", "limit": 3], resultsKey: "messages", database: fixture.database()
         )
-        XCTAssertEqual(try decodeJSONArray(response["messages"]).count, 3)
-        XCTAssertEqual(
-            response["more"] as? Bool,
-            response["cursor"] != nil && !(response["cursor"] is NSNull)
-        )
+        XCTAssertEqual(pages.ids, ["msg_3", "msg_2", "msg_4", "msg_1"])
     }
 
     func testGroupEventsAreRenderedAsEventObjects() async throws {
@@ -618,6 +610,68 @@ final class GetMessagesToolTests: XCTestCase {
         XCTAssertEqual(try itemIds(messages, "messages"), ["msg_1"])
         let answered = try await callTool("get_messages", ["chat_id": "chat2", "unanswered": true], database: fixture.database())
         XCTAssertEqual(try itemIds(answered, "messages"), [])
+    }
+
+    func testContainsReadsPastRowsThatOnlyMatchInTheBlobInOneCall() async throws {
+        let fixture = try blobTextFixture(fillerCount: 300, hit: "a string quartet")
+        let page = try await callTool("get_messages", ["chat_id": "chat1", "contains": "string"], database: fixture.database())
+        XCTAssertEqual(try itemIds(page, "messages"), ["msg_1"])
+        XCTAssertEqual(page["more"] as? Bool, false)
+    }
+
+    func testUnansweredReadsPastNonQuestionsInOneCall() async throws {
+        let fixture = try directChatFixture(name: "unanswered-one-call")
+        let base = AppleTime.fromDate(Date()) - 1_000 * appleMinute
+        for row in 1...30 {
+            try fixture.insertMessage(
+                rowId: row, guid: "N\(row)", text: row == 1 ? "are you coming?" : "note \(row)",
+                date: base + Int64(row) * appleMinute, isFromMe: true)
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+        }
+        let page = try await callTool("get_messages", ["chat_id": "chat1", "unanswered": true, "limit": 1], database: fixture.database())
+        XCTAssertEqual(try itemIds(page, "messages"), ["msg_1"])
+    }
+
+    func testContainsOutOfTimeHasACursorAndResumes() async throws {
+        let fixture = try blobTextFixture(fillerCount: 1_200, hit: "a string quartet")
+        let tool = GetMessagesTool(db: fixture.database(), resolver: makeSeededResolver(), scanBudget: .zero)
+        var arguments: [String: Value] = ["chat_id": "chat1", "contains": "string", "limit": 1]
+        var found: [String] = []
+        for call in 1...3 {
+            let page = try decodeJSONDictionary(from: await tool.execute(args: arguments))
+            found += try itemIds(page, "messages")
+            XCTAssertEqual(page["more"] as? Bool, true, "call \(call)")
+            arguments["cursor"] = .string(try XCTUnwrap(page["cursor"] as? String))
+        }
+        XCTAssertEqual(found, ["msg_1"])
+    }
+    func testImagesOutsideTheSessionDoNotUseUpTheImageLimit() async throws {
+        let fixture = try directChatFixture(name: "session-media")
+        let hour = 60 * appleMinute
+        var attachment = 0
+        for (row, date, images) in [(1, fixtureDay(0), 3), (2, fixtureDay(0) + 10 * hour, 10)] {
+            try fixture.insertMessage(rowId: row, guid: "S\(row)", text: "photos", date: date, isFromMe: false, handleId: 1)
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+            for _ in 0..<images {
+                attachment += 1
+                let image = try makeFixtureImage(width: 8, height: 8)
+                try fixture.insertAttachment(rowId: attachment, filename: image.path, mimeType: "image/jpeg", uti: "public.jpeg")
+                try fixture.joinMessageAttachment(messageId: row, attachmentId: attachment)
+            }
+        }
+        let tool = GetMessagesTool(
+            db: fixture.database(), resolver: makeSeededResolver(),
+            allowedRoots: [FileManager.default.temporaryDirectory.path])
+        let page = try decodeJSONDictionary(from: await tool.execute(args: ["chat_id": "chat1", "session": "session_1"]))
+        let messages = try decodeJSONArray(page["messages"])
+        XCTAssertEqual(messages.compactMap { $0["id"] as? String }, ["msg_1"])
+        XCTAssertEqual(try decodeJSONArray(messages.first?["media"]).count, 3)
+        XCTAssertNil(page["media_truncated"])
+        XCTAssertEqual(try decodeJSONArray(page["sessions"]).compactMap { $0["session_id"] as? String }, ["session_1"])
+
+        let none = try decodeJSONDictionary(from: await tool.execute(args: ["chat_id": "chat1", "session": "session_9"]))
+        XCTAssertEqual(try decodeJSONArray(none["messages"]).count, 0)
+        XCTAssertNotNil(none["suggestions"])
     }
 }
 

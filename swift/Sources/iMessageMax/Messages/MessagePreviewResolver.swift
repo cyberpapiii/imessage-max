@@ -1,6 +1,8 @@
 import Foundation
 
 enum MessagePreviewResolver {
+    static let unsent = "[Unsent]"
+
     static func messageSummary(text: String?, maxLength: Int, attachmentTypes: [AttachmentType]) -> String {
         if let formatted = SummaryPreviewFormatter.formattedTextPreview(text: text, maxLength: maxLength) {
             return formatted

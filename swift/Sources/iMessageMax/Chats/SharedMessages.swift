@@ -1,6 +1,6 @@
 import Foundation
 
-enum AttachmentSort: String {
+enum AttachmentSort: String, CaseIterable {
     case recentFirst = "recent_first"
     case oldestFirst = "oldest_first"
     case largestFirst = "largest_first"
@@ -12,9 +12,9 @@ enum SharedMessages {
         resolver: ContactResolver,
         chatId: Int64?,
         sender: SenderFilter?,
-        typeFilter: String?,
-        since: String?,
-        before: String?,
+        typeFilter: AttachmentType?,
+        since: Int64?,
+        before: Int64?,
         limit: Int,
         sort: AttachmentSort,
         cursor: TimelineCursor?
@@ -84,16 +84,14 @@ enum SharedMessages {
         db: Database,
         chatId: Int64?,
         sender: SenderFilter?,
-        typeFilter: String?,
-        since: String?,
-        before: String?,
+        typeFilter: AttachmentType?,
+        since: Int64?,
+        before: Int64?,
         limit: Int,
         sort: AttachmentSort,
         cursor: TimelineCursor?
     ) throws -> (String, [Any]) {
         let schema = try db.schema()
-        let typeClause = AttachmentType.sqlPredicate(for: typeFilter, alias: "a")
-            .map { " AND (\($0))" } ?? ""
 
         // The two sort families need different query shapes. largest_first
         // must rank every attachment message before the query knows which
@@ -120,14 +118,8 @@ enum SharedMessages {
             }
             query.groupBy("m.ROWID")
         } else {
-            let sizeSelect = """
-                (SELECT MAX(COALESCE(a.total_bytes, 0))
-                 FROM message_attachment_join maj
-                 JOIN attachment a ON maj.attachment_id = a.ROWID
-                 WHERE maj.message_id = m.ROWID AND \(SQLFragments.shownAttachment("a"))\(typeClause)) as max_attachment_size
-                """
             query
-                .selectMessages(schema, MessageInChat.chatColumns, sizeSelect)
+                .selectMessages(schema, MessageInChat.chatColumns)
                 .joinMessageHandles()
                 .where(SQLFragments.notReaction())
                 .where(SQLFragments.hasAttachment(ofType: typeFilter))
@@ -137,7 +129,7 @@ enum SharedMessages {
             query.where(sender)
         }
 
-        query.dates(since: since.flatMap { AppleTime.parse($0) }, before: before.flatMap { AppleTime.parse($0) })
+        query.dates(since: since, before: before)
         switch sort {
         case .recentFirst:
             query.timeline(.recentFirst, after: cursor)
@@ -154,7 +146,7 @@ enum SharedMessages {
     private static func attachments(
         db: Database,
         messageIds: [Int64],
-        typeFilter: String?,
+        typeFilter: AttachmentType?,
         allowedRoots: [String] = AttachmentPathPolicy.defaultRoots
     ) throws -> [Int64: [SharedAttachmentSummary]] {
         try MessageAnnotations.attachmentsByMessage(db: db, messageIds: messageIds, ofType: typeFilter)

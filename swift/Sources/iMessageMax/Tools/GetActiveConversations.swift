@@ -6,14 +6,12 @@ struct ActiveConversationsResult: Encodable {
     let total: Int
     let windowHours: Int
     let more: Bool
-    let cursor: String?
 
     enum CodingKeys: String, CodingKey {
         case conversations
         case total
         case windowHours = "window_hours"
         case more
-        case cursor
     }
 }
 
@@ -210,8 +208,7 @@ enum GetActiveConversations {
             conversations: conversations,
             total: conversations.count,
             windowHours: clampedHours,
-            more: chatRows.count > clampedLimit,
-            cursor: nil
+            more: chatRows.count > clampedLimit
         )
     }
 

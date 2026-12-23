@@ -39,7 +39,7 @@ final class SummaryPreviewFormatterTests: XCTestCase {
 
     func testMakeExcerptCentresOnFirstMatch() {
         let text = String(repeating: "a", count: 600) + "needle" + String(repeating: "b", count: 400)
-        let excerpt = SearchTool.makeExcerpt(text: text, query: "needle")
+        let excerpt = SearchTool.makeExcerpt(text: text, words: SearchWords("needle", matchAll: false, fuzzy: false))
         XCTAssertTrue(excerpt.hasPrefix("..."))
         XCTAssertTrue(excerpt.contains("needle"))
         XCTAssertEqual(excerpt.count, 3 + 160 + 3)
@@ -47,7 +47,7 @@ final class SummaryPreviewFormatterTests: XCTestCase {
 
     func testMakeExcerptWithoutQueryTakesHead() {
         let text = String(repeating: "c", count: 500)
-        let excerpt = SearchTool.makeExcerpt(text: text, query: nil)
+        let excerpt = SearchTool.makeExcerpt(text: text, words: nil)
         XCTAssertEqual(excerpt, String(repeating: "c", count: 160) + "...")
     }
 
@@ -56,7 +56,7 @@ final class SummaryPreviewFormatterTests: XCTestCase {
             + " "
             + "https://www.example.com/path"
             + String(repeating: "y", count: 300)
-        let excerpt = SearchTool.makeExcerpt(text: text, query: "y")
+        let excerpt = SearchTool.makeExcerpt(text: text, words: SearchWords("y", matchAll: false, fuzzy: false))
         XCTAssertEqual(
             excerpt,
             "..."
