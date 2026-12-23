@@ -21,7 +21,7 @@ final class MessagesAccess: Sendable {
     /// Whether Messages has an iMessage account that can send, for diagnose.
     let account: IMessageAccountMonitor
     private let check: Check
-    private let launch: Launch
+    let scripts: MessagesScripts
     private let now: Clock
     private let recheckInterval: Duration
     /// When diagnose last started Messages to ask, whether or not it started.
@@ -33,12 +33,14 @@ final class MessagesAccess: Sendable {
         launch: @escaping Launch = { MessagesLauncher.ensureRunningHidden(reason: $0) },
         recheckInterval: Duration = MessagesAccess.recheckInterval,
         now: @escaping Clock = { ContinuousClock.now },
-        accountRead: IMessageAccountMonitor.Read? = nil
+        accountRead: IMessageAccountMonitor.Read? = nil,
+        runScript: @escaping ScriptExecutor = ScriptGate.shared.run
     ) {
         self.memory = memory
-        self.account = IMessageAccountMonitor(read: accountRead ?? IMessageAccountMonitor.liveRead(launch: launch))
+        let scripts = MessagesScripts(memory: memory, launch: launch, execute: runScript)
+        self.scripts = scripts
+        self.account = IMessageAccountMonitor(read: accountRead ?? IMessageAccountMonitor.liveRead(scripts: scripts))
         self.check = check
-        self.launch = launch
         self.recheckInterval = recheckInterval
         self.now = now
     }
@@ -54,7 +56,7 @@ final class MessagesAccess: Sendable {
             let remembered = memory.answer
             if remembered == .authorized { return (true, .authorized) }
             let fallback = remembered.map { (false, $0) } ?? answer
-            guard claimDiagnoseLaunch(), launch("the Automation check") else { return fallback }
+            guard claimDiagnoseLaunch(), scripts.startMessages(for: "the Automation check") else { return fallback }
             answer = check(false)
         }
         memory.remember(answer.status)
@@ -72,16 +74,10 @@ final class MessagesAccess: Sendable {
 
     /// For the companion's setup request: may show the macOS prompt.
     func requestAutomation() -> (ok: Bool, status: PermissionStatus) {
-        _ = launch("the Automation request")
+        scripts.startMessages(for: "the Automation request")
         let answer = check(true)
         memory.remember(answer.status)
         return answer
-    }
-
-    /// Before any AppleScript that tells Messages something. If Messages
-    /// cannot start hidden, the script still runs and starts it the normal way.
-    func prepareForScript() {
-        _ = launch("a send")
     }
 
     /// Before a send's first script: starts Messages hidden, then asks macOS
@@ -92,29 +88,18 @@ final class MessagesAccess: Sendable {
     /// when the script may run. When macOS cannot answer (Messages did not
     /// start, or an unmapped status) the script runs and reports for itself.
     func prepareForSend() -> SendError? {
-        prepareForScript()
+        scripts.startMessages(for: "a send")
         let answer = check(false)
         memory.remember(answer.status)
         switch answer.status {
         case .denied, .notDetermined:
             Log.warning("Send not started: Automation for Messages is \(answer.status.rawValue)")
-            return .automationPermissionRequired
+            return .automationPermissionRequired(answer.status)
         case .messagesNotResponding:
             Log.warning("Send not started: Messages did not answer the Automation check")
             return .messagesAppUnavailable
         default:
             return nil
-        }
-    }
-
-    /// A script Messages ran proves access, and one refused with
-    /// errAEEventNotPermitted (-1743) proves the opposite.
-    func noteScriptOutcome(_ result: Result<Void, SendFailure>) {
-        switch result {
-        case .success:
-            memory.remember(.authorized)
-        case .failure(let failure):
-            if case .automationPermissionRequired = failure.error { memory.remember(.denied) }
         }
     }
 

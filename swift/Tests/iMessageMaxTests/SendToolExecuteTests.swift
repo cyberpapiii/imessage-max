@@ -21,9 +21,9 @@ final class StubScriptRunner: ScriptRunning, @unchecked Sendable {
 
     func send(_ payload: SendPayload, to target: SendTarget) async -> Result<Void, SendFailure> {
         switch (target, payload) {
-        case (.participant(let handle, _), .text(let message)):
+        case (.participant(let handle), .text(let message)):
             invocations.append(.textToParticipant(handle: handle, message: message))
-        case (.participant(let handle, _), .file(let path)):
+        case (.participant(let handle), .file(let path)):
             invocations.append(.fileToParticipant(handle: handle, filePath: path))
         case (.chat(let guid, _), .text(let message)):
             invocations.append(.textToChat(guid: guid, message: message))

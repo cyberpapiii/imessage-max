@@ -171,15 +171,6 @@ final class IMessageAccountMonitor: Sendable {
         return answer
     }
 
-    /// The last definite answer, while it is fresh. Never runs a check.
-    var keptStatus: IMessageAccountStatus? {
-        let current = now()
-        return state.withLock { state in
-            guard let kept = state.kept, current - kept.at < cacheLifetime else { return nil }
-            return kept.status
-        }
-    }
-
     private func finish(_ flight: Flight, with answer: IMessageAccountStatus) {
         flight.answer.withLock { $0 = answer }
         let previous: IMessageAccountStatus? = state.withLock { state in
@@ -204,23 +195,21 @@ final class IMessageAccountMonitor: Sendable {
     /// The real check: starts Messages hidden when allowed, then runs the
     /// read-only account script through the osascript gate.
     static func liveRead(
-        launch: @escaping MessagesAccess.Launch,
-        isRunning: @escaping @Sendable () -> Bool = { MessagesLauncher.isRunning },
-        runScript: @escaping ScriptExecutor = ScriptGate.shared.run
+        scripts: MessagesScripts,
+        isRunning: @escaping @Sendable () -> Bool = { MessagesLauncher.isRunning }
     ) -> Read {
         { mayStartMessages in
             if !mayStartMessages, !isRunning() { return .messagesNotRunning }
-            // Started by osascript itself, Messages would show its window.
-            guard launch("the iMessage account check") else { return .messagesNotResponding }
-            switch runScript(IMessageAccountScript.source, []) {
+            guard scripts.startMessages(for: "the iMessage account check") else { return .messagesNotResponding }
+            switch scripts.query(IMessageAccountScript.source) {
             case .failure(.timeout), .failure(.messagesAppUnavailable):
                 return .messagesNotResponding
-            case .failure:
+            case .failure(let error):
+                Log.warning("iMessage account check failed: \(ClientErrorMessages.sanitized(error))")
                 return .checkFailed
-            case .success(let output):
-                guard output.terminationStatus == 0, let accounts = IMessageAccountScript.parse(output.stdout) else {
-                    let line = Osascript.clientSafeFirstLine(output.stderr, logLabel: "account check stderr") ?? ""
-                    Log.warning("iMessage account check failed: \(line)")
+            case .success(let report):
+                guard let accounts = IMessageAccountScript.parse(report) else {
+                    Log.warning("iMessage account check failed: Messages returned an incomplete account list")
                     return .checkFailed
                 }
                 return IMessageAccountScript.status(of: accounts)

@@ -287,14 +287,13 @@ enum FindChatTool {
         guard !matches.isEmpty, limit ?? 1 > 0 else { return [] }
 
         let handles = Array(Set(matches.map(\.handle)))
-        let placeholders = SQLFragments.placeholders(handles.count)
         let sql = """
             SELECT c.ROWID as id, c.guid, c.display_name
             FROM chat c
             JOIN chat_handle_join chj ON chj.chat_id = c.ROWID
             JOIN handle h ON h.ROWID = chj.handle_id
             WHERE (c.display_name IS NULL OR TRIM(c.display_name) = '')
-              AND h.id IN (\(placeholders))
+              AND \(HandleLookup.matches(handles))
               AND \(SQLFragments.isDirect())
               AND \(chatPredicate)
             GROUP BY c.ROWID

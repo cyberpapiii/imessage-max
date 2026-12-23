@@ -30,9 +30,8 @@ final class SendTransferTrackingTests: XCTestCase {
 
     private func runner(_ messages: FakeTransfers) -> LiveScriptRunner {
         LiveScriptRunner(
-            access: makeTestMessagesAccess(),
-            stager: OutgoingFileStager(root: folder.appendingPathComponent("staging", isDirectory: true)),
-            runScript: { messages.run($0, $1) })
+            access: makeTestMessagesAccess(runScript: { messages.run($0, $1) }),
+            stager: OutgoingFileStager(root: folder.appendingPathComponent("staging", isDirectory: true)))
     }
 
     /// The first send's dispatch waits for the other send to snapshot the
@@ -46,8 +45,8 @@ final class SendTransferTrackingTests: XCTestCase {
         let pathA = try source("a", "photo.jpg")
         let pathB = try source("b", "Photo.jpg")
 
-        async let a = runner.send(.file(path: pathA), to: .participant(handle: "+15550000001", chatId: nil))
-        async let b = runner.send(.file(path: pathB), to: .participant(handle: "+15550000002", chatId: nil))
+        async let a = runner.send(.file(path: pathA), to: .participant(handle: "+15550000001"))
+        async let b = runner.send(.file(path: pathB), to: .participant(handle: "+15550000002"))
         let (resultA, resultB) = await (a, b)
 
         guard case .failure(let failure) = resultA, case .transferFailed = failure.error else {
@@ -65,7 +64,7 @@ final class SendTransferTrackingTests: XCTestCase {
             existing: [("old", "failed")],
             statusByRecipient: ["+15550000001": "finished"])
         let result = runner(messages).sendBlocking(
-            .file(path: try source("a", "photo.jpg")), to: .participant(handle: "+15550000001", chatId: nil))
+            .file(path: try source("a", "photo.jpg")), to: .participant(handle: "+15550000001"))
         guard case .success = result else { return XCTFail("expected success, got \(result)") }
         XCTAssertEqual(messages.statusQueries, ["t1"])
     }
@@ -74,14 +73,14 @@ final class SendTransferTrackingTests: XCTestCase {
         let messages = FakeTransfers(existing: [("old", "finished")], statusByRecipient: [:])
         let ids = try TransferMonitor.newTransferIds(
             named: "photo.jpg", excluding: ["old"], until: .distantPast,
-            idQuery: { try TransferMonitor.outgoingTransferIds(named: $0, runScript: { messages.run($0, $1) }) },
+            idQuery: { try TransferMonitor.outgoingTransferIds(named: $0, query: { messages.run($0, $1).map(\.stdout) }) },
             pause: { _ in XCTFail("Must stop polling at the deadline") })
         XCTAssertEqual(ids, [])
     }
 
     func testTransferIdsAreReadOnePerLine() throws {
-        let ids = try TransferMonitor.outgoingTransferIds(named: "x", runScript: { _, _ in
-            .success(Osascript.Output(stdout: "id, with comma\nsecond\n\n", stderr: "", terminationStatus: 0))
+        let ids = try TransferMonitor.outgoingTransferIds(named: "x", query: { _, _ in
+            .success("id, with comma\nsecond\n\n")
         })
         XCTAssertEqual(ids, ["id, with comma", "second"])
     }

@@ -69,7 +69,7 @@ struct ParticipantChats {
             clauses.append("""
                 c.ROWID IN (SELECT chj.chat_id FROM chat_handle_join chj
                             JOIN handle h ON h.ROWID = chj.handle_id
-                            WHERE h.id IN (\(SQLFragments.placeholders(group.count))))
+                            WHERE \(HandleLookup.matches(group)))
                 """)
             params += group.map { $0 as Any }
         }

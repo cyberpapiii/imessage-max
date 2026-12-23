@@ -7,16 +7,13 @@ protocol ScriptRunning: Sendable {
 struct LiveScriptRunner: ScriptRunning {
     let access: MessagesAccess
     let stager: OutgoingFileStager
-    let runScript: ScriptExecutor
 
     init(
         access: MessagesAccess,
-        stager: OutgoingFileStager = OutgoingFileStager(),
-        runScript: @escaping ScriptExecutor = ScriptGate.shared.run
+        stager: OutgoingFileStager = OutgoingFileStager()
     ) {
         self.access = access
         self.stager = stager
-        self.runScript = runScript
     }
 
     /// The send blocks its thread while it starts Messages, waits for the
@@ -52,14 +49,15 @@ struct LiveScriptRunner: ScriptRunning {
             case .success(let transfer):
                 return TransferMonitor.waitForCompletion(
                     of: transfer.staged, transferIds: transfer.ids, until: transfer.deadline, stager: stager,
-                    statusQuery: { transferId in
-                        // Messages may have quit or crashed since the handoff.
-                        // Started by the query itself it would show its window.
-                        access.prepareForScript()
-                        return try TransferMonitor.transferStatus(id: transferId, runScript: runScript)
-                    })
+                    statusQuery: { try TransferMonitor.transferStatus(id: $0, query: queryAfterDispatch) })
             }
         }
+    }
+
+    /// Messages may have quit or crashed since the dispatch.
+    private func queryAfterDispatch(_ script: String, _ arguments: [String]) -> Result<String, SendError> {
+        access.scripts.startMessages(for: "a transfer check")
+        return access.scripts.query(script, arguments)
     }
 
     private struct HandedOffTransfer {
@@ -76,7 +74,7 @@ struct LiveScriptRunner: ScriptRunning {
         do {
             defer { source.close() }
             if let blocked = access.prepareForSend() { throw blocked }
-            baseline = Set(try TransferMonitor.outgoingTransferIds(named: source.trackingName, runScript: runScript))
+            baseline = Set(try TransferMonitor.outgoingTransferIds(named: source.trackingName, query: access.scripts.query))
             staged = try stager.stage(source)
         } catch {
             return .failure(Self.notStarted(error))
@@ -92,10 +90,7 @@ struct LiveScriptRunner: ScriptRunning {
         do {
             let ids = try TransferMonitor.newTransferIds(
                 named: staged.trackingName, excluding: baseline, until: deadline,
-                idQuery: { name in
-                    access.prepareForScript()
-                    return try TransferMonitor.outgoingTransferIds(named: name, runScript: runScript)
-                })
+                idQuery: { try TransferMonitor.outgoingTransferIds(named: $0, query: queryAfterDispatch) })
             return .success(HandedOffTransfer(staged: staged, ids: ids, deadline: deadline))
         } catch {
             return .failure(TransferMonitor.queryFailed(error, staged: staged, stager: stager))
@@ -118,23 +113,8 @@ struct LiveScriptRunner: ScriptRunning {
         case .text(let body): (.text, body, "")
         case .file(let staged): (.file, staged.fileURL.path, staged.trackingName)
         }
-        let result: Result<Void, SendFailure>
-        let script = SendScript.source(target.scriptKind, payloadKind)
-        switch runScript(script, [target.scriptArgument, payloadArgument]) {
-        case .failure(.timeout):
-            result = .failure(SendFailure(.timeout, disposition: .mayHaveCompleted))
-        case .failure(let error):
-            result = .failure(SendFailure(error, disposition: .notStarted))
-        case .success(let output):
-            result = SendScript.interpretResult(
-                stdout: output.stdout,
-                stderr: output.stderr,
-                terminationStatus: output.terminationStatus,
-                sentFileName: sentFileName,
-                missingTargetError: target.missingTargetError
-            )
-        }
-        access.noteScriptOutcome(result)
-        return result
+        return access.scripts.dispatch(
+            SendScript.source(target.scriptKind, payloadKind), [target.scriptArgument, payloadArgument],
+            sentFileName: sentFileName, missingTargetError: target.missingTargetError)
     }
 }

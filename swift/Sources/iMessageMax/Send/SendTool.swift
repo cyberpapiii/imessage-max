@@ -3,8 +3,6 @@ import IMessageMaxContract
 import MCP
 
 struct SendTool: Sendable {
-    private let db: Database
-    private let resolver: ContactResolver
     private let reservations: SendReservations?
     private let runner: any ScriptRunning
     private let verifier: SendVerifier
@@ -19,8 +17,6 @@ struct SendTool: Sendable {
         reservations: SendReservations? = nil,
         accountStatus: @escaping IMessageAccountProbe = { nil }
     ) {
-        self.db = db
-        self.resolver = resolver
         self.reservations = reservations
         self.runner = runner
         self.verifier = verifier ?? SendVerifier(db: db)
@@ -145,11 +141,11 @@ struct SendTool: Sendable {
     func explainingAccount(_ response: SendResponse) async -> SendResponse {
         guard [.uncertain, .failedDelivery].contains(response.status),
               let status = await accountStatus(),
-              [.signedOut, .disabled, .noAccount, .connecting].contains(status)
+              status.blocksSending || status == .connecting
         else { return response }
         return response.adding(
             note: "Messages reports its iMessage account as \(status.rawValue), which may be why. "
-                + (DiagnoseTool.accountCapability(status).fix ?? "Run diagnose again in a minute."))
+                + (status.capability.fix ?? "Run diagnose again in a minute."))
     }
 
     private func send(
@@ -288,7 +284,7 @@ struct SendTool: Sendable {
         }
 
         switch verification {
-        case .confirmed(let guid, _):
+        case .confirmed(let guid):
             if let pendingNote {
                 return .pending(
                     pendingNote, deliveredTo: resolved.deliveredTo, chat: resolved.chat,
@@ -310,7 +306,7 @@ struct SendTool: Sendable {
                 deliveredTo: resolved.deliveredTo, chat: resolved.chat,
                 transportError: textTransportError
             )
-        case .mismatch(let actualChatId, _):
+        case .mismatch(let actualChatId):
             return .mismatch(
                 intendedChat: resolved.chat,
                 actualChatId: actualChatId,

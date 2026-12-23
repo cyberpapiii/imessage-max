@@ -77,8 +77,8 @@ final class DiagnoseToolTests: XCTestCase {
         XCTAssertEqual(counter.calls, 2)
     }
 
-    private static let bareExecutable = DiagnoseTool.GrantHolder(executable: "/opt/bin/imessage-max")
-    private static let inApp = DiagnoseTool.GrantHolder(
+    private static let bareExecutable = GrantHolder(executable: "/opt/bin/imessage-max")
+    private static let inApp = GrantHolder(
         executable: "/Applications/iMessage Max.app/Contents/MacOS/imessage-max")
 
     func testPermissionDeniedFixIsActionable() async throws {
@@ -105,7 +105,7 @@ final class DiagnoseToolTests: XCTestCase {
         XCTAssertEqual(DiagnoseToolTests.inApp, .app("/Applications/iMessage Max.app"))
         XCTAssertEqual(DiagnoseToolTests.bareExecutable, .executable("/opt/bin/imessage-max"))
         XCTAssertEqual(
-            DiagnoseTool.GrantHolder(executable: "/tmp/Contents/MacOS/imessage-max"),
+            GrantHolder(executable: "/tmp/Contents/MacOS/imessage-max"),
             .executable("/tmp/Contents/MacOS/imessage-max"))
     }
 
@@ -170,8 +170,8 @@ final class DiagnoseToolTests: XCTestCase {
             // The app's steps restart the helper themselves.
             XCTAssertFalse(fix.contains("Restart"), "in-app fix asks for a restart: \(fix)")
         }
-        XCTAssertTrue(fullDisk.hasSuffix(DiagnoseTool.appRechecks), fullDisk)
-        XCTAssertTrue(contactsDenied.hasSuffix(DiagnoseTool.appRechecks), contactsDenied)
+        XCTAssertTrue(fullDisk.hasSuffix(SetupFix.appRechecks), fullDisk)
+        XCTAssertTrue(contactsDenied.hasSuffix(SetupFix.appRechecks), contactsDenied)
     }
 
     /// The companion's first-use notice waits on this count.

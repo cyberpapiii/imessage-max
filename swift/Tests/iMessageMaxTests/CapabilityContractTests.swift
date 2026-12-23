@@ -121,7 +121,7 @@ final class CapabilityContractTests: XCTestCase {
 
     private func diagnosePower(
         _ sleep: SleepSettings, keepAwake: KeepAwake.State = .init(),
-        holder: DiagnoseTool.GrantHolder = .app("/Applications/iMessage Max.app")
+        holder: GrantHolder = .app("/Applications/iMessage Max.app")
     ) async throws -> DiagnoseResult.Power? {
         try await DiagnoseTool.execute(
             resolver: ContactResolver(seedCache: [:]),

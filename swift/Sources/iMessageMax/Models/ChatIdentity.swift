@@ -1,6 +1,6 @@
 import Foundation
 
-struct ChatIdentity: Codable {
+struct ChatIdentity: Encodable {
     let mcpId: String
     let guid: String?
     let displayName: String
@@ -21,7 +21,7 @@ struct ChatIdentity: Codable {
         case aliases
     }
 
-    struct Participant: Codable {
+    struct Participant: Encodable {
         let handle: String
         let displayName: String
         let contactName: String?

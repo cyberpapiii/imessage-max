@@ -192,9 +192,10 @@ final class MessagesAccessTests: XCTestCase {
     func testTextSendStartsMessagesHiddenBeforeItsScript() {
         let fake = FakeMessages(running: false, answer: .authorized)
         let runner = LiveScriptRunner(
-            access: fake.access(memory: AutomationMemory(folder: folder)),
-            runScript: fake.script(output: Self.resultLine("ok", "completed", "0", "")))
-        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+            access: fake.access(
+                memory: AutomationMemory(folder: folder),
+                runScript: fake.script(output: Self.resultLine("ok", "completed", "0", ""))))
+        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         guard case .success = result else { return XCTFail("expected success, got \(result)") }
         XCTAssertEqual(fake.events, ["launch", "script"])
         XCTAssertEqual(AutomationMemory(folder: folder).answer, .authorized)
@@ -206,20 +207,22 @@ final class MessagesAccessTests: XCTestCase {
         let source = folder.appendingPathComponent("photo.txt")
         try Data("x".utf8).write(to: source)
         let runner = LiveScriptRunner(
-            access: fake.access(memory: AutomationMemory(folder: folder)),
-            stager: OutgoingFileStager(root: stagingRoot),
-            runScript: fake.script(output: ""))
-        _ = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123", chatId: nil))
+            access: fake.access(
+                memory: AutomationMemory(folder: folder),
+                runScript: fake.script(output: "")),
+            stager: OutgoingFileStager(root: stagingRoot))
+        _ = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123"))
         XCTAssertEqual(fake.events.prefix(2), ["launch", "script"])
     }
 
     func testMissingFileDoesNotStartMessages() {
         let fake = FakeMessages(running: false, answer: .authorized)
         let runner = LiveScriptRunner(
-            access: fake.access(memory: AutomationMemory(folder: folder)),
-            stager: OutgoingFileStager(root: folder.appendingPathComponent("staging", isDirectory: true)),
-            runScript: fake.script(output: ""))
-        _ = runner.sendBlocking(.file(path: "/definitely/missing/file.png"), to: .participant(handle: "+15555550123", chatId: nil))
+            access: fake.access(
+                memory: AutomationMemory(folder: folder),
+                runScript: fake.script(output: "")),
+            stager: OutgoingFileStager(root: folder.appendingPathComponent("staging", isDirectory: true)))
+        _ = runner.sendBlocking(.file(path: "/definitely/missing/file.png"), to: .participant(handle: "+15555550123"))
         XCTAssertEqual(fake.events, [])
     }
 
@@ -230,10 +233,11 @@ final class MessagesAccessTests: XCTestCase {
     func testNotDeterminedSendStopsBeforeAnyScript() {
         let fake = FakeMessages(running: false, answer: .notDetermined)
         let runner = LiveScriptRunner(
-            access: fake.access(memory: AutomationMemory(folder: folder)),
-            runScript: fake.script(output: Self.resultLine("ok", "completed", "0", "")))
+            access: fake.access(
+                memory: AutomationMemory(folder: folder),
+                runScript: fake.script(output: Self.resultLine("ok", "completed", "0", ""))))
         let started = ContinuousClock.now
-        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         XCTAssertLessThan(ContinuousClock.now - started, .seconds(1))
         guard case .failure(let failure) = result, case .automationPermissionRequired = failure.error else {
             return XCTFail("expected an Automation stop, got \(result)")
@@ -248,8 +252,9 @@ final class MessagesAccessTests: XCTestCase {
     func testDeniedSendStopsBeforeAnyScript() {
         let fake = FakeMessages(running: true, answer: .denied)
         let runner = LiveScriptRunner(
-            access: fake.access(memory: AutomationMemory(folder: folder)),
-            runScript: fake.script(output: Self.resultLine("ok", "completed", "0", "")))
+            access: fake.access(
+                memory: AutomationMemory(folder: folder),
+                runScript: fake.script(output: Self.resultLine("ok", "completed", "0", ""))))
         let result = runner.sendBlocking(.text("hello"), to: .chat(guid: "iMessage;-;x", chatId: 1))
         guard case .failure(let failure) = result, case .automationPermissionRequired = failure.error else {
             return XCTFail("expected an Automation stop, got \(result)")
@@ -265,10 +270,11 @@ final class MessagesAccessTests: XCTestCase {
         let source = folder.appendingPathComponent("photo.txt")
         try Data("x".utf8).write(to: source)
         let runner = LiveScriptRunner(
-            access: fake.access(memory: AutomationMemory(folder: folder)),
-            stager: OutgoingFileStager(root: stagingRoot),
-            runScript: fake.script(output: ""))
-        let result = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123", chatId: nil))
+            access: fake.access(
+                memory: AutomationMemory(folder: folder),
+                runScript: fake.script(output: "")),
+            stager: OutgoingFileStager(root: stagingRoot))
+        let result = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123"))
         guard case .failure(let failure) = result, case .automationPermissionRequired = failure.error else {
             return XCTFail("expected an Automation stop, got \(result)")
         }
@@ -281,9 +287,10 @@ final class MessagesAccessTests: XCTestCase {
     func testHungMessagesFailsTheSendFastAsNotStarted() {
         let fake = FakeMessages(running: true, answer: .messagesNotResponding)
         let runner = LiveScriptRunner(
-            access: fake.access(memory: AutomationMemory(folder: folder)),
-            runScript: fake.script(output: Self.resultLine("ok", "completed", "0", "")))
-        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+            access: fake.access(
+                memory: AutomationMemory(folder: folder),
+                runScript: fake.script(output: Self.resultLine("ok", "completed", "0", ""))))
+        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         guard case .failure(let failure) = result, case .messagesAppUnavailable = failure.error else {
             return XCTFail("expected Messages unavailable, got \(result)")
         }
@@ -296,9 +303,10 @@ final class MessagesAccessTests: XCTestCase {
     func testUnansweredCheckStillRunsTheScript() {
         let fake = FakeMessages(running: false, answer: .authorized, launchSucceeds: false)
         let runner = LiveScriptRunner(
-            access: fake.access(memory: AutomationMemory(folder: folder)),
-            runScript: fake.script(output: Self.resultLine("ok", "completed", "0", "")))
-        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+            access: fake.access(
+                memory: AutomationMemory(folder: folder),
+                runScript: fake.script(output: Self.resultLine("ok", "completed", "0", ""))))
+        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         guard case .success = result else { return XCTFail("expected success, got \(result)") }
         XCTAssertEqual(fake.events, ["launch", "script"])
     }
@@ -324,13 +332,14 @@ final class MessagesAccessTests: XCTestCase {
             return .success(Osascript.Output(stdout: stdout, stderr: "", terminationStatus: 0))
         }
         let runner = LiveScriptRunner(
-            access: fake.access(memory: AutomationMemory(folder: folder)),
+            access: fake.access(
+                memory: AutomationMemory(folder: folder),
+                runScript: script),
             // The stager refuses a root under a symlink, and /var is one.
             stager: OutgoingFileStager(
                 root: URL(fileURLWithPath: try XCTUnwrap(SecurePath.absoluteLexicalPath(folder.path)))
-                    .appendingPathComponent("staging", isDirectory: true)),
-            runScript: script)
-        let result = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123", chatId: nil))
+                    .appendingPathComponent("staging", isDirectory: true)))
+        let result = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123"))
         guard case .success = result else { return XCTFail("expected success, got \(result)") }
         XCTAssertEqual(fake.events, ["launch", "script", "script", "launch", "script", "launch", "script"])
     }
@@ -340,10 +349,11 @@ final class MessagesAccessTests: XCTestCase {
         memory.remember(.authorized)
         let fake = FakeMessages(running: true, answer: .authorized)
         let runner = LiveScriptRunner(
-            access: fake.access(memory: memory),
-            runScript: fake.script(output: Self.resultLine(
-                "failure", "not_started", "-1743", "Not authorized to send Apple events to Messages.")))
-        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+            access: fake.access(
+                memory: memory,
+                runScript: fake.script(output: Self.resultLine(
+                    "failure", "not_started", "-1743", "Not authorized to send Apple events to Messages."))))
+        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         guard case .failure(let failure) = result, case .automationPermissionRequired = failure.error else {
             return XCTFail("expected an Automation refusal, got \(result)")
         }
@@ -355,11 +365,72 @@ final class MessagesAccessTests: XCTestCase {
         memory.remember(.authorized)
         let fake = FakeMessages(running: true, answer: .authorized)
         let runner = LiveScriptRunner(
-            access: fake.access(memory: memory),
-            runScript: fake.script(output: Self.resultLine(
-                "failure", "not_started", "-1728", "Can't get participant.")))
-        _ = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+            access: fake.access(
+                memory: memory,
+                runScript: fake.script(output: Self.resultLine(
+                    "failure", "not_started", "-1728", "Can't get participant."))))
+        _ = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         XCTAssertEqual(AutomationMemory(folder: folder).answer, .authorized)
+    }
+
+    /// macOS has not asked yet, so there is no switch in System Settings to
+    /// turn on.
+    func testASendNeverAskedAboutGetsTheFixDiagnoseGives() async throws {
+        for answer in [PermissionStatus.notDetermined, .denied] {
+            let fake = FakeMessages(running: true, answer: answer)
+            let access = fake.access(memory: AutomationMemory(folder: folder), runScript: fake.script(output: ""))
+            let result = LiveScriptRunner(access: access).sendBlocking(
+                .text("hello"), to: .participant(handle: "+15555550123"))
+            guard case .failure(let failure) = result else { return XCTFail("expected a stop, got \(result)") }
+
+            let diagnosed = try await DiagnoseTool.execute(
+                resolver: ContactResolver(seedCache: [:]),
+                dbProbe: { (true, .accessible) },
+                automationProbe: { access.automationStatus() })
+            let fix = try XCTUnwrap(diagnosed.capabilities[CapabilityKey.permAutomation.rawValue]?.fix)
+            XCTAssertTrue(
+                failure.error.localizedDescription.contains(fix), "\(answer): \(failure.error.localizedDescription)")
+        }
+    }
+
+    /// -1744 means macOS would have to ask, which is not a refusal.
+    func testAScriptThatNeedsConsentIsNotRememberedAsDenied() {
+        let memory = AutomationMemory(folder: folder)
+        memory.remember(.authorized)
+        let fake = FakeMessages(running: true, answer: .authorized)
+        _ = LiveScriptRunner(
+            access: fake.access(
+                memory: memory,
+                runScript: fake.script(output: Self.resultLine("failure", "not_started", "-1744", "Consent needed.")))
+        ).sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
+        XCTAssertEqual(AutomationMemory(folder: folder).answer, .notDetermined)
+    }
+
+    /// The check before the send can end without an answer. The first script
+    /// of a file send is a transfer query, not the send itself.
+    func testARefusedFileSendReportsAndRemembersTheRefusal() throws {
+        let memory = AutomationMemory(folder: folder)
+        memory.remember(.authorized)
+        let fake = FakeMessages(running: true, answer: .checkFailed(-1))
+        let source = folder.appendingPathComponent("photo.txt")
+        try Data("x".utf8).write(to: source)
+        let refused: ScriptExecutor = { _, _ in
+            .success(Osascript.Output(
+                stdout: "", stderr: "execution error: Not authorized to send Apple events to Messages. (-1743)",
+                terminationStatus: 1))
+        }
+        let result = LiveScriptRunner(
+            access: fake.access(
+                memory: memory, runScript: refused),
+            stager: OutgoingFileStager(
+                root: URL(fileURLWithPath: try XCTUnwrap(SecurePath.absoluteLexicalPath(folder.path)))
+                    .appendingPathComponent("staging", isDirectory: true))
+        ).sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123"))
+        guard case .failure(let failure) = result, case .automationPermissionRequired = failure.error else {
+            return XCTFail("expected an Automation refusal, got \(result)")
+        }
+        XCTAssertEqual(failure.disposition, .notStarted)
+        XCTAssertEqual(AutomationMemory(folder: folder).answer, .denied)
     }
 
     // MARK: Diagnose
@@ -432,12 +503,16 @@ private final class FakeMessages: Sendable {
     func setAnswer(_ answer: PermissionStatus) { state.withLock { $0.answer = answer } }
     func launchSucceeds(_ succeeds: Bool) { state.withLock { $0.launchSucceeds = succeeds } }
 
-    func access(memory: AutomationMemory, clock: FakeClock = FakeClock()) -> MessagesAccess {
+    func access(
+        memory: AutomationMemory, clock: FakeClock = FakeClock(),
+        runScript: @escaping ScriptExecutor = { _, _ in .failure(.messagesAppUnavailable) }
+    ) -> MessagesAccess {
         MessagesAccess(
             memory: memory,
             check: { prompt in self.check(prompt: prompt) },
             launch: { reason in self.launch(reason) },
-            now: { clock.now })
+            now: { clock.now },
+            runScript: runScript)
     }
 
     func script(output: String) -> ScriptExecutor {

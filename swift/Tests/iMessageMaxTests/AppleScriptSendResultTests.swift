@@ -1,3 +1,4 @@
+import IMessageMaxContract
 import XCTest
 @testable import iMessageMax
 
@@ -36,7 +37,7 @@ final class AppleScriptSendResultTests: XCTestCase {
         let result = interpret("IMESSAGE_MAX_RESULT\tfailure\tnot_started\t-1743\tNot authorized to send Apple events to Messages.\n")
         guard case .failure(let failure) = result else { return XCTFail("expected failure") }
         XCTAssertEqual(failure.disposition, .notStarted)
-        XCTAssertEqual(failure.error.localizedDescription, SendError.automationPermissionRequired.localizedDescription)
+        XCTAssertEqual(failure.error.localizedDescription, SendError.automationPermissionRequired(.denied).localizedDescription)
     }
 
     func testErrorMessageContainingTabsIsPreserved() {
@@ -140,13 +141,14 @@ final class AppleScriptSendResultTests: XCTestCase {
     }
 
     func testLocalizedPermissionRefusalsClassifyByNumber() throws {
-        for (errno, message) in [
-            ("-1743", "Nicht berechtigt, Apple-Events an „Nachrichten“ zu senden."),
-            ("-1743", "Non autorisé à envoyer des événements Apple à Messages."),
-            ("-1744", "「メッセージ」にApple Eventを送信するにはユーザの同意が必要です。"),
+        for (errno, message, expected) in [
+            ("-1743", "Nicht berechtigt, Apple-Events an „Nachrichten“ zu senden.", PermissionStatus.denied),
+            ("-1743", "Non autorisé à envoyer des événements Apple à Messages.", .denied),
+            ("-1744", "「メッセージ」にApple Eventを送信するにはユーザの同意が必要です。", .notDetermined),
         ] {
             let error = try XCTUnwrap(failure(errno, message)).error
-            guard case .automationPermissionRequired = error else { return XCTFail("\(errno) \(message): \(error)") }
+            guard case .automationPermissionRequired(let status) = error else { return XCTFail("\(errno) \(message): \(error)") }
+            XCTAssertEqual(status, expected, message)
         }
     }
 

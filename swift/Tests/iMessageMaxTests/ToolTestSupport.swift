@@ -304,11 +304,14 @@ func makeTestCatalog() -> ToolCatalog {
 
 /// Never reaches Messages: Automation reads as authorized and launching
 /// does nothing, so no test starts Messages or waits for it.
-func makeTestMessagesAccess() -> MessagesAccess {
+func makeTestMessagesAccess(
+    runScript: @escaping ScriptExecutor = { _, _ in .failure(.messagesAppUnavailable) }
+) -> MessagesAccess {
     MessagesAccess(
         memory: AutomationMemory(folder: nil),
         check: { _ in (true, .authorized) },
-        launch: { _ in false })
+        launch: { _ in false },
+        runScript: runScript)
 }
 
 func makeTestSetupPermissions() -> SetupPermissionService {

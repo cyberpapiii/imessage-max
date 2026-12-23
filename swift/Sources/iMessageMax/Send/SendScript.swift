@@ -145,8 +145,10 @@ enum SendScript {
     /// AppleScript error numbers. The message text is localized (and differs
     /// even between en_US and en_GB), so the number decides wherever it is known.
     enum ErrorNumber {
-        /// errAEEventNotPermitted, errAEEventWouldRequireUserConsent
-        static let permission: Set<Int> = [-1743, -1744]
+        /// errAEEventNotPermitted
+        static let denied = -1743
+        /// errAEEventWouldRequireUserConsent
+        static let notDetermined = -1744
         /// errAENoSuchObject ("Can't get …"), errAECoercionFail
         static let missingTarget: Set<Int> = [-1728, -1700]
         /// procNotFound, connectionInvalid
@@ -157,6 +159,10 @@ enum SendScript {
         /// iMessage account is turned on, and no SMS account fits. Positive,
         /// so it is outside the ranges Apple's errors use.
         static let noSendingAccount = 28_100
+
+        static func isAboutTheSend(_ number: Int) -> Bool {
+            number == noSendingAccount || fileNotFound.contains(number) || missingTarget.contains(number)
+        }
     }
 
     /// Classifies a failed script by its AppleScript error number: the
@@ -170,15 +176,13 @@ enum SendScript {
         sentFileName: String,
         missingTargetError: SendError
     ) -> SendError {
+        let number = errorNumber ?? trailingErrorNumber(rawStderr)
+        if let error = accessError(rawStderr, number: number) { return error }
         let stderr = Osascript.normalizingApostrophes(rawStderr).lowercased()
 
-        switch errorNumber ?? trailingErrorNumber(rawStderr) {
+        switch number {
         case ErrorNumber.noSendingAccount?:
             return .noSendingAccount
-        case let number? where ErrorNumber.permission.contains(number):
-            return .automationPermissionRequired
-        case let number? where ErrorNumber.unavailable.contains(number):
-            return .messagesAppUnavailable
         case let number? where ErrorNumber.fileNotFound.contains(number):
             return .fileNotFound(sentFileName)
         case let number? where ErrorNumber.missingTarget.contains(number):
@@ -187,19 +191,6 @@ enum SendScript {
             return namesTheFile ? unclassified(rawStderr) : missingTargetError
         default:
             break
-        }
-
-        if stderr.contains("not allowed") ||
-            stderr.contains("not authorized") ||
-            stderr.contains("assistive access")
-        {
-            return .automationPermissionRequired
-        }
-
-        if stderr.contains("connection is invalid") ||
-            stderr.contains("application isn't running")
-        {
-            return .messagesAppUnavailable
         }
 
         if stderr.contains("no such file") ||
@@ -217,6 +208,41 @@ enum SendScript {
         }
 
         return unclassified(rawStderr)
+    }
+
+    /// A failed script that only reads: there is no file or recipient to blame.
+    static func classifyQueryFailure(_ rawStderr: String) -> SendError {
+        accessError(rawStderr, number: trailingErrorNumber(rawStderr)) ?? unclassified(rawStderr)
+    }
+
+    /// The failures any script can meet: no Automation access, or no Messages.
+    private static func accessError(_ rawStderr: String, number: Int?) -> SendError? {
+        switch number {
+        case ErrorNumber.denied?:
+            return .automationPermissionRequired(.denied)
+        case ErrorNumber.notDetermined?:
+            return .automationPermissionRequired(.notDetermined)
+        case let number? where ErrorNumber.unavailable.contains(number):
+            return .messagesAppUnavailable
+        case let number? where ErrorNumber.isAboutTheSend(number):
+            return nil
+        default:
+            break
+        }
+
+        let stderr = Osascript.normalizingApostrophes(rawStderr).lowercased()
+        if stderr.contains("not allowed") ||
+            stderr.contains("not authorized") ||
+            stderr.contains("assistive access")
+        {
+            return .automationPermissionRequired(.denied)
+        }
+        if stderr.contains("connection is invalid") ||
+            stderr.contains("application isn't running")
+        {
+            return .messagesAppUnavailable
+        }
+        return nil
     }
 
     private static func unclassified(_ rawStderr: String) -> SendError {

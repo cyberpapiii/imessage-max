@@ -9,6 +9,9 @@ import Foundation
 /// new transfer id shows up. After that it polls that id alone, and another
 /// send of the same name can start.
 enum TransferMonitor {
+    /// Runs a script that reads from Messages and returns what it printed.
+    typealias Query = (_ script: String, _ arguments: [String]) -> Result<String, SendError>
+
     enum Observation {
         case finished
         case failed
@@ -57,9 +60,9 @@ enum TransferMonitor {
 
     static func outgoingTransferIds(
         named trackingName: String,
-        runScript: ScriptExecutor
+        query: Query
     ) throws -> [String] {
-        try output(of: idsForNameScript, [trackingName], runScript: runScript)
+        try query(idsForNameScript, [trackingName]).get()
             .split(whereSeparator: \.isNewline)
             .map { String($0).trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
@@ -67,24 +70,10 @@ enum TransferMonitor {
 
     static func transferStatus(
         id transferId: String,
-        runScript: ScriptExecutor
+        query: Query
     ) throws -> String {
-        let status = try output(of: statusForIdScript, [transferId], runScript: runScript)
+        let status = try query(statusForIdScript, [transferId]).get()
         return status == "missing value" ? "" : status
-    }
-
-    private static func output(of script: String, _ arguments: [String], runScript: ScriptExecutor) throws -> String {
-        let execution = try runScript(script, arguments).get()
-        let output = execution.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard execution.terminationStatus == 0 else {
-            let raw = output.isEmpty ? execution.stderr : output
-            guard let line = Osascript.clientSafeFirstLine(raw, logLabel: "transfer status stderr (scrubbed)") else {
-                throw SendError.failed("Transfer status query failed. Check the server log for details.")
-            }
-            throw SendError.failed(line.isEmpty ? "transfer status query failed" : line)
-        }
-        return output
     }
 
     static func interpret(_ statuses: [String]) -> Observation {
