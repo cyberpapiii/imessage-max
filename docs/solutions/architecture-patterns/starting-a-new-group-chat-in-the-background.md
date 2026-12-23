@@ -62,7 +62,7 @@ The first version drove the user's own Messages and refused when it was on scree
 - `NSRunningApplication.processIdentifier` can become -1, and a signal to -1 goes to every process the user has. Read the pid once.
 - macOS lists an app for up to 70 ms after it has gone.
 
-The built code made 5 unsent drafts in a row this way. One came right after a copy was left behind by a killed process, and one started over after a simulated visit by the user. No window of the copy was seen on any display. Sending from a second copy has not been tried.
+The built code made 5 unsent drafts in a row this way. One came right after a copy was left behind by a killed process, and one started over after a simulated visit by the user. No window of the copy was seen on any display. The installed helper then sent one approved message to two fictional numbers this way: one new group, one row in chat.db, `confirmed` in 5.7 s. No window of the copy was seen in 2,623 samples over 30 s, while the user switched apps, and the saved window position was unchanged.
 
 ## Not tried
 
