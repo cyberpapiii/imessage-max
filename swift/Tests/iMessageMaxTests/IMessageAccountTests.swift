@@ -9,13 +9,6 @@ import XCTest
 final class IMessageAccountTests: XCTestCase {
     private typealias Record = MessagesAccountRecord
 
-    private final class Box<Value: Sendable>: Sendable {
-        let value: Mutex<Value>
-        init(_ value: Value) { self.value = Mutex(value) }
-        var current: Value { value.withLock { $0 } }
-        func update(_ change: (inout Value) -> Void) { value.withLock { change(&$0) } }
-    }
-
     // MARK: The script's report
 
     /// Output of the account script on a signed-in Mac (macOS 26). Three

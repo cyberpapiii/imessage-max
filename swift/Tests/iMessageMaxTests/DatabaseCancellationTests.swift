@@ -6,29 +6,28 @@ final class DatabaseCancellationTests: XCTestCase {
     func testAQueryStopsAtTheNextRowOnceItsTaskIsCancelled() async throws {
         let fixture = try ToolTestDatabase(name: "db-cancel")
         let db = fixture.database()
+        let rows = Box(0)
         let firstRow = TestGate()
         let cancelled = TestGate()
         let task = Task {
-            var rows = 0
-            do {
-                try db.visit(Self.counting(to: 1_000_000, "SELECT x FROM c")) { _ in
-                    rows += 1
-                    if rows == 1 {
-                        firstRow.open()
-                        cancelled.block()
-                    }
+            try db.visit(Self.counting(to: 1_000_000, "SELECT x FROM c")) { _ in
+                rows.update { $0 += 1 }
+                if !firstRow.isOpen {
+                    firstRow.open()
+                    cancelled.block()
                 }
-                XCTFail("a cancelled query finished")
-            } catch DatabaseError.cancelled {}
-            return rows
+            }
         }
         let started = await firstRow.wait()
         XCTAssertTrue(started)
         task.cancel()
         cancelled.open()
 
-        let rows = try await task.value
-        XCTAssertEqual(rows, 1)
+        do {
+            try await task.value
+            XCTFail("a cancelled query finished")
+        } catch DatabaseError.cancelled {}
+        XCTAssertEqual(rows.current, 1)
     }
 
     /// The cancelled query yields one row and then computes for far longer

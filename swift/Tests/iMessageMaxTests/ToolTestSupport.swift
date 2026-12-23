@@ -246,6 +246,15 @@ final class TestGate: Sendable {
     func wait() async -> Bool { await eventually(.seconds(10)) { isOpen } }
 }
 
+/// A value that tasks share. Swift 6.3, which CI uses, rejects a local
+/// `Mutex` or `var` that a closure inside a `Task` captures.
+final class Box<Value: Sendable>: Sendable {
+    private let value: Mutex<Value>
+    init(_ value: Value) { self.value = Mutex(value) }
+    var current: Value { value.withLock { $0 } }
+    func update(_ change: (inout Value) -> Void) { value.withLock { change(&$0) } }
+}
+
 /// The server executable built beside the tests, or the one that
 /// IMESSAGE_MAX_BINARY names, such as the release binary.
 func helperBinary() throws -> URL {
