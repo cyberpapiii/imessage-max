@@ -323,7 +323,6 @@ final class GetMessagesSinceToolTests: XCTestCase {
         XCTAssertEqual(messages.map { $0["late"] as? Bool }, [true, nil, nil])
         XCTAssertNil(json["skipped_old"], "skipped_old appears only with max_age")
 
-        // The same rows read from an earlier cursor are judged the same way.
         let wider = try decodeJSONDictionary(from: try await tool.execute(args: ["since_rowid": .int(0)]))
         let late = try decodeJSONArray(wider["messages"]).filter { $0["late"] as? Bool == true }
         XCTAssertEqual(late.map { $0["id"] as? String }, ["msg_3"])
@@ -355,8 +354,6 @@ final class GetMessagesSinceToolTests: XCTestCase {
         XCTAssertEqual(try decodeJSONArray(json["messages"]).compactMap { $0["late"] as? Bool }, [])
     }
 
-    /// Bob's message sets how new chat.db already is. Alice's row after it is
-    /// five hours older, so it is late whether or not the read includes Bob.
     func testALateRowIsLateInAFilteredReadToo() async throws {
         let now = AppleTime.fromDate(Date())
         let fixture = try ToolTestDatabase(name: "messages-since-late-filtered")

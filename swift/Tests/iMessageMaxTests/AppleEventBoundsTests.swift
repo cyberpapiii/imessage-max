@@ -3,7 +3,6 @@ import Synchronization
 import XCTest
 @testable import iMessageMax
 
-/// A hung Messages and a burst of sends must cost bounded time and threads.
 /// No test here sends anything or talks to Messages: the probes are fakes,
 /// and the real osascript runs only `delay`.
 final class AppleEventBoundsTests: XCTestCase {
@@ -23,7 +22,6 @@ final class AppleEventBoundsTests: XCTestCase {
         let first = clock.measure { XCTAssertNil(probe.run()) }
         XCTAssertLessThan(first, .seconds(1))
 
-        // Callers while the probe is stuck give up on time and start nothing.
         let results = Mutex<[OSStatus?]>([])
         DispatchQueue.concurrentPerform(iterations: 8) { _ in
             let answer = probe.run()

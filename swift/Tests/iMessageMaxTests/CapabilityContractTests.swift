@@ -95,8 +95,6 @@ final class CapabilityContractTests: XCTestCase {
         XCTAssertTrue(stopped?.note?.contains("get_messages_since") == true)
     }
 
-    /// The lane reaches diagnose through the dispatch task local, so the
-    /// same catalog answers differently per connection.
     func testDispatchHandsTheLaneToTheTool() async throws {
         let catalog = ToolCatalog([
             ToolDefinition(name: "lane", description: "", inputSchema: .object([:])) { _ in

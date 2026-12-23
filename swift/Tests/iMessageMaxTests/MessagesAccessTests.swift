@@ -299,7 +299,7 @@ final class MessagesAccessTests: XCTestCase {
     }
 
     /// When macOS cannot answer (Messages did not start hidden), the script
-    /// still runs and reports for itself, as before.
+    /// still runs and reports for itself.
     func testUnansweredCheckStillRunsTheScript() {
         let fake = FakeMessages(running: false, answer: .authorized, launchSucceeds: false)
         let runner = LiveScriptRunner(
@@ -406,8 +406,7 @@ final class MessagesAccessTests: XCTestCase {
         XCTAssertEqual(AutomationMemory(folder: folder).answer, .notDetermined)
     }
 
-    /// The check before the send can end without an answer. The first script
-    /// of a file send is a transfer query, not the send itself.
+    /// The check before the send can end without an answer.
     func testARefusedFileSendReportsAndRemembersTheRefusal() throws {
         let memory = AutomationMemory(folder: folder)
         memory.remember(.authorized)
@@ -476,7 +475,6 @@ final class MessagesAccessTests: XCTestCase {
     }
 }
 
-/// Messages as the helper sees it, with a log of what it was asked.
 private final class FakeMessages: Sendable {
     private struct State {
         var running: Bool
@@ -543,7 +541,6 @@ private final class FakeMessages: Sendable {
     }
 }
 
-/// A clock the test moves by hand.
 private final class FakeClock: Sendable {
     private let current = Mutex(ContinuousClock.now)
     var now: ContinuousClock.Instant { current.withLock { $0 } }

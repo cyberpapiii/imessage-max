@@ -33,7 +33,6 @@ final class UpdateWatcherTests: XCTestCase {
     func testANewFileMustLookTheSameTwiceBeforeTheHelperStops() {
         var replacement = ExecutableReplacement(original: file(inode: 1), idleWait: 120)
         XCTAssertEqual(replacement.observe(file(inode: 2, size: 10), callsInFlight: 0, now: 0), .settling)
-        // Still being written: it grew since the last read.
         XCTAssertEqual(replacement.observe(file(inode: 2, size: 20), callsInFlight: 0, now: 5), .settling)
         XCTAssertEqual(replacement.observe(file(inode: 2, size: 20), callsInFlight: 0, now: 10), .restart(idle: true))
     }
@@ -59,12 +58,10 @@ final class UpdateWatcherTests: XCTestCase {
         _ = replacement.observe(file(inode: 2), callsInFlight: 1, now: 0)
         XCTAssertEqual(replacement.observe(file(inode: 2), callsInFlight: 1, now: 5), .waitingForIdle(calls: 1))
         XCTAssertEqual(replacement.observe(file(inode: 1), callsInFlight: 1, now: 10), .unchanged)
-        // A later update starts the wait afresh.
         XCTAssertEqual(replacement.observe(file(inode: 3), callsInFlight: 1, now: 200), .settling)
         XCTAssertEqual(replacement.observe(file(inode: 3), callsInFlight: 1, now: 205), .waitingForIdle(calls: 1))
     }
 
-    /// The Dispatch-timer driver, with a fake file and a fake in-flight count.
     func testTheWatcherFiresOnceWhenTheReplacedHelperIsIdle() throws {
         let current = Mutex(file(inode: 1))
         let inFlight = Mutex(1)
@@ -96,8 +93,6 @@ final class UpdateWatcherTests: XCTestCase {
         XCTAssertTrue(watcher.requestedRestart)
     }
 
-    /// A complete update ends message waits before the wait for idle, so a
-    /// wait_for_messages call never holds the restart for idleWait.
     func testACompleteUpdateEndsMessageWaitsAndRestartsOnceTheyReturn() async throws {
         let current = Mutex(file(inode: 1))
         let arrivals = MessageArrivals()
@@ -201,7 +196,6 @@ final class AgentDefinitionCheckTests: XCTestCase {
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
 
-    /// An app bundle with a helper and a plist, and a support folder.
     private func install(plist: String, recorded: String?) throws -> (executable: String, support: URL) {
         let app = root.appendingPathComponent("Test Max.app")
         let macOS = app.appendingPathComponent("Contents/MacOS")

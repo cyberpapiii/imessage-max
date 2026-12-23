@@ -159,8 +159,7 @@ final class SSEChannelTests: XCTestCase {
 final class SessionManagerLifecycleTests: XCTestCase {
 
     /// 088 #33: a full table refused every new client until a session had
-    /// been idle 300 s, and said nothing. The least recently active session
-    /// now makes room, with one log line.
+    /// been idle 300 s, and said nothing.
     func testAtTheCapTheLeastRecentlyActiveSessionMakesRoom() async throws {
         let clock = Mutex<TimeInterval>(1_000)
         let manager = SessionManager(
@@ -194,7 +193,6 @@ final class SessionManagerLifecycleTests: XCTestCase {
         for id in live { await manager.terminateSession(sessionId: id) }
     }
 
-    /// Only slots held by sessions still being created cannot be freed.
     func testCreateSessionWhileEverySlotIsStillStartingReturnsAtCapacity() async {
         let started = DispatchSemaphore(value: 0)
         var configuration = HTTPTransport.Configuration(maxSessions: 1, cleanupInterval: .seconds(60))

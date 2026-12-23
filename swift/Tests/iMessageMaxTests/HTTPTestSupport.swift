@@ -7,8 +7,6 @@ import NIOCore
 import XCTest
 @testable import iMessageMax
 
-/// The token every test transport requires. Tests that check rejection
-/// build their own headers.
 let testAccessToken = AccessToken.generate()
 var testAuthorization: String { "Bearer \(testAccessToken.encoded)" }
 

@@ -5,9 +5,7 @@ import Synchronization
 import XCTest
 @testable import iMessageMax
 
-/// Messages is never started or told anything here. The account reads are
-/// fakes that return what a signed-in, signed-out, disabled or SMS-only Mac
-/// reports, and the one real-shaped output is copied from a signed-in Mac.
+/// Messages is never started or told anything here.
 final class IMessageAccountTests: XCTestCase {
     private typealias Record = MessagesAccountRecord
 
@@ -69,7 +67,6 @@ final class IMessageAccountTests: XCTestCase {
 
     func testSignedIn() {
         XCTAssertEqual(status([Record(service: "iMessage", enabled: true, connection: "connected"), sms]), .signedIn)
-        // A second, turned-off account does not hide the working one.
         XCTAssertEqual(status([
             Record(service: "iMessage", enabled: false, connection: "disconnected"),
             Record(service: "iMessage", enabled: true, connection: "connected"),

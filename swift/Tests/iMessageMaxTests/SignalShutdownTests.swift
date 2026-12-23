@@ -91,7 +91,6 @@ final class SignalShutdownTests: XCTestCase {
         }
     }
 
-    /// The companion's toggle reaches a running helper, with no restart.
     func testTheSettingIsReadWhenTheServerStops() throws {
         let turnedOff = try SpawnedServer(stayStopped: false)
         try turnedOff.setStayStopped(true)
@@ -198,7 +197,6 @@ final class PortInUseTests: XCTestCase {
         XCTAssertEqual(waiting["port"] as? Int, first.port)
         XCTAssertNotNil(waiting["fix"], "\(waiting)")
 
-        // Past the first retries: still up, and the line was logged once.
         Thread.sleep(forTimeInterval: 2.5)
         XCTAssertTrue(second.isRunning, second.stderr)
         XCTAssertEqual(second.stderr.components(separatedBy: inUse).count - 1, 1, second.stderr)
@@ -234,8 +232,6 @@ final class PortInUseTests: XCTestCase {
         XCTAssertTrue(reason.contains(folder), reason)
     }
 
-    /// diagnose's `http` field, asked over the helper's socket on the
-    /// stateless lane, as a stdio bridge would.
     private func diagnoseOverSocket(_ path: String) throws -> [String: Any] {
         let fd = try connectClient(SocketPath.resolve(override: path))
         defer { close(fd) }
@@ -258,7 +254,6 @@ final class UpdateRestartTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let executable = folder.appendingPathComponent("imessage-max")
         try FileManager.default.copyItem(at: try SpawnedServer.binary(), to: executable)
-        // Keep running off: a quit would leave the helper down, an update must not.
         let server = try SpawnedServer(stayStopped: true, executable: executable)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(server.isRunning, server.stderr)
@@ -268,7 +263,6 @@ final class UpdateRestartTests: XCTestCase {
         try FileManager.default.copyItem(at: try SpawnedServer.binary(), to: staged)
         XCTAssertEqual(rename(staged.path, executable.path), 0)
 
-        // One read to see it, one to see the copy finished, then a drain.
         let status = try server.waitForExit(within: 30)
         XCTAssertEqual(status, KeepRunning.relaunchExitCode, server.stderr)
         XCTAssertTrue(server.stderr.contains("Executable replaced on disk"), server.stderr)
@@ -406,7 +400,6 @@ private final class SpawnedServer {
 
     var stderr: String { (try? String(contentsOf: stderrURL, encoding: .utf8)) ?? "" }
 
-    /// Waits for the server to exit on its own, and returns its exit status.
     func waitForExit(within seconds: TimeInterval) throws -> Int32 {
         guard exited.wait(timeout: .now() + seconds) == .success else {
             throw SpawnError("server still running after \(seconds) s: \(Self.tail(stderrURL))")
@@ -426,7 +419,6 @@ private final class SpawnedServer {
         return true
     }
 
-    /// Runs the server binary with `arguments` until it exits by itself.
     static func runToExit(_ arguments: [String], within seconds: TimeInterval = 10) throws -> (status: Int32, stderr: String) {
         let process = Process()
         let exited = DispatchSemaphore(value: 0)

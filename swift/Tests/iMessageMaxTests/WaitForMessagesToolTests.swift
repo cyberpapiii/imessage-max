@@ -8,7 +8,6 @@ import Synchronization
 import XCTest
 @testable import iMessageMax
 
-/// Polls `condition` on a Dispatch timer until it holds or `timeout` passes.
 func eventually(_ timeout: Duration = .seconds(5), _ condition: @Sendable () -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
@@ -116,8 +115,6 @@ final class WaitForMessagesToolTests: XCTestCase {
         now - Int64(200 - rowid) * 1_000_000_000
     }
 
-    /// Alice's DM (chat 1) holds her row 100 and my reply 101. Bob and Alice
-    /// share the group, chat 2.
     private func makeFixture() throws -> ToolTestDatabase {
         let fixture = try ToolTestDatabase(name: "wait-for-messages")
         try fixture.execute("PRAGMA journal_mode=WAL;")
@@ -184,8 +181,6 @@ final class WaitForMessagesToolTests: XCTestCase {
         XCTAssertEqual(try itemIds(json, "messages"), ["msg_101"])
     }
 
-    /// The whole path: a row lands in chat.db, MessageWatcher sees it, and
-    /// the blocked call returns it.
     func testAMessageThatArrivesWhileWaitingEndsTheWait() async throws {
         let fixture = try makeFixture()
         let arrivals = MessageArrivals()
@@ -237,8 +232,6 @@ final class WaitForMessagesToolTests: XCTestCase {
         XCTAssertEqual(json["next_rowid"] as? Int, 104)
     }
 
-    /// A timeout still moves the cursor past rows the filters skipped, and
-    /// get_messages_since from the old cursor still sees them.
     func testATimeoutAdvancesTheCursorPastRowsThatDidNotMatch() async throws {
         let fixture = try makeFixture()
         try say(fixture, 102, "me too", chat: 2, from: 2)
@@ -364,8 +357,6 @@ final class WaitForMessagesLaneTests: XCTestCase {
         }
     }
 
-    /// beginStop is the drain SIGUSR1 and an installed update start, and the
-    /// one SIGTERM starts through the service group.
     func testAStopEndsAnHTTPWaitWithStoppingBeforeTheDrainBound() async throws {
         let fixture = try fixture()
         let arrivals = MessageArrivals()

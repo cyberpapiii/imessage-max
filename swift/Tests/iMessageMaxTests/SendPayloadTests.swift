@@ -86,7 +86,6 @@ final class SendPayloadTests: XCTestCase {
         XCTAssertNil(SendTarget.participant(handle: "a@x.com").validationError)
     }
 
-    /// The backstop refuses before it starts osascript, so no process runs.
     func testOsascriptRefusesNULArguments() {
         guard case .failure(.invalidParams(let message)) = Osascript.run("return 1", arguments: ["a\u{0}b"]) else {
             return XCTFail("Expected osascript to refuse a NUL argument")
