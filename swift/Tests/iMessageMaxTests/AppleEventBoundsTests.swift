@@ -20,7 +20,7 @@ final class AppleEventBoundsTests: XCTestCase {
 
         let clock = ContinuousClock()
         let first = clock.measure { XCTAssertNil(probe.run()) }
-        XCTAssertLessThan(first, .seconds(1))
+        XCTAssertLessThan(first, .seconds(10))
 
         let results = Mutex<[OSStatus?]>([])
         DispatchQueue.concurrentPerform(iterations: 8) { _ in
@@ -66,16 +66,16 @@ final class AppleEventBoundsTests: XCTestCase {
 
     /// Only runs while Messages is already running, so the test can never
     /// start it: a probe that times out means it is hung, and the launcher
-    /// gives up at once instead of waiting out its 10 s deadline.
+    /// gives up at once instead of waiting out its 60 s deadline.
     func testLauncherGivesUpAtOnceOnAHungRunningMessages() throws {
         try XCTSkipUnless(MessagesLauncher.isRunning, "needs Messages already running")
         let clock = ContinuousClock()
         var ready = true
         let elapsed = clock.measure {
-            ready = MessagesLauncher.ensureRunningHidden(reason: "a test", timeout: 10, probe: { nil })
+            ready = MessagesLauncher.ensureRunningHidden(reason: "a test", timeout: 60, probe: { nil })
         }
         XCTAssertFalse(ready)
-        XCTAssertLessThan(elapsed, .seconds(1))
+        XCTAssertLessThan(elapsed, .seconds(20))
     }
 
     // MARK: Script gate

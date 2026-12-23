@@ -84,6 +84,30 @@ final class QueryPlanTests: XCTestCase {
         }
     }
 
+    /// Reactions are read once for the page. Reading them in a subquery for
+    /// each message walks every message that often, and hung search on a
+    /// real chat.db.
+    func testReactionsAreNotReadPerMessage() async throws {
+        let fixture = try indexedHiddenChatFixture()
+        let db = fixture.database()
+        for (tool, arguments) in [
+            ("search", ["query": "zebra"]), ("search", ["query": "zebr", "fuzzy": true]),
+            ("get_context", ["message_id": "msg_1"]), ("get_context", ["chat_id": "chat1", "contains": "zebra"]),
+            ("get_messages", ["chat_id": "chat1"]), ("get_unread", ["format": "messages"]),
+        ] as [(String, [String: Value])] {
+            let recorded = try await plans {
+                let json = try await callTool(tool, arguments, database: db)
+                XCTAssertNil(json["error"], "\(tool): \(json)")
+            }
+            XCTAssertFalse(recorded.isEmpty, tool)
+            for plan in recorded {
+                for (step, next) in zip(plan, plan.dropFirst()) where step.hasPrefix("CORRELATED") {
+                    XCTAssertFalse(next.hasPrefix("SCAN"), "\(tool) \(arguments) walks a table for each row: \(plan)")
+                }
+            }
+        }
+    }
+
     private func plans(_ body: () async throws -> Void) async rethrows -> [[String]] {
         Database.queryPlansForTesting = []
         defer { Database.queryPlansForTesting = nil }
