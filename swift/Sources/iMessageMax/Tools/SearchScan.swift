@@ -183,16 +183,16 @@ struct SearchScan {
                 found.cursor = TimelineCursor.next(after: found.rows.last?.message, pageFull: true)
                 return found
             }
-            guard fetched.count == fetchLimit, let last = fetched.last?.message, let date = last.date else {
+            guard fetched.count == fetchLimit, let last = fetched.last?.message else {
                 return found
             }
             if budget.isSpent(rowsRead: rowsRead) {
                 found.cursor = TimelineCursor.next(after: last, pageFull: true)
                 found.stop = SearchScanStop(
-                    searchedTo: TimeUtils.formatISO(AppleTime.toDate(date)), rowsRead: rowsRead)
+                    searchedTo: TimeUtils.formatISO(AppleTime.toDate(last.date)), rowsRead: rowsRead)
                 return found
             }
-            resumeAt = TimelineCursor(date: date, messageId: last.id)
+            resumeAt = TimelineCursor(date: last.date, messageId: last.id)
         }
     }
 }

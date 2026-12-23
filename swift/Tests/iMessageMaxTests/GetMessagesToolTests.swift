@@ -411,7 +411,7 @@ final class GetMessagesToolTests: XCTestCase {
         XCTAssertEqual(chat["id"] as? String, "chat50")
     }
 
-    func testMoreAndCursorAgreeOnNullDatePageBoundary() async throws {
+    func testAPageEndingOnAnUndatedMessageHasACursor() async throws {
         let fixture = try ToolTestDatabase(name: "get-messages-null-date")
         try fixture.insertHandle(rowId: 1, handle: "+15550000001")
         try fixture.insertChat(rowId: 7, guid: "null-date-chat", displayName: "Null Date")
@@ -431,18 +431,10 @@ final class GetMessagesToolTests: XCTestCase {
         }
         try fixture.execute("UPDATE message SET date = NULL WHERE ROWID IN (1, 4)")
 
-        let tool = GetMessagesTool(db: fixture.database(), resolver: ContactResolver(seedCache: [:]))
-        let response = try decodeJSONDictionary(from:
-            await tool.execute(args: [
-                "chat_id": .string("chat7"),
-                "limit": .int(3),
-            ])
+        let pages = try await collectPages(
+            "get_messages", ["chat_id": "chat7", "limit": 3], resultsKey: "messages", database: fixture.database()
         )
-        XCTAssertEqual(try decodeJSONArray(response["messages"]).count, 3)
-        XCTAssertEqual(
-            response["more"] as? Bool,
-            response["cursor"] != nil && !(response["cursor"] is NSNull)
-        )
+        XCTAssertEqual(pages.ids, ["msg_3", "msg_2", "msg_4", "msg_1"])
     }
 
     func testGroupEventsAreRenderedAsEventObjects() async throws {

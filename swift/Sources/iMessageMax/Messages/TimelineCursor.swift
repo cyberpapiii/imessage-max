@@ -25,12 +25,14 @@ extension QueryBuilder {
 }
 
 struct TimelineCursor: Equatable {
-    let date: Int64
+    /// nil after a message that has no date.
+    let date: Int64?
     let messageId: Int64
 
-    static func encode(date: Int64?, messageId: Int64) -> String? {
-        guard let date else { return nil }
-        return "\(date):\(messageId)"
+    private static let undated = "-"
+
+    static func encode(date: Int64?, messageId: Int64) -> String {
+        "\(date.map(String.init) ?? undated):\(messageId)"
     }
 
     static func next(after last: MessageRecord?, pageFull: Bool) -> String? {
@@ -40,11 +42,9 @@ struct TimelineCursor: Equatable {
 
     static func decode(_ raw: String) -> TimelineCursor? {
         let parts = raw.split(separator: ":")
-        guard parts.count == 2,
-              let date = Int64(parts[0]),
-              let messageId = Int64(parts[1]) else {
-            return nil
-        }
+        guard parts.count == 2, let messageId = Int64(parts[1]) else { return nil }
+        if parts[0] == undated { return TimelineCursor(date: nil, messageId: messageId) }
+        guard let date = Int64(parts[0]) else { return nil }
         return TimelineCursor(date: date, messageId: messageId)
     }
 
@@ -53,7 +53,16 @@ struct TimelineCursor: Equatable {
     /// from the cursor and stops at the LIMIT. The equivalent `date < ? OR
     /// (date = ? AND ROWID < ?)` led it to collect and sort every older row:
     /// 0.89 s against 2 ms per page over 500k messages.
+    ///
+    /// SQLite sorts a missing date below every other. Newest first, a page
+    /// after a dated message leaves undated ones out, because asking for them
+    /// too (`OR date IS NULL`) loses the range.
     func predicate(descending: Bool, _ alias: String = "m") -> (sql: String, params: [Any]) {
+        guard let date else {
+            return descending
+                ? ("(\(alias).date IS NULL AND \(alias).ROWID < ?)", [messageId])
+                : ("(\(alias).date IS NOT NULL OR \(alias).ROWID > ?)", [messageId])
+        }
         let op = descending ? "<" : ">"
         return (
             "(\(alias).date \(op)= ? AND (\(alias).date \(op) ? OR \(alias).ROWID \(op) ?))",

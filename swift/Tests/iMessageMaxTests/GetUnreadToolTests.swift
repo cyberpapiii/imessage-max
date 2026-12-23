@@ -191,4 +191,17 @@ final class GetUnreadToolTests: XCTestCase {
         XCTAssertEqual(second["total_unread"] as? Int, 1)
         XCTAssertEqual(second["chats_with_unread"] as? Int, 1)
     }
+
+    func testAPageEndingOnAnUndatedMessageHasACursor() async throws {
+        let fixture = try directChatFixture(name: "unread-null-date")
+        for row in 1...4 {
+            try fixture.insertMessage(rowId: row, guid: "N\(row)", text: "m\(row)", date: fixtureDay(row), isFromMe: false, handleId: 1)
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+        }
+        try fixture.execute("UPDATE message SET date = NULL WHERE ROWID IN (3, 4)")
+        let pages = try await collectPages(
+            "get_unread", ["format": "messages", "since": "all", "limit": 1], resultsKey: "messages", database: fixture.database()
+        )
+        XCTAssertEqual(pages.ids, ["msg_3", "msg_4", "msg_1", "msg_2"])
+    }
 }
