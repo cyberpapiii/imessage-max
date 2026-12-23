@@ -1,8 +1,6 @@
 import Foundation
 import MCP
 
-/// What get_attachment returns: one JSON metadata block, then the blocks that
-/// carry the attachment itself (images, or text).
 struct AttachmentContent {
     let metadata: AttachmentMetadataSummary
     let blocks: [Tool.Content]
@@ -43,7 +41,6 @@ struct AttachmentMetadataSummary: Encodable {
     let name: String
     let chat: ChatReference?
     let available: Bool
-    /// Type-specific fields, encoded at the top level beside the ones above.
     var detail: (any Encodable & Sendable)?
 
     private enum CodingKeys: String, CodingKey {
@@ -255,7 +252,6 @@ struct GetAttachment: Sendable {
         }
     }
 
-    /// Scans with no text layer come back as images of their first pages.
     static let scannedPagesShown = 3
 
     private func documentContent(_ file: AttachmentFile, variant: ImageVariant, text: TextRequest) throws -> TypedAttachmentContent {

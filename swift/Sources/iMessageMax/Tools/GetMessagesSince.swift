@@ -63,7 +63,6 @@ actor GetMessagesSinceTool {
         self.resolver = resolver
     }
 
-    /// The reply `wait_for_messages` extends with its status.
     static let replyFields = ["messages": "array", "next_rowid": "integer", "has_more": "boolean",
                               "current_rowid": "integer", "since_rowid": "integer", "stalled": "boolean"]
     static let optionalReplyFields = ["cursor_reset": "boolean"]
@@ -107,9 +106,6 @@ actor GetMessagesSinceTool {
         return [.plainText(try FormatUtils.encodeJSON(response))]
     }
 
-    /// One read of the rows above a cursor. `wait_for_messages` reads with
-    /// the sender filters and without late history; `get_messages_since`
-    /// reads everything.
     struct Query {
         var sinceRowid: Int
         var scope: ChatScope

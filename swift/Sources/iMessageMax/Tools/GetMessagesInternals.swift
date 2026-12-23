@@ -44,8 +44,7 @@ extension GetMessagesTool {
         var gapHours: Double?
     }
 
-    /// Splits a page, newest first, into sessions wherever a gap reaches
-    /// `sessionGapNanoseconds`. Session 1 holds the oldest message on the page.
+    /// `rows` must be newest first. Session 1 holds the oldest message on the page.
     func splitIntoSessions(_ rows: [MessageRecord]) -> (marks: [Int64: SessionMark], sessions: [GetMessagesResponse.SessionInfo]) {
         var marks: [Int64: SessionMark] = [:]
         var sessions: [(id: String, first: MessageRecord, count: Int)] = []
