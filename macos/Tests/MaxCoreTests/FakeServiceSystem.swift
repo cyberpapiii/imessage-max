@@ -152,12 +152,13 @@ func agentPlist(
 
 func configuration(
   label: String = ServiceDefaults.launchdLabel, bundleID: String = ServiceDefaults.companionBundleID,
-  port: Int = 8080, app: String = "/Applications/iMessage Max.app", home: URL
+  port: Int = 8080, extraArguments: [String] = [],
+  app: String = "/Applications/iMessage Max.app", home: URL
 ) throws -> ServiceConfiguration {
   try ServiceConfiguration(
     plist: agentPlist(
       label: label, bundleID: bundleID,
-      arguments: [ServiceDefaults.executableName, "--http", "--port", String(port)]),
+      arguments: [ServiceDefaults.executableName, "--http", "--port", String(port)] + extraArguments),
     plistName: "\(label).plist", bundleIdentifier: bundleID,
     bundleURL: URL(fileURLWithPath: app), home: home)
 }

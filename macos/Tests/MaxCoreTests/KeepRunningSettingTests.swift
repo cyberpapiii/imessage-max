@@ -8,34 +8,21 @@ import Testing
   private let home = FileManager.default.temporaryDirectory
     .appendingPathComponent("keep-running-\(UUID().uuidString)")
 
-  private func configuration(_ extra: [String] = []) throws -> ServiceConfiguration {
-    let plist = try PropertyListSerialization.data(
-      fromPropertyList: [
-        "Label": ServiceDefaults.launchdLabel, "BundleProgram": ServiceDefaults.helperBundlePath,
-        "AssociatedBundleIdentifiers": [ServiceDefaults.companionBundleID],
-        "ProgramArguments": [ServiceDefaults.executableName, "--http"] + extra,
-      ], format: .xml, options: 0)
-    return try ServiceConfiguration(
-      plist: plist, plistName: "\(ServiceDefaults.launchdLabel).plist",
-      bundleIdentifier: ServiceDefaults.companionBundleID,
-      bundleURL: URL(fileURLWithPath: "/Applications/iMessage Max.app"), home: home)
-  }
-
   @Test func theFileSitsBesideTheTokenTheHelperReads() throws {
-    let standard = KeepRunningSetting(configuration: try configuration())
+    let standard = KeepRunningSetting(configuration: try configuration(home: home))
     #expect(
       standard.marker
         == home.appendingPathComponent(ServiceDefaults.tokenPath).deletingLastPathComponent()
         .appendingPathComponent(ServiceDefaults.stayStoppedFileName))
 
     let variant = KeepRunningSetting(
-      configuration: try configuration(["--token-file", "/tmp/imax-test/token"]))
+      configuration: try configuration(extraArguments: ["--token-file", "/tmp/imax-test/token"], home: home))
     #expect(variant.marker.path == "/tmp/imax-test/\(ServiceDefaults.stayStoppedFileName)")
   }
 
   @Test func onByDefaultAndOffOnlyWhileTheFileExists() throws {
     defer { try? FileManager.default.removeItem(at: home) }
-    let setting = KeepRunningSetting(configuration: try configuration())
+    let setting = KeepRunningSetting(configuration: try configuration(home: home))
     #expect(setting.isOn)
 
     // The helper has not made its folder yet: turning off makes it 0700.
@@ -58,7 +45,7 @@ import Testing
 
   @Test func keepAwakeIsOffByDefaultAndOnOnlyWhileItsFileExists() throws {
     defer { try? FileManager.default.removeItem(at: home) }
-    let config = try configuration()
+    let config = try configuration(home: home)
     let setting = KeepAwakeSetting(configuration: config)
     #expect(
       setting.marker
