@@ -1,8 +1,8 @@
 import Foundation
 
-/// One `message` row as every tool reads it. `text` is already extracted,
-/// because Messages.app often leaves `message.text` empty and keeps the text
-/// only in the `attributedBody` typedstream.
+/// `text` is already extracted, because Messages.app often leaves
+/// `message.text` empty and keeps the text only in the `attributedBody`
+/// typedstream.
 struct MessageRecord {
     let id: Int64
     let guid: String
@@ -66,7 +66,6 @@ struct MessageRecord {
     }
 }
 
-/// What the sender did to a message after sending it.
 enum MessageEdit: Equatable {
     case none
     case edited
