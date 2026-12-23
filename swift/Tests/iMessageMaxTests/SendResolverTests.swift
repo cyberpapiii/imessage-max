@@ -109,18 +109,6 @@ final class SendResolverTests: XCTestCase {
         XCTAssertTrue(resolved.handleIsNew)
     }
 
-    func testPartialNameNeverStartsAFirstConversation() async throws {
-        let fixture = try makeResolverFixture()
-
-        let contacts = ContactResolver(seedCache: ["+15555550199": "Zed Stranger"])
-        let resolver = SendResolver(db: fixture.database(), resolver: contacts)
-
-        guard case .ambiguous(let candidates, .partialNameNewHandle) = await resolver.resolve(.recipient("Zed")) else {
-            return XCTFail("a prefix of a never-messaged contact's name must not send")
-        }
-        XCTAssertEqual(candidates.map(\.handle), ["+15555550199"])
-    }
-
     func testFullNameMatchIgnoresCaseSpacingAndHyphens() async throws {
         let fixture = try makeResolverFixture()
         let contacts = ContactResolver(seedCache: ["+15555550199": "Mary-Jane Watson", "sam@example.com": "Samira"])

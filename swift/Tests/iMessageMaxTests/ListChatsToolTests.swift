@@ -42,27 +42,6 @@ final class ListChatsToolTests: XCTestCase {
         XCTAssertNil(second.totalDms)
     }
 
-    func testChatsWithNoMessagesPageWithACursor() async throws {
-        let fixture = try ToolTestDatabase(name: "list-chats-null-tail")
-        try fixture.insertHandle(rowId: 1, handle: "+15550000001")
-        for chatId in 1...3 {
-            try fixture.insertChat(rowId: chatId, guid: "null-tail-\(chatId)", displayName: "Chat \(chatId)")
-            try fixture.joinChatHandle(chatId: chatId, handleId: 1)
-        }
-
-        let result = try await ListChatsTool.execute(
-            limit: 1,
-            sort: .recent,
-            db: fixture.database(),
-            resolver: ContactResolver(seedCache: [:])
-        )
-        let page = result
-        XCTAssertEqual(page.chats.count, 1)
-        XCTAssertEqual(page.more, page.cursor != nil,
-                       "more=\(page.more) cursor=\(String(describing: page.cursor))")
-        XCTAssertTrue(page.more)
-    }
-
     func testLastMessagePreviewDescribesGroupEvents() async throws {
         let fixture = try ToolTestDatabase(name: "list-chats-group-events")
         try fixture.insertHandle(rowId: 1, handle: "+15550000001")

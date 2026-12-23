@@ -4,28 +4,9 @@ import XCTest
 
 final class MessageTextExtractorTests: XCTestCase {
 
-    func testSingleByteLength() {
-        let blob = typedstreamBlob(lengthField: [5], payload: Array("hello".utf8))
-        XCTAssertEqual(MessageTextExtractor.extractFromTypedstream(blob), "hello")
-    }
-
-    func testTwoByteLength0x81() {
-        let text = String(repeating: "a", count: 300)
-        let blob = typedstreamBlob(lengthField: [0x81, 0x2C, 0x01], payload: Array(text.utf8))
-        XCTAssertEqual(MessageTextExtractor.extractFromTypedstream(blob), text)
-    }
-
-    /// 0x82 carries a 4-byte length (088 #35). Reading 3 bytes left the
-    /// fourth length byte at the start of the text, so text of 32 KB or more
-    /// came back shifted by one byte, or as nil when that cut a character.
-    func testFourByteLength0x82() {
-        let text = String(repeating: "b", count: 70_000)
-        let blob = typedstreamBlob(lengthField: [0x82, 0x70, 0x11, 0x01, 0x00], payload: Array(text.utf8))
-        XCTAssertEqual(MessageTextExtractor.extractFromTypedstream(blob), text)
-    }
-
     /// Each side of each width change: 127 fits in one byte, 128 to 32767
-    /// take 0x81 and an int16, and 32768 up take 0x82 and an int32.
+    /// take 0x81 and an int16, and 32768 up take 0x82 and an int32. Reading
+    /// 3 bytes after 0x82 leaves the fourth at the start of the text (088 #35).
     func testLengthsAtEveryWidthBoundary() {
         for count in [1, 127, 128, 255, 256, 32_767, 32_768, 65_535, 65_536, 16_777_216] {
             let text = String(repeating: "x", count: count)

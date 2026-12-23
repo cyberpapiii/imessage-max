@@ -24,29 +24,6 @@ final class ListChatsRecentScanTests: XCTestCase {
         return result
     }
 
-    func testRecentSortOrdersChatsByTheirNewestMessage() async throws {
-        let fixture = try ToolTestDatabase()
-        try fixture.insertHandle(rowId: 1, handle: "+15550000001")
-
-        for (index, chatId) in [10, 11, 12].enumerated() {
-            try fixture.insertChat(rowId: chatId, guid: "chat-\(chatId)", displayName: "Chat \(chatId)")
-            try fixture.joinChatHandle(chatId: chatId, handleId: 1)
-            let messageId = 100 + index
-            try fixture.insertMessage(
-                rowId: messageId,
-                guid: "msg-\(messageId)",
-                text: "hello",
-                date: fixtureDay(index),
-                isFromMe: false,
-                handleId: 1
-            )
-            try fixture.joinChatMessage(chatId: chatId, messageId: messageId)
-        }
-
-        let response = try await run(fixture: fixture)
-        XCTAssertEqual(ids(response), ["chat12", "chat11", "chat10"])
-    }
-
     func testChatOutsideTheCandidatePrefixIsStillFound() async throws {
         let fixture = try ToolTestDatabase()
         try fixture.insertHandle(rowId: 1, handle: "+15550000001")

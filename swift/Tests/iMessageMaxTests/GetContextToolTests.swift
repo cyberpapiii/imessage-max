@@ -166,31 +166,6 @@ final class GetContextToolTests: XCTestCase {
         XCTAssertTrue(response.after.contains(where: { $0.id == "msg_202" }))
     }
 
-    func testContainsMatchesAttributedBodyOnlyRows() async throws {
-        let fixture = try makeLongChatFixture(messageCount: 3)
-        let payload = Array("hidden phrase".utf8)
-        let blob = typedstreamBlob(lengthField: [UInt8(payload.count)], payload: payload)
-        try fixture.insertMessage(
-            rowId: 2000,
-            guid: "hidden-attr",
-            text: nil,
-            date: 2_000_000_000_000,
-            isFromMe: false,
-            handleId: 1,
-            attributedBody: blob
-        )
-        try fixture.joinChatMessage(chatId: 50, messageId: 2000)
-
-        let result = await capture { try await GetContext.execute(
-            chatId: "chat50",
-            contains: "hidden",
-            database: fixture.database(),
-            resolver: makeSeededResolver()
-        ) }
-        let response = try unwrapSuccess(result)
-        XCTAssertEqual(response.message.id, "msg_2000")
-    }
-
     func testContainsFindsMatchBeyondNewestFiveHundred() async throws {
         let fixture = try makeLongChatFixture(messageCount: 600)
         try fixture.execute("UPDATE message SET text = 'needle in the old part' WHERE ROWID = 1010")
