@@ -45,8 +45,8 @@ final class SendTransferTrackingTests: XCTestCase {
         let pathA = try source("a", "photo.jpg")
         let pathB = try source("b", "Photo.jpg")
 
-        async let a = runner.send(.file(path: pathA), to: .participant(handle: "+15550000001", chatId: nil))
-        async let b = runner.send(.file(path: pathB), to: .participant(handle: "+15550000002", chatId: nil))
+        async let a = runner.send(.file(path: pathA), to: .participant(handle: "+15550000001"))
+        async let b = runner.send(.file(path: pathB), to: .participant(handle: "+15550000002"))
         let (resultA, resultB) = await (a, b)
 
         guard case .failure(let failure) = resultA, case .transferFailed = failure.error else {
@@ -64,7 +64,7 @@ final class SendTransferTrackingTests: XCTestCase {
             existing: [("old", "failed")],
             statusByRecipient: ["+15550000001": "finished"])
         let result = runner(messages).sendBlocking(
-            .file(path: try source("a", "photo.jpg")), to: .participant(handle: "+15550000001", chatId: nil))
+            .file(path: try source("a", "photo.jpg")), to: .participant(handle: "+15550000001"))
         guard case .success = result else { return XCTFail("expected success, got \(result)") }
         XCTAssertEqual(messages.statusQueries, ["t1"])
     }

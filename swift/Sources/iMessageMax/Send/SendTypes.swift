@@ -51,19 +51,19 @@ enum SendPayload: Sendable, Equatable {
 }
 
 enum SendTarget: Sendable, Equatable {
-    case participant(handle: String, chatId: Int64?)
+    case participant(handle: String)
     case chat(guid: String, chatId: Int64)
 
     var chatId: Int64? {
         switch self {
-        case .participant(_, let chatId): return chatId
+        case .participant: return nil
         case .chat(_, let chatId): return chatId
         }
     }
 
     var scriptArgument: String {
         switch self {
-        case .participant(let handle, _): return handle
+        case .participant(let handle): return handle
         case .chat(let guid, _): return guid
         }
     }
@@ -77,14 +77,14 @@ enum SendTarget: Sendable, Equatable {
 
     var missingTargetError: SendError {
         switch self {
-        case .participant(let handle, _): return .recipientNotFound(handle)
+        case .participant(let handle): return .recipientNotFound(handle)
         case .chat(let guid, _): return .chatNotFound(guid)
         }
     }
 
     var validationError: SendError? {
         switch self {
-        case .participant(let handle, _):
+        case .participant(let handle):
             if Osascript.containsNUL(handle) { return .invalidParams(Osascript.nulRejection) }
             return handle.count > 100 ? .invalidParams("Recipient too long") : nil
         case .chat(let guid, _):

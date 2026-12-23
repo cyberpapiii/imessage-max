@@ -171,15 +171,6 @@ final class IMessageAccountMonitor: Sendable {
         return answer
     }
 
-    /// The last definite answer, while it is fresh. Never runs a check.
-    var keptStatus: IMessageAccountStatus? {
-        let current = now()
-        return state.withLock { state in
-            guard let kept = state.kept, current - kept.at < cacheLifetime else { return nil }
-            return kept.status
-        }
-    }
-
     private func finish(_ flight: Flight, with answer: IMessageAccountStatus) {
         flight.answer.withLock { $0 = answer }
         let previous: IMessageAccountStatus? = state.withLock { state in

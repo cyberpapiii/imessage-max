@@ -208,7 +208,7 @@ struct SendResolver: Sendable {
     private func participantTarget(handle: String, displayName: String, isNew: Bool) async throws -> ResolvedSendTarget {
         guard let direct = try HandleLookup.latestDirectChat(for: handle, db: db) else {
             return ResolvedSendTarget(
-                target: .participant(handle: handle, chatId: nil),
+                target: .participant(handle: handle),
                 deliveredTo: [displayName],
                 chat: nil,
                 recipientHandle: handle,

@@ -103,7 +103,7 @@ final class SendResolverTests: XCTestCase {
         guard case .success(let resolved) = await resolver.resolve(.recipient("zed stranger")) else {
             return XCTFail("the full name of the one matching contact is an exact destination")
         }
-        XCTAssertEqual(resolved.target, .participant(handle: "+15555550199", chatId: nil))
+        XCTAssertEqual(resolved.target, .participant(handle: "+15555550199"))
         XCTAssertEqual(resolved.recipientHandle, "+15555550199")
         XCTAssertEqual(resolved.deliveredTo, ["Zed Stranger"])
         XCTAssertTrue(resolved.handleIsNew)
@@ -167,7 +167,7 @@ final class SendResolverTests: XCTestCase {
                 XCTFail("\(destination) should resolve to a new conversation")
                 continue
             }
-            XCTAssertEqual(resolved.target, .participant(handle: handle, chatId: nil), destination)
+            XCTAssertEqual(resolved.target, .participant(handle: handle), destination)
             XCTAssertEqual(resolved.recipientHandle, handle, destination)
             XCTAssertTrue(resolved.handleIsNew, destination)
         }
@@ -208,7 +208,7 @@ final class SendResolverTests: XCTestCase {
         guard case .success(let resolved) = await resolver.resolve(.recipient("Priya")) else {
             return XCTFail("Priya's one number is an exact destination")
         }
-        XCTAssertEqual(resolved.target, .participant(handle: "+919876543210", chatId: nil),
+        XCTAssertEqual(resolved.target, .participant(handle: "+919876543210"),
                        "the send must start a conversation with Priya's real number, never use the +1 stranger's chat")
     }
 
@@ -470,7 +470,7 @@ final class SendResolverTests: XCTestCase {
         guard case .success(let resolved) = await resolver.resolve(.recipient("+15550000001")) else {
             return XCTFail("should resolve")
         }
-        XCTAssertEqual(resolved.target, .participant(handle: "+15550000001", chatId: nil))
+        XCTAssertEqual(resolved.target, .participant(handle: "+15550000001"))
         XCTAssertNil(resolved.chat)
         XCTAssertEqual(resolved.recipientHandle, "+15550000001")
     }

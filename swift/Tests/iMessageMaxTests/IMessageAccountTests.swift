@@ -127,11 +127,9 @@ final class IMessageAccountTests: XCTestCase {
         XCTAssertEqual(monitor.status(), .signedIn)
         clock.advance(.seconds(59))
         XCTAssertEqual(monitor.status(), .signedIn)
-        XCTAssertEqual(monitor.keptStatus, .signedIn)
         XCTAssertEqual(reads.count, 1)
 
         clock.advance(.seconds(2))
-        XCTAssertNil(monitor.keptStatus)
         XCTAssertEqual(monitor.status(), .signedOut)
         XCTAssertEqual(reads.count, 2)
     }
@@ -181,9 +179,7 @@ final class IMessageAccountTests: XCTestCase {
 
         release.signal()
         let deadline = ContinuousClock.now + .seconds(5)
-        while monitor.keptStatus == nil, ContinuousClock.now < deadline {
-            _ = DispatchSemaphore(value: 0).wait(timeout: .now() + .milliseconds(10))
-        }
+        while monitor.status() != .signedOut, ContinuousClock.now < deadline {}
         XCTAssertEqual(monitor.status(), .signedOut, "the late answer is kept for the next caller")
         XCTAssertEqual(started.withLock { $0 }, 1)
     }

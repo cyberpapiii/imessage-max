@@ -195,7 +195,7 @@ final class MessagesAccessTests: XCTestCase {
             access: fake.access(
                 memory: AutomationMemory(folder: folder),
                 runScript: fake.script(output: Self.resultLine("ok", "completed", "0", ""))))
-        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         guard case .success = result else { return XCTFail("expected success, got \(result)") }
         XCTAssertEqual(fake.events, ["launch", "script"])
         XCTAssertEqual(AutomationMemory(folder: folder).answer, .authorized)
@@ -211,7 +211,7 @@ final class MessagesAccessTests: XCTestCase {
                 memory: AutomationMemory(folder: folder),
                 runScript: fake.script(output: "")),
             stager: OutgoingFileStager(root: stagingRoot))
-        _ = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123", chatId: nil))
+        _ = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123"))
         XCTAssertEqual(fake.events.prefix(2), ["launch", "script"])
     }
 
@@ -222,7 +222,7 @@ final class MessagesAccessTests: XCTestCase {
                 memory: AutomationMemory(folder: folder),
                 runScript: fake.script(output: "")),
             stager: OutgoingFileStager(root: folder.appendingPathComponent("staging", isDirectory: true)))
-        _ = runner.sendBlocking(.file(path: "/definitely/missing/file.png"), to: .participant(handle: "+15555550123", chatId: nil))
+        _ = runner.sendBlocking(.file(path: "/definitely/missing/file.png"), to: .participant(handle: "+15555550123"))
         XCTAssertEqual(fake.events, [])
     }
 
@@ -237,7 +237,7 @@ final class MessagesAccessTests: XCTestCase {
                 memory: AutomationMemory(folder: folder),
                 runScript: fake.script(output: Self.resultLine("ok", "completed", "0", ""))))
         let started = ContinuousClock.now
-        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         XCTAssertLessThan(ContinuousClock.now - started, .seconds(1))
         guard case .failure(let failure) = result, case .automationPermissionRequired = failure.error else {
             return XCTFail("expected an Automation stop, got \(result)")
@@ -274,7 +274,7 @@ final class MessagesAccessTests: XCTestCase {
                 memory: AutomationMemory(folder: folder),
                 runScript: fake.script(output: "")),
             stager: OutgoingFileStager(root: stagingRoot))
-        let result = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123", chatId: nil))
+        let result = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123"))
         guard case .failure(let failure) = result, case .automationPermissionRequired = failure.error else {
             return XCTFail("expected an Automation stop, got \(result)")
         }
@@ -290,7 +290,7 @@ final class MessagesAccessTests: XCTestCase {
             access: fake.access(
                 memory: AutomationMemory(folder: folder),
                 runScript: fake.script(output: Self.resultLine("ok", "completed", "0", ""))))
-        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         guard case .failure(let failure) = result, case .messagesAppUnavailable = failure.error else {
             return XCTFail("expected Messages unavailable, got \(result)")
         }
@@ -306,7 +306,7 @@ final class MessagesAccessTests: XCTestCase {
             access: fake.access(
                 memory: AutomationMemory(folder: folder),
                 runScript: fake.script(output: Self.resultLine("ok", "completed", "0", ""))))
-        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         guard case .success = result else { return XCTFail("expected success, got \(result)") }
         XCTAssertEqual(fake.events, ["launch", "script"])
     }
@@ -339,7 +339,7 @@ final class MessagesAccessTests: XCTestCase {
             stager: OutgoingFileStager(
                 root: URL(fileURLWithPath: try XCTUnwrap(SecurePath.absoluteLexicalPath(folder.path)))
                     .appendingPathComponent("staging", isDirectory: true)))
-        let result = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123", chatId: nil))
+        let result = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123"))
         guard case .success = result else { return XCTFail("expected success, got \(result)") }
         XCTAssertEqual(fake.events, ["launch", "script", "script", "launch", "script", "launch", "script"])
     }
@@ -353,7 +353,7 @@ final class MessagesAccessTests: XCTestCase {
                 memory: memory,
                 runScript: fake.script(output: Self.resultLine(
                     "failure", "not_started", "-1743", "Not authorized to send Apple events to Messages."))))
-        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+        let result = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         guard case .failure(let failure) = result, case .automationPermissionRequired = failure.error else {
             return XCTFail("expected an Automation refusal, got \(result)")
         }
@@ -369,7 +369,7 @@ final class MessagesAccessTests: XCTestCase {
                 memory: memory,
                 runScript: fake.script(output: Self.resultLine(
                     "failure", "not_started", "-1728", "Can't get participant."))))
-        _ = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+        _ = runner.sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         XCTAssertEqual(AutomationMemory(folder: folder).answer, .authorized)
     }
 
@@ -380,7 +380,7 @@ final class MessagesAccessTests: XCTestCase {
             let fake = FakeMessages(running: true, answer: answer)
             let access = fake.access(memory: AutomationMemory(folder: folder), runScript: fake.script(output: ""))
             let result = LiveScriptRunner(access: access).sendBlocking(
-                .text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+                .text("hello"), to: .participant(handle: "+15555550123"))
             guard case .failure(let failure) = result else { return XCTFail("expected a stop, got \(result)") }
 
             let diagnosed = try await DiagnoseTool.execute(
@@ -402,7 +402,7 @@ final class MessagesAccessTests: XCTestCase {
             access: fake.access(
                 memory: memory,
                 runScript: fake.script(output: Self.resultLine("failure", "not_started", "-1744", "Consent needed.")))
-        ).sendBlocking(.text("hello"), to: .participant(handle: "+15555550123", chatId: nil))
+        ).sendBlocking(.text("hello"), to: .participant(handle: "+15555550123"))
         XCTAssertEqual(AutomationMemory(folder: folder).answer, .notDetermined)
     }
 
@@ -425,7 +425,7 @@ final class MessagesAccessTests: XCTestCase {
             stager: OutgoingFileStager(
                 root: URL(fileURLWithPath: try XCTUnwrap(SecurePath.absoluteLexicalPath(folder.path)))
                     .appendingPathComponent("staging", isDirectory: true))
-        ).sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123", chatId: nil))
+        ).sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123"))
         guard case .failure(let failure) = result, case .automationPermissionRequired = failure.error else {
             return XCTFail("expected an Automation refusal, got \(result)")
         }
