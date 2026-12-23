@@ -22,10 +22,7 @@ struct WindowServer: @unchecked Sendable {
         }
 
         func bounds(ofDisplayWith desktop: UInt64) -> CGRect? {
-            var active = [CGDirectDisplayID](repeating: 0, count: 16)
-            var count: UInt32 = 0
-            CGGetActiveDisplayList(UInt32(active.count), &active, &count)
-            active = Array(active.prefix(Int(count)))
+            let active = Self.activeDisplays()
             let name = byDisplay.firstIndex { $0.contains(desktop) }.map { displays[$0] }
             let match = active.first { id in
                 CGDisplayCreateUUIDFromDisplayID(id).map {
@@ -35,6 +32,33 @@ struct WindowServer: @unchecked Sendable {
             // Shared desktops span the displays. The one furthest right has
             // no other beside its right edge.
             return match.map(CGDisplayBounds) ?? active.map(CGDisplayBounds).max { $0.maxX < $1.maxX }
+        }
+
+        /// Where a window shows only a sliver on the display of `desktop`.
+        func corner(onDisplayWith desktop: UInt64) -> CGRect? {
+            bounds(ofDisplayWith: desktop).map { Self.corner(on: $0, among: Self.activeDisplays().map(CGDisplayBounds)) }
+        }
+
+        /// The bottom right corner, or the bottom left when another display
+        /// is to the right and would show the rest of the window.
+        static func corner(on display: CGRect, among all: [CGRect]) -> CGRect {
+            // macOS keeps this much of Messages on the screen.
+            let titleBar: CGFloat = 52
+            let size = CGSize(width: 852, height: min(display.height * 0.9, 1000).rounded())
+            let corners = [display.maxX - 1, display.minX - size.width + 1].map {
+                CGRect(origin: CGPoint(x: $0, y: display.maxY - titleBar), size: size)
+            }
+            func spill(_ corner: CGRect) -> CGFloat {
+                all.filter { $0 != display }.map { $0.intersection(corner) }.reduce(0) { $0 + $1.width * $1.height }
+            }
+            return spill(corners[0]) <= spill(corners[1]) ? corners[0] : corners[1]
+        }
+
+        private static func activeDisplays() -> [CGDirectDisplayID] {
+            var active = [CGDirectDisplayID](repeating: 0, count: 16)
+            var count: UInt32 = 0
+            CGGetActiveDisplayList(UInt32(active.count), &active, &count)
+            return Array(active.prefix(Int(count)))
         }
 
         init() {}
@@ -142,6 +166,12 @@ struct WindowServer: @unchecked Sendable {
     func windowNumber(_ window: AXUIElement) -> UInt32? {
         var number: UInt32 = 0
         return windowID(window, &number) == .success && number != 0 ? number : nil
+    }
+
+    func bounds(ofWindow window: UInt32) -> CGRect? {
+        let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], window) as? [[String: Any]]
+        guard let bounds = info?.first?[kCGWindowBounds as String] as? NSDictionary else { return nil }
+        return CGRect(dictionaryRepresentation: bounds)
     }
 
     func hasWindowOnScreen(_ pid: pid_t) -> Bool {

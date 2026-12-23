@@ -215,8 +215,12 @@ struct SendTool: Sendable {
         var transportError: String? = nil
         if case .failure(let failure) = await groupStarter.start(
             handles: group.handles, text: text,
-            isRecorded: { [verifier] in
-                verifier.hasRecord(handles: group.handles, afterRowId: baseline, expectedText: text)
+            watchForRecord: { [verifier] in
+                let last = try? verifier.baseline()
+                return {
+                    guard let last else { return false }
+                    return verifier.hasRecord(handles: group.handles, afterRowId: last, expectedText: text)
+                }
             }) {
             transportError = ClientErrorMessages.sanitized(failure.error)
             guard failure.disposition == .mayHaveCompleted else { return .error(transportError ?? "") }

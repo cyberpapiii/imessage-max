@@ -6,8 +6,8 @@ import ApplicationServices
 /// Messages takes keys only while it believes it is active, and activating a
 /// hidden Messages puts its window on screen. So its process is assigned to a
 /// desktop nobody is looking at first. The user can still come to that
-/// desktop, so the window then moves to the corner of the screen, where a
-/// sliver of it would show. The full account is in
+/// desktop, so the copy is launched with its window in the corner of the
+/// screen, where a sliver of it would show. The full account is in
 /// docs/solutions/architecture-patterns/starting-a-new-group-chat-in-the-background.md.
 ///
 /// Blocks its thread. Call it through `MessagesAccess.offPool`.
@@ -26,13 +26,16 @@ final class HiddenMessagesWindow: DraftWindow {
     private var window: AXUIElement?
     private var bodyField: AXUIElement?
     private var parked: UInt64?
-    private var position: CGPoint?
+    private var number: UInt32?
+    private let userCame: () -> Void
     private var hasKeyboard = false
     /// The last walk through the window was cut short.
     private var stalled = false
 
-    init(server: WindowServer, pid: pid_t) {
+    /// `userCame` runs when the user has clicked the copy and it hid from them.
+    init(server: WindowServer, pid: pid_t, userCame: @escaping () -> Void = {}) {
         self.server = server
+        self.userCame = userCame
         self.pid = pid
         app = AXUIElementCreateApplication(pid)
         // Set on the app alone, it would not cover the windows inside it.
@@ -42,25 +45,28 @@ final class HiddenMessagesWindow: DraftWindow {
     // MARK: - Out of sight and back
 
     func open() throws(GroupStartProblem) {
-        guard !server.isFrontmost(pid) else { throw .messagesInUse }
         setHidden(true)
+        // The window server can still call it frontmost right after `close`.
+        guard waitUntil(2, { self.isHidden && !self.server.isFrontmost(self.pid) }) else { throw .messagesInUse }
         // A copy that has just started lists its window once it has one.
-        guard waitUntil(2, { self.isHidden }), waitUntil(5, { !self.windows().isEmpty }) else { throw .windowNotFound }
+        guard waitUntil(5, { !self.windows().isEmpty }) else { throw .windowNotFound }
         let windows = windows()
         window = windows.first { messageBox(in: $0) != nil } ?? windows.first
         guard !stalled else { throw .notAnswering }
+        number = window.flatMap(server.windowNumber)
         let desktops = server.desktops()
         guard let desktop = desktops.spare else { throw .noSpareDesktop }
         guard let display = desktops.bounds(ofDisplayWith: desktop) else { throw .windowNotFound }
-        position = window.flatMap(position(of:))
         server.assign(pid, to: desktop)
         parked = desktop
-        guard waitUntil(2, { self.isHidden && self.windowIsParked }) else {
+        // A window that was never on screen is on no desktop yet.
+        guard waitUntil(2, { self.isHidden && !self.hasStrayed }) else {
             close()
             throw .windowNotFound
         }
         setHidden(false)
-        guard waitUntil(2, { !self.isHidden }), moveToCorner(of: display) else {
+        guard waitUntil(2, { self.hasStrayed || self.isTuckedAway(on: display) }), !hasStrayed else {
+            Log.warning("The private copy's window did not open in the corner of a desktop that is not showing")
             close()
             throw .windowNotFound
         }
@@ -73,61 +79,30 @@ final class HiddenMessagesWindow: DraftWindow {
     func close() {
         guard parked != nil else { return }
         parked = nil
-        if hasKeyboard, !server.isFrontmost(pid), let number = window.flatMap(server.windowNumber) {
-            server.setKeyWindow(number, of: pid, false)
-        }
+        let isInFront = server.isFrontmost(pid)
+        if hasKeyboard, !isInFront, let number { server.setKeyWindow(number, of: pid, false) }
         hasKeyboard = false
         setHidden(true)
-        // Messages saves where its window was, for the user's copy too.
-        if waitUntil(2, { self.isHidden }), let position { move(to: position) }
+        if isInFront { userCame() }
     }
 
     func isDisturbed() -> Bool {
-        if server.isFrontmost(pid) { return true }
+        if server.isFrontmost(pid) || hasStrayed { return true }
         guard let parked else { return false }
         return server.desktops().showing.contains(parked)
     }
 
-    private var windowIsParked: Bool {
-        // A window that was never on screen is on no desktop yet. It opens on
-        // the assigned one.
-        guard let number = window.flatMap(server.windowNumber), let desktop = server.desktop(ofWindow: number)
-        else { return true }
-        return desktop == parked
+    /// The window is on another desktop than the one it was assigned to.
+    private var hasStrayed: Bool {
+        guard let parked, let desktop = number.flatMap(server.desktop(ofWindow:)) else { return false }
+        return desktop != parked
     }
 
-    /// Messages puts the window back where it last was about 0.1 s after it is
-    /// first unhidden, which undoes an earlier move. So this moves it until it
-    /// stays.
-    private func moveToCorner(of display: CGRect) -> Bool {
-        let corner = CGPoint(x: display.maxX - 1, y: display.maxY - 1)
-        var arrived: ContinuousClock.Instant?
-        return waitUntil(2) {
-            // macOS keeps the height of a title bar on the screen.
-            guard let now = self.window.flatMap(self.position(of:)),
-                  now.x >= corner.x - 1, now.y >= corner.y - 80
-            else {
-                arrived = nil
-                self.move(to: corner)
-                return false
-            }
-            let since = arrived ?? .now
-            arrived = since
-            return since.duration(to: .now) >= .milliseconds(300)
-        }
-    }
-
-    private func move(to point: CGPoint) {
-        var point = point
-        guard let window, let value = AXValueCreate(.cgPoint, &point) else { return }
-        AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
-    }
-
-    private func position(of window: AXUIElement) -> CGPoint? {
-        guard let value = read(window, kAXPositionAttribute), CFGetTypeID(value as CFTypeRef) == AXValueGetTypeID()
-        else { return nil }
-        var point = CGPoint.zero
-        return AXValueGetValue(value as! AXValue, .cgPoint, &point) ? point : nil
+    private func isTuckedAway(on display: CGRect) -> Bool {
+        guard !isHidden, let number, server.desktop(ofWindow: number) == parked,
+              let bounds = server.bounds(ofWindow: number)
+        else { return false }
+        return bounds.intersection(display).width <= 2
     }
 
     // MARK: - The draft

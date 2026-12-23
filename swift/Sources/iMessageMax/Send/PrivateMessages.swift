@@ -15,6 +15,11 @@ struct PrivateMessages {
     /// Read once: `NSRunningApplication` can answer -1 later, and a signal to
     /// -1 goes to every process the user has.
     let pid: pid_t
+    /// Where the user's Messages opens its window next. Unknown for a copy
+    /// left behind.
+    private var usersPosition: String?
+
+    init(pid: pid_t) { self.pid = pid }
 
     // MARK: - Telling copies apart
 
@@ -55,62 +60,88 @@ struct PrivateMessages {
 
     // MARK: - Starting and quitting. These block their thread.
 
-    /// Closes copies whose server is gone, and any this server still has. It
-    /// leaves one the user has taken over.
-    static func quitLeftovers() {
-        for pid in running() {
-            guard let owner = owner(of: pid), owner == getpid() || kill(owner, 0) != 0 else { continue }
-            if let server = WindowServer.shared, server.isFrontmost(pid) || server.hasWindowOnScreen(pid) { continue }
-            Log.warning("Closing a private copy of Messages left by an earlier run")
-            PrivateMessages(pid: pid).quit(force: true)
-        }
+    /// Copies whose server is gone, and any this server still has, except one
+    /// the user has taken over.
+    static func leftovers() -> [PrivateMessages] {
+        running().filter { pid in
+            guard let owner = owner(of: pid), owner == getpid() || kill(owner, 0) != 0 else { return false }
+            guard let server = WindowServer.shared else { return true }
+            return !server.isFrontmost(pid) && !server.hasWindowOnScreen(pid)
+        }.map { PrivateMessages(pid: $0) }
     }
 
-    /// nil when no copy started in time.
-    static func launch() -> PrivateMessages? {
+    static func quitLeftovers() {
+        for copy in leftovers() {
+            Log.warning("Closing a private copy of Messages left by an earlier run")
+            copy.quit()
+        }
+        // The Mac may have stopped before a copy could put it back.
+        SavedPosition.putBack(nil)
+    }
+
+    /// nil when no copy started in time. Its window opens at `frame`, which
+    /// is in the window server's coordinates.
+    static func launch(windowAt frame: CGRect) -> PrivateMessages? {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: MessagesLauncher.bundleID)
         else { return nil }
         let configuration = MessagesLauncher.hiddenConfiguration()
         configuration.createsNewApplicationInstance = true
-        // Arguments count as settings for this process alone. The second pair
-        // leaves the user's saved windows out of it.
-        configuration.arguments = [marker, "\(getpid())", "-ApplePersistenceIgnoreState", "YES"]
+        // Arguments count as settings for this process alone. The others leave
+        // the user's saved windows out of it, and give it a window position of
+        // its own.
+        configuration.arguments = [
+            marker, "\(getpid())", "-ApplePersistenceIgnoreState", "YES",
+            "-\(SavedPosition.key)", "\"\(savedFrame(frame))\"",
+        ]
+        let usersPosition = SavedPosition.current
         let isLate = OneWaySwitch()
         let earlier = Set(running())
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { copy, error in
             if let error { Log.warning("A private copy of Messages did not start: \(error.localizedDescription)") }
             if let pid = copy?.processIdentifier, pid > 0, isLate.isSet {
-                DispatchQueue.global().async { PrivateMessages(pid: pid).quit(force: true) }
+                DispatchQueue.global().async { PrivateMessages(pid: pid).quit() }
             }
         }
         let deadline = ContinuousClock.now + .seconds(MessagesLauncher.readyTimeout)
         while ContinuousClock.now < deadline {
             if let pid = running().first(where: { !earlier.contains($0) && owner(of: $0) == getpid() }),
                NSRunningApplication(processIdentifier: pid)?.isFinishedLaunching == true {
-                return PrivateMessages(pid: pid)
+                var copy = PrivateMessages(pid: pid)
+                copy.usersPosition = usersPosition.flatMap { SavedPosition.isCorner($0) ? nil : $0 }
+                return copy
             }
             Thread.sleep(forTimeInterval: 0.05)
         }
         isLate.set()
-        for pid in running() where !earlier.contains(pid) { PrivateMessages(pid: pid).quit(force: true) }
+        for pid in running() where !earlier.contains(pid) && owner(of: pid) == getpid() {
+            PrivateMessages(pid: pid).quit()
+        }
         return nil
     }
 
-    /// Returns once the copy is gone and macOS no longer lists it, or after
-    /// 3 s. Without `force` a copy that will not quit is left running, for a
-    /// later `quitLeftovers`.
-    func quit(force: Bool) {
-        // Never the user's, whatever the pid stands for by now.
-        guard pid > 0, Self.owner(of: pid) != nil else { return }
-        NSRunningApplication(processIdentifier: pid)?.terminate()
-        if waitUntilGone() { return }
-        guard force, Self.owner(of: pid) != nil else { return }
-        kill(pid, SIGKILL)
-        _ = waitUntilGone()
+    /// AppKit's form for a saved window position: the window, then its screen,
+    /// both measured up from the bottom of the main display.
+    static func savedFrame(_ frame: CGRect, mainHeight: CGFloat = CGDisplayBounds(CGMainDisplayID()).height) -> String {
+        let y = mainHeight - frame.maxY
+        return [frame.minX, y, frame.width, frame.height].map { "\(Int($0))" }.joined(separator: " ")
+            + " 0 0 \(Int(CGDisplayBounds(CGMainDisplayID()).width)) \(Int(mainHeight)) "
     }
 
-    private func waitUntilGone() -> Bool {
-        let deadline = ContinuousClock.now + .seconds(Self.quitTimeout)
+    /// Asks the copy to quit, and after `patience` seconds makes it. Returns
+    /// once it is gone and macOS no longer lists it.
+    func quit(patience: Double = quitTimeout) {
+        // Never the user's, whatever the pid stands for by now.
+        guard pid > 0, Self.owner(of: pid) != nil else { return }
+        defer { SavedPosition.putBack(usersPosition) }
+        NSRunningApplication(processIdentifier: pid)?.terminate()
+        if waitUntilGone(patience) { return }
+        guard Self.owner(of: pid) != nil else { return }
+        kill(pid, SIGKILL)
+        _ = waitUntilGone(Self.quitTimeout)
+    }
+
+    private func waitUntilGone(_ seconds: Double) -> Bool {
+        let deadline = ContinuousClock.now + .seconds(seconds)
         // For some milliseconds macOS lists an app that is already gone, and a
         // script would then go to it.
         while kill(pid, 0) == 0 || Self.running().contains(pid) {
@@ -118,6 +149,36 @@ struct PrivateMessages {
             Thread.sleep(forTimeInterval: 0.05)
         }
         return true
+    }
+}
+
+/// The window position both copies of Messages keep in one place. The private
+/// copy saves its corner there while it runs.
+enum SavedPosition {
+    static let key = "NSWindow Frame CKMessagesSceneDelegate"
+    private static var app: CFString { MessagesLauncher.bundleID as CFString }
+
+    static var current: String? {
+        CFPreferencesAppSynchronize(app)
+        return CFPreferencesCopyAppValue(key as CFString, app) as? String
+    }
+
+    /// Leaves a position alone that the user's Messages has saved meanwhile.
+    /// With nil, Messages picks a position itself.
+    static func putBack(_ position: String?) {
+        guard isInCorner else { return }
+        CFPreferencesSetAppValue(key as CFString, position as CFString?, app)
+        CFPreferencesAppSynchronize(app)
+    }
+
+    static var isInCorner: Bool { current.map(isCorner) ?? false }
+
+    /// Only a sliver of the window is on its screen.
+    static func isCorner(_ position: String) -> Bool {
+        let numbers = position.split(separator: " ").prefix(8).compactMap { Double($0) }
+        guard numbers.count == 8 else { return false }
+        let (x, width, screenX, screenWidth) = (numbers[0], numbers[2], numbers[4], numbers[6])
+        return x >= screenX + screenWidth - 2 || x + width <= screenX + 2
     }
 }
 

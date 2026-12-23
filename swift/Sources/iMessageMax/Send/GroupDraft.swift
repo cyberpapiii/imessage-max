@@ -114,15 +114,17 @@ struct GroupStart {
 
     let window: any DraftWindow
     var isCancelled: () -> Bool = { false }
+    var willPressReturn: () -> Void = {}
     var times = Times()
 
-    /// Starts over on another desktop when the user comes to the one in use.
-    /// `messagesInUse` always means Return was not pressed.
-    func runAvoidingTheUser(handles: [String], text: String, attempts: Int = 3) throws(GroupStartProblem) {
-        for attempt in 1...attempts {
+    /// Starts over when the user came to the desktop in use. `messagesInUse`
+    /// always means Return was not pressed. Each try needs a window of its own:
+    /// macOS moves one that is shown a second time fully onto the screen.
+    static func avoidingTheUser(attempts: Int = 3, _ attempt: () throws(GroupStartProblem) -> Void) throws(GroupStartProblem) {
+        for number in 1...attempts {
             do throws(GroupStartProblem) {
-                return try run(handles: handles, text: text)
-            } catch where error == .messagesInUse && attempt < attempts {
+                return try attempt()
+            } catch where error == .messagesInUse && number < attempts {
                 continue
             }
         }
@@ -138,6 +140,7 @@ struct GroupStart {
             discard(handles: handles, text: text)
             throw error
         }
+        willPressReturn()
         window.pressReturn()
         guard try wait(times.send, undisturbed: false, until: {
             // An unreadable box says nothing about the message.

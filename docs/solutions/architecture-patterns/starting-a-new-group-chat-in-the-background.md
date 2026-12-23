@@ -28,19 +28,19 @@ Messages takes keys only once it believes it is active, and activating it orders
 
 Post each key-up a second time with empty flags, as Beeper does. That may also cure the stuck comma described below.
 
-## What the built version adds
+## What the first built version added
 
 Tried live on 27.3 with unsent drafts, with no Messages window on screen in any of them:
 
 - Messages with its window closed: the link opens a window on the other desktop. Hiding Messages again makes `AXWindows` list it.
-- Messages just launched hidden: its window is on no desktop until it is first shown, and then opens on the assigned one. Bring it back to the user's desktop afterwards, or it would later pull them away.
+- Messages just launched hidden: its window is on no desktop until it is first shown, and then opens on the assigned one.
 - Texts of 3,000 and 19,900 characters, emoji, line breaks, and three people.
 - An address Messages cannot reach: about 0.3 s after the link, its chip reads "<name>, <address>, Not registered". Anything after the address counts as unreachable, so the check does not depend on the language.
 - When a group with exactly these people exists, Messages opens it instead of a new message and shows no chips. The read-back then stops the send.
 
 Two traps in the message box: an empty one answers `kAXErrorNoValue`, not an empty string, and after the link loads, the old box goes on answering that it is empty. Find the box again for every read.
 
-`SLSProcessAssignToSpace(pid, 0)` ends the assignment and leaves the windows where they are, so Messages is not tied to a desktop afterwards.
+`SLSProcessAssignToSpace(pid, 0)` ends the assignment and leaves the windows where they are, so Messages is not tied to a desktop afterwards. This mattered while `send` still drove the user's own Messages. The copy it uses now just quits.
 
 The installed helper, with the grant made in the app, sent one approved message to two fictional numbers through `send`: one new group, `confirmed` in 4.2 s, and no Messages window in 2,222 samples over 25 s.
 
@@ -50,7 +50,10 @@ On 27.3 the grant is not where older macOS keeps it. The system TCC database hol
 
 The first version drove the user's own Messages and refused when it was on screen or held a draft. `send` now starts a second copy every time and leaves the user's alone. Messages allows this (`NSWorkspace.OpenConfiguration.createsNewApplicationInstance`). With `hides` and `activates = false`, the copy starts with no window on screen, and the same steps work in it.
 
-- Right after unhiding it, move the window to the corner of the screen through `AXPosition`, and check that it stays. The user can come to the desktop in use, as happened in a test, and would then see a sliver of 1 by 52 points. Moving it while it is hidden does not last: Messages puts it back about 0.1 s after it is first unhidden. For that moment only the desktop hides it.
+- Launch it with its window in the corner of the screen: the argument `-NSWindow Frame CKMessagesSceneDelegate "<x y w h> <screen>"` overrides the saved position for that process. The user can come to the desktop in use, as happened in a test, and would then see a sliver of 1 by 52 points. Moving the window through `AXPosition` works too, but only about 0.1 s after it is unhidden, when Messages has put it where it last was.
+- The copy saves its corner over the user's own window position (the same key in `com.apple.MobileSMS`). Without a repair, the user's Messages would open in the corner next time. Read the key before the launch and write it back after the copy has quit.
+- Use a fresh copy for each try. A window that is hidden and shown a second time is moved fully onto the screen.
+- After unhiding, check that the window server lists the window on the assigned desktop. That is the only proof that the assignment held.
 - Let the copy finish launching, then assign it, right before unhiding it. Assigned 46 ms after launch, the assignment was lost and the window came up on the user's desktop.
 - Do not hand it the link at launch, for the same reason.
 - A desktop of one's own (`SLSSpaceCreate`) does not work: `SLSProcessAssignToSpace` returns 0 for it and the window opens on the user's desktop.
@@ -59,7 +62,7 @@ The first version drove the user's own Messages and refused when it was on scree
 - `NSRunningApplication.processIdentifier` can become -1, and a signal to -1 goes to every process the user has. Read the pid once.
 - macOS lists an app for up to 70 ms after it has gone.
 
-The built code made 10 unsent drafts in a row this way, one of them right after a copy was left behind by a killed process. No window of the copy was seen on any display. Sending from a second copy has not been tried.
+The built code made 7 unsent drafts in a row this way. One came right after a copy was left behind by a killed process, and one started over after a simulated visit by the user. No window of the copy was seen on any display. Sending from a second copy has not been tried.
 
 ## Not tried
 

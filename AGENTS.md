@@ -247,11 +247,14 @@ The `send` tool is agent-native (plan 017):
   Return comes once, and only after the people and the text read back exactly,
   twice, and a typed letter arrived. Any earlier stop is `not_started`. Never
   loosen a check there, never drive the user's own Messages, never activate the
-  copy, never unhide it before it is assigned to the other desktop, and stop
-  unless its window then stays in the corner of the screen. The copy is known by its `-iMessageMaxPrivateCopy <server
-  pid>` argument; never signal a Messages without it. It quits once chat.db has
-  the message. No AppleScript runs beside it (`ScriptGate.withoutScripts`),
-  because a script names Messages by bundle id and could reach the copy.
+  copy, never unhide it before it is assigned to the other desktop or a second
+  time, and stop unless its window opens in the corner of that desktop. The
+  copy is known by its `-iMessageMaxPrivateCopy <server pid>` argument; never
+  signal a Messages without it. It quits once chat.db has the message. No
+  AppleScript runs beside it (`ScriptGate.withoutScripts`), because a script
+  names Messages by bundle id and could reach the copy. The copy shares the
+  user's settings and saves its corner as their window position, so
+  `SavedPosition` puts theirs back.
   See `docs/solutions/architecture-patterns/starting-a-new-group-chat-in-the-background.md`.
 - File transfers keep the bounded Messages.app observation states
   (`pending_confirmation` while a transfer hasn't completed).

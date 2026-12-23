@@ -41,7 +41,6 @@ final class GroupStartTests: XCTestCase {
         func recipients() -> [String] { chips }
         func body() -> String? { draft }
         func isDisturbed() -> Bool { disturbed }
-        func leave() { disturbed = false }
         func takeKeyboard() { step("keyboard") }
         func typeLetter() { step("letter"); if takesKeys { draft? += "x" } }
         func deleteLetter() { step("delete"); if takesKeys { draft?.removeLast() } }
@@ -89,28 +88,69 @@ final class GroupStartTests: XCTestCase {
     }
 
     func testTheUsersArrivalLeadsToAnotherTryAndOneReturn() throws {
-        let window = FakeWindow()
-        window.disturbedAt = "letter"
-        window.before = { if $0 == "open", window.steps.contains("close") { window.disturbedAt = nil; window.leave() } }
-        try start(window).runAvoidingTheUser(handles: Self.people, text: window.text)
-        XCTAssertEqual(window.steps.filter { $0 == "open" }.count, 2)
-        XCTAssertEqual(window.steps.filter { $0 == "return" }.count, 1)
+        func attempts(_ windows: [FakeWindow]) -> GroupStartProblem? {
+            var next = windows.makeIterator()
+            do throws(GroupStartProblem) {
+                try GroupStart.avoidingTheUser { () throws(GroupStartProblem) in
+                    let window = next.next()!
+                    try start(window).run(handles: Self.people, text: window.text)
+                }
+                return nil
+            } catch { return error }
+        }
+        func returns(_ windows: [FakeWindow]) -> Int { windows.flatMap(\.steps).filter { $0 == "return" }.count }
+        func disturbed() -> FakeWindow { let window = FakeWindow(); window.disturbedAt = "letter"; return window }
 
-        let busy = FakeWindow()
-        busy.disturbedAt = "open"
-        XCTAssertThrowsError(try start(busy).runAvoidingTheUser(handles: Self.people, text: busy.text))
-        XCTAssertEqual(busy.steps.filter { $0 == "open" }.count, 3)
-        XCTAssertFalse(busy.steps.contains("return"))
+        let once = [disturbed(), FakeWindow()]
+        XCTAssertNil(attempts(once))
+        XCTAssertEqual(returns(once), 1)
+
+        let always = [disturbed(), disturbed(), disturbed()]
+        XCTAssertEqual(attempts(always), .messagesInUse)
+        XCTAssertEqual(returns(always), 0)
+
+        // Return may have worked, so a second try could send twice.
+        let unanswered = [FakeWindow(), FakeWindow()]
+        unanswered[0].takesReturn = false
+        XCTAssertEqual(attempts(unanswered), .notAcknowledged)
+        XCTAssertEqual(returns(unanswered), 1)
     }
 
-    /// Return may have worked, so a second try could send twice.
-    func testNothingIsTriedAgainAfterReturn() {
+    func testTheRecordIsWatchedFromReturnOnAndNotBefore() throws {
         let window = FakeWindow()
-        window.takesReturn = false
-        XCTAssertThrowsError(try start(window).runAvoidingTheUser(handles: Self.people, text: window.text)) {
-            XCTAssertEqual($0 as? GroupStartProblem, .notAcknowledged)
-        }
-        XCTAssertEqual(window.steps.filter { $0 == "return" }.count, 1)
+        var stepsBefore: [[String]] = []
+        var group = start(window)
+        group.willPressReturn = { stepsBefore.append(window.steps) }
+        try group.run(handles: Self.people, text: window.text)
+        XCTAssertEqual(stepsBefore, [["open", "load", "keyboard", "letter", "delete"]])
+
+        let stopped = FakeWindow()
+        stopped.takesKeys = false
+        group = start(stopped)
+        group.willPressReturn = { XCTFail("Return was never pressed") }
+        XCTAssertThrowsError(try group.run(handles: Self.people, text: stopped.text))
+    }
+
+    func testTheWindowOpensInACornerNoOtherDisplayShows() {
+        let main = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let right = CGRect(x: 1728, y: 0, width: 1920, height: 1080)
+        func corner(_ display: CGRect, _ all: [CGRect]) -> CGRect { WindowServer.Desktops.corner(on: display, among: all) }
+        XCTAssertEqual(corner(main, [main]).origin, CGPoint(x: 1727, y: 1065))
+        XCTAssertEqual(corner(right, [main, right]).minX, right.maxX - 1)
+        let beside = corner(main, [main, right])
+        XCTAssertEqual(beside.maxX, 1, "it would show on the display to the right")
+        XCTAssertTrue(beside.intersection(right).isEmpty)
+    }
+
+    func testTheWindowPositionIsWrittenTheWayAppKitReadsIt() {
+        let saved = PrivateMessages.savedFrame(CGRect(x: 1727, y: 1116, width: 852, height: 1000), mainHeight: 1117)
+        XCTAssertTrue(saved.hasPrefix("1727 -999 852 1000 0 0 "), saved)
+        XCTAssertTrue(saved.hasSuffix(" 1117 "), saved)
+        XCTAssertTrue(SavedPosition.isCorner("1727 -948 852 1000 0 0 1728 1084 "))
+        XCTAssertTrue(SavedPosition.isCorner("-851 -948 852 1000 0 0 1728 1084 "))
+        XCTAssertFalse(SavedPosition.isCorner("352 -63 852 1068 0 0 1728 1084 "))
+        XCTAssertFalse(SavedPosition.isCorner("1900 40 852 900 1728 0 1920 1080 "))
+        XCTAssertFalse(SavedPosition.isCorner("nonsense"))
     }
 
     func testAProcessIsKnownByItsArguments() {

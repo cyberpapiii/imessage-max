@@ -80,7 +80,7 @@ enum ServerStartup {
         let keepAwake = KeepAwake(folder: supportFolder)
         keepAwake.start()
         defer { keepAwake.stop() }
-        Task { await MessagesAccess.offPool { PrivateMessages.quitLeftovers() } }
+        Task { await MessagesAccess.offPool { LiveGroupStarter.quitLeftovers() } }
         let catalog = ToolCatalog(
             database: Database(), resolver: resolver, access: access, liveInbox: { watcher.isLive },
             http: { listenerState.diagnosis(port: port) }, keepAwake: keepAwake, arrivals: arrivals,

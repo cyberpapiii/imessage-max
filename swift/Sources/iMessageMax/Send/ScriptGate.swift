@@ -13,7 +13,12 @@ typealias ScriptExecutor = @Sendable (_ script: String, _ arguments: [String]) -
 /// runs and fails as `messagesAppUnavailable`, which the send reports as not
 /// started.
 final class ScriptGate: Sendable {
-    static let shared = ScriptGate(slots: 4, waitLimit: .seconds(60))
+    static let shared = ScriptGate(slots: 4, waitLimit: .seconds(60)) { script, arguments in
+        // Messages may have quit while the script waited for its slot, and the
+        // script would start it with its window.
+        if !MessagesLauncher.isRunning { _ = MessagesLauncher.ensureRunningHidden(reason: "a script") }
+        return Osascript.run(script, arguments: arguments)
+    }
 
     private let slots: DispatchSemaphore
     private let count: Int
