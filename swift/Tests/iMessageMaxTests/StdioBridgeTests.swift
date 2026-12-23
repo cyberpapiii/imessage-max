@@ -26,7 +26,7 @@ final class StdioBridgeTests: XCTestCase {
             _ = await bridge.outcome(timeout: 10)
             bridge.closeOutput()
         }
-        await listener?.stop()
+        listener?.stop()
         try? FileManager.default.removeItem(atPath: folder)
     }
 
@@ -142,7 +142,7 @@ final class StdioBridgeTests: XCTestCase {
         bridge.send(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
         XCTAssertEqual(try bridge.output.nextJSON()["id"] as? Int, 2)
 
-        await listener?.stop()
+        listener?.stop()
         let restarted = Log.Capture()
         try await startHelper(log: restarted)
 
@@ -246,7 +246,7 @@ final class StdioBridgeTests: XCTestCase {
         let bridge = try startBridge()
         try initialize(bridge)
 
-        await listener?.stop()
+        listener?.stop()
 
         let outcome = await bridge.outcome(timeout: 10)
         XCTAssertEqual(outcome, .helperDisconnected(.notRunning))

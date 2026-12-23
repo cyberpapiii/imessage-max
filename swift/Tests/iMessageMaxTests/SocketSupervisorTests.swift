@@ -22,7 +22,7 @@ final class SocketSupervisorTests: XCTestCase {
     override func tearDown() async throws {
         clients.forEach { close($0) }
         for supervisor in supervisors {
-            await supervisor.stop()
+            await supervisor.drain(within: .zero)
         }
         try? FileManager.default.removeItem(atPath: folder)
     }
@@ -95,7 +95,7 @@ final class SocketSupervisorTests: XCTestCase {
         let supervisor = await supervise()
         XCTAssertFalse(supervisor.isListening, "a live helper's socket must not be taken")
 
-        await other.stop()
+        other.stop()
         let deadline = ContinuousClock.now + .seconds(5)
         while !supervisor.isListening, ContinuousClock.now < deadline {
             await AsyncTimeout.sleep(.milliseconds(20))
@@ -117,12 +117,12 @@ final class SocketSupervisorTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: socket.path, encoding: .utf8), "keep me")
     }
 
-    func testStopRemovesTheSocketAndEndsChecking() async throws {
+    func testDrainRemovesTheSocketAndEndsChecking() async throws {
         let supervisor = await supervise(interval: .milliseconds(20))
-        await supervisor.stop()
+        await supervisor.drain(within: .zero)
         var info = stat()
-        XCTAssertEqual(lstat(socket.path, &info), -1, "stop leaves no socket file")
+        XCTAssertEqual(lstat(socket.path, &info), -1, "drain leaves no socket file")
         await AsyncTimeout.sleep(.milliseconds(100))
-        XCTAssertEqual(lstat(socket.path, &info), -1, "a check after stop listened again")
+        XCTAssertEqual(lstat(socket.path, &info), -1, "a check after the drain listened again")
     }
 }
