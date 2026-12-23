@@ -18,6 +18,7 @@ final class HiddenMessagesWindow: DraftWindow {
 
     private let server: WindowServer
     private let pid: pid_t
+    let isPrivate: Bool
     private let app: AXUIElement
     /// `AXWindows` is empty while the window is on a desktop that is not
     /// showing, but an element taken earlier keeps working.
@@ -30,13 +31,17 @@ final class HiddenMessagesWindow: DraftWindow {
     /// The last walk through the window was cut short.
     private var stalled = false
 
-    init(server: WindowServer, pid: pid_t) {
+    init(server: WindowServer, pid: pid_t, isPrivate: Bool = false) {
         self.server = server
+        self.isPrivate = isPrivate
         self.pid = pid
         app = AXUIElementCreateApplication(pid)
         // Set on the app alone, it would not cover the windows inside it.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Self.answerTimeout)
     }
+
+    /// A copy that has just started lists its window once it has one.
+    func waitForWindow() { _ = waitUntil(5) { !self.windows().isEmpty } }
 
     // MARK: - Out of sight and back
 
@@ -80,6 +85,11 @@ final class HiddenMessagesWindow: DraftWindow {
     func close() {
         guard parked != nil else { return }
         defer { parked = nil }
+        // It quits next, so there is no desktop to go back to.
+        guard !isPrivate else {
+            setHidden(true)
+            return
+        }
         // The user came to Messages meanwhile. Leave it, and the keyboard,
         // where they have it.
         guard !server.isFrontmost(pid) else {
@@ -230,7 +240,7 @@ final class HiddenMessagesWindow: DraftWindow {
         if read(window, kAXMinimizedAttribute) as? Bool == true { throw .messagesMinimized }
         if let field = boxes.first?.field {
             guard let draft = text(in: field) else { throw .notAnswering }
-            guard draft.isEmpty else { throw .draftInMessages }
+            guard isPrivate || draft.isEmpty else { throw .draftInMessages }
         }
         self.window = window
         bodyField = boxes.first?.field

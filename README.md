@@ -538,10 +538,11 @@ Starting a group needs macOS Accessibility for iMessage Max, which nothing
 else does. AppleScript cannot make a group, so `send` fills in a new message in
 Messages itself. It does that on a desktop that is not showing, so no window
 appears and focus stays where it is. It reads the people and the text back,
-presses Return once, and checks chat.db. That takes about 5 seconds. It sends
-nothing, and says why, when Messages is open on screen, when Messages holds an
-unsent draft, when the Mac has only one desktop, or when Messages cannot reach
-one of the people. On macOS 27.3 or later, set Messages to Always in the
+presses Return once, and checks chat.db. That takes about 5 seconds. When you
+are using Messages, or have a draft in it, a second, hidden copy of Messages
+does the work and quits, so yours does not change. That takes about 10 seconds,
+and its icon is in the Dock meanwhile. It sends nothing, and says why, when the
+Mac has only one desktop or when Messages cannot reach one of the people. On macOS 27.3 or later, set Messages to Always in the
 Accessibility list. `capabilities.start_group` in `diagnose` has the state and
 the fix. This relies on private macOS calls. If an update removes one, starting
 a group reports `unavailable` and everything else keeps working.

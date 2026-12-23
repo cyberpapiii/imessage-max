@@ -247,6 +247,11 @@ The `send` tool is agent-native (plan 017):
   twice, and a typed letter arrived. Any earlier stop is `not_started`. Never
   loosen a check there, never activate Messages, and never unhide it before its
   window is on the other desktop, because that shows it on the user's screen.
+  When the user's Messages is on screen, minimized or holds a draft, the same
+  steps run in a second copy (`PrivateMessages`) that starts hidden and quits.
+  It is known by its `-iMessageMaxPrivateCopy` argument. No AppleScript runs
+  beside it (`ScriptGate.withoutScripts`), because a script names Messages by
+  bundle id and could reach the copy that is about to quit.
   See `docs/solutions/architecture-patterns/starting-a-new-group-chat-in-the-background.md`.
 - File transfers keep the bounded Messages.app observation states
   (`pending_confirmation` while a transfer hasn't completed).

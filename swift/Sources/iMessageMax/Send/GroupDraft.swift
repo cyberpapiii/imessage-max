@@ -3,6 +3,14 @@ import Foundation
 /// Why no new group was started. Every case but `notAcknowledged` means
 /// nothing was sent.
 enum GroupStartProblem: Error, Equatable {
+    /// The user's own Messages is not free. A private copy still is.
+    var isAboutTheUsersWindow: Bool {
+        switch self {
+        case .messagesInUse, .messagesMinimized, .draftInMessages, .severalWindows: true
+        default: false
+        }
+    }
+
     case macOSUnsupported
     case messagesInUse
     case messagesMinimized
@@ -24,7 +32,7 @@ enum GroupStartProblem: Error, Equatable {
         case .macOSUnsupported:
             "This version of macOS lacks something iMessage Max needs to start a group out of sight. Start the group in Messages, then send to it."
         case .messagesInUse:
-            "Messages is open on screen, and iMessage Max does not take it over. Close its window or hide Messages, then try again."
+            "Someone came to the Messages window iMessage Max was filling in, so it stopped. Try again."
         case .messagesMinimized:
             "The Messages window is minimized. Close it or hide Messages, then try again."
         case .draftInMessages:
@@ -88,6 +96,9 @@ enum GroupDraft {
 
 /// A Messages window that is live but on no screen.
 protocol DraftWindow: AnyObject {
+    /// A copy of Messages that only iMessage Max uses. A draft it shows is a
+    /// saved one, and leaving the conversation keeps it.
+    var isPrivate: Bool { get }
     /// Moves Messages out of sight. Throws, with everything as it was, when
     /// that would disturb the user.
     func open() throws(GroupStartProblem)
@@ -129,7 +140,7 @@ struct GroupStart {
     func run(handles: [String], text: String) throws(GroupStartProblem) {
         try window.open()
         defer { window.close() }
-        guard (window.body() ?? "").isEmpty else { throw .draftInMessages }
+        guard window.isPrivate || (window.body() ?? "").isEmpty else { throw .draftInMessages }
         try window.load(GroupDraft.link(handles: handles, text: text))
         do throws(GroupStartProblem) {
             try compose(handles: handles, text: text)

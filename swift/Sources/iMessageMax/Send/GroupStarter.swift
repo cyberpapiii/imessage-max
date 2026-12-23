@@ -23,7 +23,8 @@ struct GroupStartReadiness: Equatable {
 }
 
 /// AppleScript cannot make a group, so this fills in a new message in
-/// Messages itself, on a desktop nobody is looking at.
+/// Messages itself, on a desktop nobody is looking at. It uses the user's own
+/// Messages when that is free, and a private copy when it is not.
 struct LiveGroupStarter: GroupStarting {
     /// Messages has one window to compose in.
     private static let turn = DispatchSemaphore(value: 1)
@@ -52,13 +53,43 @@ struct LiveGroupStarter: GroupStarting {
             return notStarted(.messagesAppUnavailable)
         }
         defer { Self.turn.signal() }
+        // First, or a leftover would pass for the user's Messages.
+        PrivateMessages.quitLeftovers()
         if let blocked = access.prepareForSend() { return notStarted(blocked) }
-        guard let messages = NSRunningApplication.runningApplications(withBundleIdentifier: MessagesLauncher.bundleID).first
-        else { return notStarted(.messagesAppUnavailable) }
 
-        let window = HiddenMessagesWindow(server: server, pid: messages.processIdentifier)
-        do throws(GroupStartProblem) {
+        func run(in copy: NSRunningApplication, isPrivate: Bool) throws(GroupStartProblem) {
+            let window = HiddenMessagesWindow(server: server, pid: copy.processIdentifier, isPrivate: isPrivate)
+            if isPrivate { window.waitForWindow() }
             try GroupStart(window: window, isCancelled: isCancelled).run(handles: handles, text: text)
+        }
+        func runInPrivateCopy() throws(GroupStartProblem) {
+            guard let copy = PrivateMessages.launch() else { throw .windowNotFound }
+            var sent = true
+            defer {
+                let userCame = server.isFrontmost(copy.processIdentifier)
+                PrivateMessages.quit(copy, sent: sent)
+                // They wanted Messages and got the copy that just quit.
+                if userCame { PrivateMessages.usersCopy?.activate() }
+            }
+            do throws(GroupStartProblem) {
+                try run(in: copy, isPrivate: true)
+            } catch {
+                sent = error == .notAcknowledged
+                throw error
+            }
+        }
+        do throws(GroupStartProblem) {
+            do throws(GroupStartProblem) {
+                guard let messages = PrivateMessages.usersCopy else { throw .windowNotFound }
+                try run(in: messages, isPrivate: false)
+            } catch where error.isAboutTheUsersWindow {
+                Log.info("The user is in Messages (\(error)); starting the group in a private copy")
+                let outcome = ScriptGate.shared.withoutScripts { () -> GroupStartProblem? in
+                    do throws(GroupStartProblem) { try runInPrivateCopy(); return nil } catch { return error }
+                }
+                guard let outcome else { throw .notAnswering }
+                if let problem = outcome { throw problem }
+            }
             return .success(())
         } catch {
             Log.warning("New group not started: \(error)")

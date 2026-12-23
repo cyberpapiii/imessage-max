@@ -14,6 +14,7 @@ final class GroupStartTests: XCTestCase {
         var takesKeys = true
         var takesReturn = true
         var openProblem: GroupStartProblem?
+        var isPrivate = false
         /// The user arrives when this step runs.
         var disturbedAt: String?
         /// Runs before each step, to change what Messages shows.
@@ -79,6 +80,30 @@ final class GroupStartTests: XCTestCase {
         XCTAssertEqual(run(window), .draftInMessages)
         XCTAssertEqual(window.steps, ["open", "close"])
         XCTAssertEqual(window.draft, "half a thought")
+    }
+
+    /// The user's copy keeps showing that conversation, and Messages keeps the
+    /// draft with it.
+    func testAPrivateCopyMayLeaveAConversationThatHasADraft() {
+        let window = FakeWindow()
+        window.isPrivate = true
+        window.draft = "half a thought"
+        XCTAssertNil(run(window))
+    }
+
+    func testOnlyTheUsersOwnWindowLeadsToAPrivateCopy() {
+        for problem in [GroupStartProblem.messagesInUse, .messagesMinimized, .draftInMessages, .severalWindows] {
+            XCTAssertTrue(problem.isAboutTheUsersWindow, "\(problem)")
+        }
+        // A second try after Return could send twice.
+        for problem in [GroupStartProblem.notAcknowledged, .cancelled, .notReachable([]), .textDiffers, .recipientsDiffer] {
+            XCTAssertFalse(problem.isAboutTheUsersWindow, "\(problem)")
+        }
+    }
+
+    func testAProcessIsKnownByItsArguments() {
+        XCTAssertEqual(PrivateMessages.arguments(of: getpid()), CommandLine.arguments)
+        XCTAssertEqual(PrivateMessages.arguments(of: -1), [])
     }
 
     func testAWindowThatCannotOpenIsNotTouched() {

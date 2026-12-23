@@ -128,6 +128,41 @@ final class AppleEventBoundsTests: XCTestCase {
         XCTAssertEqual(runs.withLock { $0 }, 1)
     }
 
+    /// A script could reach the private copy of Messages that is about to quit.
+    func testNoScriptRunsBesideAPrivateCopy() {
+        let running = Mutex(0)
+        let gate = ScriptGate(slots: 4, waitLimit: .seconds(10)) { _, _ in
+            running.withLock { $0 += 1 }
+            Thread.sleep(forTimeInterval: 0.05)
+            running.withLock { $0 -= 1 }
+            return .success(Osascript.Output(stdout: "", stderr: "", terminationStatus: 0))
+        }
+        let done = DispatchGroup()
+        for _ in 0..<12 {
+            done.enter()
+            Thread { _ = gate.run("", arguments: []); done.leave() }.start()
+        }
+        let seen = gate.withoutScripts { () -> Int in
+            Thread.sleep(forTimeInterval: 0.1)
+            return running.withLock { $0 }
+        }
+        XCTAssertEqual(seen, 0)
+        XCTAssertEqual(done.wait(timeout: .now() + 10), .success, "scripts run again afterwards")
+
+        let release = DispatchSemaphore(value: 0)
+        let busy = ScriptGate(slots: 2, waitLimit: .milliseconds(100)) { _, _ in
+            running.withLock { $0 += 1 }
+            release.wait()
+            return .success(Osascript.Output(stdout: "", stderr: "", terminationStatus: 0))
+        }
+        Thread { _ = busy.run("", arguments: []) }.start()
+        while running.withLock({ $0 }) == 0 { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertNil(busy.withoutScripts { 1 })
+        release.signal()
+        release.signal()
+        guard case .success = busy.run("", arguments: []) else { return XCTFail("a slot was lost") }
+    }
+
     /// The auditor's harness, scaled down: many real osascript runs at once,
     /// each a short `delay`. Unbounded, a burst like this exhausted GCD's
     /// threads and reported finished scripts as timeouts.

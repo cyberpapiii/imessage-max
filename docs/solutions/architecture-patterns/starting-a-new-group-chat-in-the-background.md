@@ -37,8 +37,8 @@ Tried live on 27.3 with unsent drafts, with no Messages window on screen in any 
 - Texts of 3,000 and 19,900 characters, emoji, line breaks, and three people.
 - An address Messages cannot reach: about 0.3 s after the link, its chip reads "<name>, <address>, Not registered". Anything after the address counts as unreachable, so the check does not depend on the language.
 - When a group with exactly these people exists, Messages opens it instead of a new message and shows no chips. The read-back then stops the send.
-- Messages open on screen: refused.
-- Messages open on a desktop that is not showing: used and left as it was. With a draft in it: refused, and the draft stays. `AXWindows` hides such a window until Messages is hidden, so hide first and look for a draft then.
+- Messages open on screen, minimized or with a draft: a second copy does it, see below.
+- Messages open on a desktop that is not showing: used and left as it was. `AXWindows` hides such a window until Messages is hidden, so hide first and look for a draft then.
 
 Two traps in the message box: an empty one answers `kAXErrorNoValue`, not an empty string, and after the link loads, the old box goes on answering that it is empty. Find the box again for every read.
 
@@ -47,6 +47,16 @@ Two traps in the message box: an empty one answers `kAXErrorNoValue`, not an emp
 The installed helper, with the grant made in the app, sent one approved message to two fictional numbers through `send`: one new group, `confirmed` in 4.2 s, and no Messages window in 2,222 samples over 25 s.
 
 On 27.3 the grant is not where older macOS keeps it. The system TCC database holds `kTCCServiceAccessibilityPerTarget` for the app, while its `kTCCServiceAccessibility` row stays 0. Ask `AXIsProcessTrustedWithOptions` about Messages by name; do not judge by that row.
+
+## A second copy of Messages
+
+Messages allows more than one copy (`NSWorkspace.OpenConfiguration.createsNewApplicationInstance`). With `hides` and `activates = false`, the copy starts with no window on screen. Then the same steps work in it: all 11 unsent drafts worked, none seen on screen. The user's copy read the same before and after, a draft in it stayed, and no message was marked read.
+
+- Let the copy finish launching, then assign it to the other desktop, right before unhiding it. Assigned 46 ms after launch, the assignment was lost and the window came up on the user's desktop.
+- Do not hand it the link at launch, for the same reason.
+- Its icon is in the Dock while it runs. The launch option `_kLSOpenOptionUIElementLaunchKey` keeps the icon out only until the link arrives. Changing `ApplicationType` from another process does nothing.
+- `-ApplePersistenceIgnoreState YES` keeps the user's saved windows out of it.
+- Sending from the second copy has not been tried. Every draft in it was unsent.
 
 ## Not tried
 
