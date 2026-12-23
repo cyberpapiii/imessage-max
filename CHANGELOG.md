@@ -19,6 +19,8 @@
 - `get_messages` with `contains` or `unanswered`, and `find_chat` with `contains_recent`, read on past rows that do not match, for up to 3 seconds. Before, they checked one batch and could miss an older match. `find_chat` reports a true `more`, and `partial` with `searched_to` when time ran out. It returns `filtered_hidden_incomplete` when it could not finish counting hidden chats.
 - An unknown `sort`, `format`, `has` or `type` is a `validation_error`, and a cursor the tool did not make is `invalid_cursor`. Before, the filter was dropped or the first page came back again. `get_messages` also takes `has: "videos"`.
 - A page that ends on a message with no date still returns a cursor.
+- `list_attachments` with `sort: "largest_first"` says `more: true` when `limit` cut it off, and refuses a cursor, which it used to ignore.
+- `has: "link"` also finds a URL in a message whose text Messages keeps only in its rich-text body.
 - `get_messages` with `session` spends its 10 images on that session only.
 - `filtered_hidden` in `list_chats` counts only the chats the page's own filters would list.
 - Search excerpts are cut around the word that matched, also for fuzzy and multi-word queries.
@@ -33,7 +35,8 @@
 - A call that is running when a stdio client closes stdin finishes and is answered on both protocol eras, within 60 s. Calls over the socket get the same 15 s to finish as HTTP calls when the helper stops.
 - A client that disconnects while its event stream opens no longer keeps its session.
 - Every `tools/call` logs one line, malformed ones included (`outcome=invalid_params`).
-- The companion keeps an action's error on screen until the next action, where the minute check used to clear it.
+- The companion keeps an action's error on screen until it is resolved or the next action starts. The minute check used to clear it.
+- After Move to Applications, the old copy of the app quits.
 
 ## 2.1.0
 
