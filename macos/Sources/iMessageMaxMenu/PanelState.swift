@@ -32,6 +32,7 @@ struct Notice: Equatable {
     switch permission {
     case .automation: Notice(text: "Sending is ready.")
     case .contacts: Notice(text: "Contact names are ready.")
+    case .accessibility: Notice(text: "Starting new groups is ready.")
     }
   }
 }
@@ -61,6 +62,8 @@ struct SetupFacts: Equatable {
 enum Grant: Equatable {
   case granted(String)
   case missing(String)
+  /// Off, and iMessage Max works without it.
+  case optional(String)
   /// The helper is not running, so nothing can check.
   case unknown
 
@@ -74,9 +77,13 @@ struct PermissionRow: Identifiable, Equatable {
 
   var word: String {
     switch grant {
-    case .granted(let word), .missing(let word): word
+    case .granted(let word), .missing(let word), .optional(let word): word
     case .unknown: Grant.notChecked
     }
+  }
+
+  var offersOptional: Bool {
+    if case .optional = grant { true } else { false }
   }
 }
 
@@ -87,6 +94,7 @@ extension SetupStep {
     case .fullDiskAccess: "Lets your assistants read your messages."
     case .contacts: "Shows people’s names instead of phone numbers."
     case .automation: "Lets your assistants send messages when you ask."
+    case .accessibility: "Optional. Lets your assistants start new group chats."
     }
   }
 
@@ -106,6 +114,8 @@ extension SetupStep {
     case .automation:
       if granted { return .granted("Allowed") }
       return .missing(diagnosis.automationRefused ? "Not allowed" : Grant.notChecked)
+    case .accessibility:
+      return granted ? .granted("Allowed") : .optional("Off")
     }
   }
 }
@@ -122,7 +132,11 @@ struct Permissions: Equatable {
     case .running(let result)?: diagnosis = result
     default: return nil
     }
-    rows = SetupStep.allCases.map { PermissionRow(step: $0, grant: $0.grant(diagnosis)) }
+    // A helper older than this app does not know Accessibility.
+    let steps = SetupStep.allCases.filter {
+      $0 != .accessibility || diagnosis == nil || diagnosis?[.permAccessibility] != nil
+    }
+    rows = steps.map { PermissionRow(step: $0, grant: $0.grant(diagnosis)) }
   }
 
   var current: SetupStep? {
@@ -295,6 +309,8 @@ struct PanelState: Equatable {
     case .setup(.fullDiskAccess): Attention(text: "Turn on Full Disk Access", page: .permissions)
     case .setup(.contacts): Attention(text: "Allow Contacts to show names", page: .permissions)
     case .setup(.automation): Attention(text: "Allow Automation to send messages", page: .permissions)
+    // Never the current step, because it is optional.
+    case .setup(.accessibility): nil
     case .misplaced: Attention(text: "Move iMessage Max to Applications", page: .general)
     case .olderInstall: Attention(text: "Finish the update", page: .general)
     case .keyMismatch: Attention(text: "Restart iMessage Max", page: .general)

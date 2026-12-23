@@ -371,6 +371,11 @@ final class AppModel {
           if permission == .contacts { NSApp.activate(ignoringOtherApps: true) }
           return try await controller.requestPermission(permission)
         }
+        // macOS answers at once and the user turns it on in System Settings.
+        if permission == .accessibility, !result.authorized {
+          show(await controller.inspect())
+          return
+        }
         if !result.authorized {
           fail(
             result.status == .denied

@@ -172,7 +172,7 @@ struct PermissionsPage: View {
           ForEach(permissions.rows) { row in
             VStack(alignment: .leading, spacing: 10) {
               PermissionRowView(row: row)
-              if row.step == permissions.current {
+              if row.step == permissions.current || (permissions.current == nil && row.offersOptional) {
                 PermissionFix(model: model, step: row.step)
                   .padding(.leading, PermissionRowView.iconWidth + 10)
               }
@@ -231,6 +231,7 @@ struct PermissionRowView: View {
     switch row.grant {
     case .granted: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
     case .missing: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+    case .optional: Image(systemName: "circle").foregroundStyle(.tertiary)
     case .unknown: Image(systemName: "circle.dashed").foregroundStyle(.tertiary)
     }
   }
@@ -252,6 +253,7 @@ struct PermissionFix: View {
       case .fullDiskAccess: fullDisk
       case .contacts: contacts
       case .automation: automation
+      case .accessibility: accessibility
       }
       if model.notice == .setupUnfinished {
         Text(Notice.setupUnfinished.text).font(.subheadline).foregroundStyle(.orange)
@@ -332,6 +334,16 @@ struct PermissionFix: View {
           .buttonStyle(.borderedProminent).disabled(model.busy != nil)
       }
       recheck
+    }
+  }
+
+  @ViewBuilder private var accessibility: some View {
+    line(
+      "Starting a new group means filling in a message in Messages itself. iMessage Max does that out of sight. In Accessibility, turn on iMessage Max, and set Messages to Always if macOS asks which apps it may control."
+    )
+    buttons {
+      Button("Allow Accessibility") { model.request(.accessibility) }.disabled(model.busy != nil)
+      Button("Open Settings") { model.openSettings("Privacy_Accessibility") }
     }
   }
 

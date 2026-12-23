@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `send` takes `participants`, the people in an existing group chat, and sends to the group that holds exactly them. When several groups have the same people, or a name fits several contacts, it sends nothing and lists the choices, each group with its name, people and last message.
+- `send` can start a new group chat. Pass `participants` with `start_new_group: true` and a text. iMessage Max fills in the message in Messages on a desktop that is not showing, so nothing appears on screen and focus stays put. It presses Return only after Messages shows exactly those people and that text, then checks chat.db. It needs the new, optional Accessibility permission, and a Mac with at least two desktops. `diagnose` reports `start_group` and `perm_accessibility`.
 - Reads no longer stall for seconds while the Mac is busy. The helper ran at the default priority for background daemons, so a chat list could wait 10 s or more for a turn on the processor. It now runs at interactive priority (`ProcessType`).
 
 ## 2.2.0

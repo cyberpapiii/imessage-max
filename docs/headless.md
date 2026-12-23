@@ -120,6 +120,7 @@ The app opens its Settings window on Permissions. Turn on each permission while 
 - **Full Disk Access**, to read `~/Library/Messages/chat.db`.
 - **Contacts**, to show names in place of numbers.
 - **Automation** for Messages, to send. Click **Allow Messages Access** and answer the macOS prompt. Do not leave Automation "not determined": nobody will see the prompt later.
+- **Accessibility**, optional, to start new group chats. Click **Allow Accessibility**, turn on iMessage Max in System Settings, and on macOS 27.3 or later set Messages to Always. The Mac also needs a second desktop: add one in Mission Control.
 
 System Settings lists each one as "iMessage Max". On many Macs, an MDM profile can grant all of these without clicks. See [fleet.md](fleet.md).
 

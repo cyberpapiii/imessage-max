@@ -10,6 +10,7 @@ final class SendResolverTests: XCTestCase {
         let result = await resolver.resolve(.chatId("chat10"))
 
         switch result {
+        case .newGroup: XCTFail("Not a request for a new group")
         case .failure(let message):
             XCTFail("Unexpected failure: \(message)")
         case .ambiguous:
@@ -31,6 +32,7 @@ final class SendResolverTests: XCTestCase {
         let result = await resolver.resolve(.recipient("+15555550123"))
 
         switch result {
+        case .newGroup: XCTFail("Not a request for a new group")
         case .failure(let message):
             XCTFail("Unexpected failure: \(message)")
         case .ambiguous:
@@ -54,6 +56,7 @@ final class SendResolverTests: XCTestCase {
         let result = await resolver.resolve(.recipient("Nick"))
 
         switch result {
+        case .newGroup: XCTFail("Not a request for a new group")
         case .failure(let message):
             XCTFail("Unexpected failure: \(message)")
         case .ambiguous:
@@ -80,6 +83,7 @@ final class SendResolverTests: XCTestCase {
         let result = await resolver.resolve(.recipient("Jones"))
 
         switch result {
+        case .newGroup: XCTFail("Not a request for a new group")
         case .failure(let message):
             XCTFail("Unexpected failure: \(message)")
         case .success:
@@ -293,6 +297,7 @@ final class SendResolverTests: XCTestCase {
         let result = await resolver.resolve(.recipient("55555"))
 
         switch result {
+        case .newGroup: XCTFail("Not a request for a new group")
         case .failure(let message):
             XCTFail("Unexpected failure: \(message)")
         case .ambiguous:

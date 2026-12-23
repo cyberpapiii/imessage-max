@@ -3,7 +3,7 @@ import Foundation
 enum SendDestination {
     case chatId(String)
     case recipient(String)
-    case group([String])
+    case group([String], startNew: Bool)
 }
 
 struct ResolvedSendTarget {
@@ -16,8 +16,15 @@ struct ResolvedSendTarget {
     var handleIsNew = false
 }
 
+/// People no existing group holds, each with the one address to use.
+struct NewGroup: Equatable {
+    let handles: [String]
+    let names: [String]
+}
+
 enum SendResolution {
     case success(ResolvedSendTarget)
+    case newGroup(NewGroup)
     case failure(String)
     case ambiguous([RecipientCandidate], AmbiguityReason)
 }
@@ -45,7 +52,7 @@ struct SendResolver: Sendable {
         switch destination {
         case .chatId(let chatId): return await resolveChatId(chatId)
         case .recipient(let to): return await resolveRecipient(to)
-        case .group(let people): return await resolveGroup(people)
+        case .group(let people, let startNew): return await resolveGroup(people, startNew: startNew)
         }
     }
 
@@ -84,7 +91,7 @@ struct SendResolver: Sendable {
     /// The group that holds these people and nobody else. A name that fits
     /// several contacts never sends, even when only one group fits: that
     /// group may hold the wrong one of them.
-    private func resolveGroup(_ people: [String]) async -> SendResolution {
+    private func resolveGroup(_ people: [String], startNew: Bool) async -> SendResolution {
         var handleGroups: [[String]] = []
         var unclear: [ContactResolver.Contact] = []
         for person in people {
@@ -114,6 +121,7 @@ struct SendResolver: Sendable {
             if !groups.isEmpty {
                 return .ambiguous([], .severalGroups(try await groupCandidates(groups)))
             }
+            if startNew { return try await resolveNewGroup(people) }
             if !unclear.isEmpty {
                 let candidates = unclear.flatMap { contact in
                     contact.handles.map { RecipientCandidate(name: contact.name, handle: $0, lastContact: nil) }
@@ -121,11 +129,43 @@ struct SendResolver: Sendable {
                 return .ambiguous(Array(candidates.prefix(50)), .multipleMatches)
             }
             return .failure(
-                "No group chat has exactly these people, and iMessage Max cannot start a new group. "
+                "No group chat has exactly these people. To start one with them, pass start_new_group: true. "
                     + "find_chat with participants also lists larger groups that include them.")
         } catch {
             return .failure(ClientErrorMessages.sanitized(error))
         }
+    }
+
+    /// Everyone must be as exact as a `to:` recipient, because a group with
+    /// the wrong person in it cannot be taken back.
+    private func resolveNewGroup(_ people: [String]) async throws -> SendResolution {
+        var handles: [String] = []
+        var names: [String] = []
+        var unclear: [RecipientCandidate] = []
+        var reason = AmbiguityReason.multipleMatches
+        for person in people {
+            switch await resolveRecipient(person) {
+            case .success(let target):
+                guard let handle = target.recipientHandle else { return .failure("Cannot tell who '\(person)' is") }
+                guard !handles.contains(handle) else { return .failure("'\(person)' is in the list twice.") }
+                handles.append(handle)
+                names += target.deliveredTo
+            case .ambiguous(let candidates, let why):
+                unclear += candidates
+                reason = why
+            case .failure(let message):
+                return .failure(message)
+            case .newGroup:
+                return .failure("Cannot tell who '\(person)' is")
+            }
+        }
+        guard unclear.isEmpty else { return .ambiguous(Array(unclear.prefix(50)), reason) }
+        return .newGroup(NewGroup(handles: handles, names: names))
+    }
+
+    func reference(to chatId: Int64) async -> ChatReference? {
+        guard let identity = try? await chatIdentity(chatId) else { return nil }
+        return ChatReference(id: identity.mcpId, name: identity.displayName)
     }
 
     private func groupCandidates(_ groups: [ParticipantChats.Chat]) async throws -> [GroupCandidate] {

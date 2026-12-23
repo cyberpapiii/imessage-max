@@ -96,6 +96,8 @@ enum SendTarget: Sendable, Equatable {
 
 enum SendError: LocalizedError {
     case automationPermissionRequired(PermissionStatus)
+    case accessibilityPermissionRequired
+    case groupNotStarted(GroupStartProblem)
     case messagesAppUnavailable
     case noSendingAccount
     case recipientNotFound(String)
@@ -113,6 +115,10 @@ enum SendError: LocalizedError {
         case .automationPermissionRequired(let status):
             return "iMessage Max needs Automation permission for Messages.app. "
                 + (SetupFix.automation(status, holder: .current) ?? "Run diagnose for the fix.")
+        case .accessibilityPermissionRequired:
+            return "iMessage Max needs Accessibility to start a new group. " + SetupFix.accessibility(holder: .current)
+        case .groupNotStarted(let problem):
+            return problem.message
         case .messagesAppUnavailable:
             // No "try again": after the send began, this error does not say
             // whether the message went out. retry_safe does.

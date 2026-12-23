@@ -63,6 +63,37 @@ struct SendVerifier: Sendable {
         return pendingFailure ?? .notFound
     }
 
+    /// Looks for the text in the group Messages just made. `handles` are the
+    /// people in it. A group reaches chat.db later than a message does.
+    func verifyNewGroup(
+        handles: [String], afterRowId: Int64, expectedText: String
+    ) async throws -> (result: VerificationResult, chatId: Int64?) {
+        let expected = expectedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let people = ParticipantChats(handleGroups: handles.map { [$0] }, unresolved: [])
+        var failure: (VerificationResult, Int64?)? = nil
+        for attempt in 0..<(maxAttempts * 5) {
+            if attempt > 0 { await AsyncTimeout.sleep(pollInterval) }
+            for group in try people.chats(db: db, isGroup: true, noOneElse: true, order: .recent, limit: 10) {
+                guard let result = try scan(
+                    .chat(group.id), intendedChatId: group.id, afterRowId: afterRowId, expectedText: expected)
+                else { continue }
+                guard case .failedDelivery = result else { return (result, group.id) }
+                failure = (result, group.id)
+            }
+        }
+        // Only now: a row can recover, or a second one follow over SMS.
+        if let failure { return failure }
+        // Messages may have sent it to fewer people, or one by one.
+        for handle in handles {
+            if let row = try candidateRows(.handle(handle), afterRowId: afterRowId).first(where: {
+                textMatches(row: $0, expected: expected) && !claims.isClaimed($0.rowId)
+            }) {
+                return (.mismatch(actualChatId: row.chatId), nil)
+            }
+        }
+        return (.notFound, nil)
+    }
+
     private enum Scope {
         case chat(Int64)
         case handle(String)

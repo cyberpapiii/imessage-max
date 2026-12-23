@@ -18,7 +18,8 @@ final class CapabilityContractTests: XCTestCase {
     private func run(
         dbOk: Bool = true,
         contactsOk: Bool = true,
-        automation: AutomationProbe = CapabilityContractTests.probeAutomationGranted
+        automation: AutomationProbe = CapabilityContractTests.probeAutomationGranted,
+        groupStart: GroupStartReadiness = GroupStartReadiness()
     ) async throws -> DiagnoseResult {
         let resolver = ContactResolver(
             seedCache: [:],
@@ -28,8 +29,32 @@ final class CapabilityContractTests: XCTestCase {
             resolver: resolver,
             dbProbe: CapabilityContractTests.dbProbe(ok: dbOk),
             automationProbe: automation,
+            groupStartProbe: { groupStart },
             liveInboxProbe: { false }
         )
+    }
+
+    func testStartingAGroupIsTheOnlyThingThatNeedsAccessibility() async throws {
+        let off = try await run()
+        XCTAssertEqual(off[.startGroup]?.state, .permissionGated)
+        XCTAssertTrue(off[.startGroup]?.fix?.contains("Accessibility") ?? false)
+        XCTAssertEqual(off[.permAccessibility]?.detail, "not_determined")
+        XCTAssertEqual(off[.sendTextGroup]?.state, .supported)
+        XCTAssertEqual(off.status, .ready)
+
+        let on = try await run(groupStart: .init(accessibility: true))
+        XCTAssertEqual(on[.startGroup]?.state, .supported)
+        XCTAssertEqual(on[.permAccessibility]?.state, .supported)
+
+        let oneDesktop = try await run(groupStart: .init(accessibility: true, spareDesktop: false))
+        XCTAssertEqual(oneDesktop[.startGroup]?.state, .degraded)
+        XCTAssertNotNil(oneDesktop[.startGroup]?.fix)
+
+        let newerMac = try await run(groupStart: .init(accessibility: true, macOSSupported: false))
+        XCTAssertEqual(newerMac[.startGroup]?.state, .unavailable)
+
+        let cannotSend = try await run(automation: Self.probeAutomationDenied, groupStart: .init(accessibility: true))
+        XCTAssertEqual(cannotSend[.startGroup]?.state, .permissionGated)
     }
 
     func testAllHealthyCapabilities() async throws {
@@ -202,7 +227,7 @@ final class CapabilityContractTests: XCTestCase {
         XCTAssertEqual(caps["send_file_group"]?.state, "supported")
     }
 
-    func testJSONContractContainsAll16Keys() async throws {
+    func testJSONContractContainsEveryKey() async throws {
         let result = try await run()
         let json = try FormatUtils.encodeJSON(result)
         let data = try XCTUnwrap(json.data(using: .utf8))
@@ -213,11 +238,11 @@ final class CapabilityContractTests: XCTestCase {
             "send_text_dm", "send_text_group", "send_file_dm", "send_file_group",
             "verified_send", "attachments_read", "attachments_offloaded",
             "reply_threading", "tapbacks", "edit_unsend",
-            "live_inbox",
+            "live_inbox", "start_group", "perm_accessibility",
             "perm_full_disk", "perm_contacts", "perm_automation",
             "rich_backend", "imessage_account",
         ]
-        XCTAssertEqual(Set(caps.keys), expectedKeys, "capabilities must contain exactly the 16 contract keys")
+        XCTAssertEqual(Set(caps.keys), expectedKeys, "capabilities must contain exactly the contract keys")
 
         for key in ["send_text_dm", "verified_send", "perm_automation", "rich_backend"] {
             let entry = try XCTUnwrap(caps[key] as? [String: Any], "\(key) must be a JSON object")

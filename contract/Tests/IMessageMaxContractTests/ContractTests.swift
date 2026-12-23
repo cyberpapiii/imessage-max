@@ -99,8 +99,9 @@ import Testing
 /// the names System Settings shows.
 @Test func permissionTitlesAreTheSystemSettingsNamesInPanelOrder() {
   #expect(SetupStep.allCases.map(\.title) == [
-    "Background activity", "Full Disk Access", "Contacts", "Automation",
+    "Background activity", "Full Disk Access", "Contacts", "Automation", "Accessibility",
   ])
+  #expect(SetupStep.allCases.filter(\.isOptional) == [.accessibility])
 }
 
 @Test func powerTravelsAsSnakeCaseAndIsOptional() throws {

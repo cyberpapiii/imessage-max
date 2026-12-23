@@ -5,6 +5,7 @@ import MCP
 struct SendTool: Sendable {
     private let reservations: SendReservations?
     private let runner: any ScriptRunning
+    private let groupStarter: (any GroupStarting)?
     private let verifier: SendVerifier
     private let sendResolver: SendResolver
     private let accountStatus: IMessageAccountProbe
@@ -13,12 +14,14 @@ struct SendTool: Sendable {
         db: Database = Database(),
         resolver: ContactResolver,
         runner: any ScriptRunning,
+        groupStarter: (any GroupStarting)? = nil,
         verifier: SendVerifier? = nil,
         reservations: SendReservations? = nil,
         accountStatus: @escaping IMessageAccountProbe = { nil }
     ) {
         self.reservations = reservations
         self.runner = runner
+        self.groupStarter = groupStarter
         self.verifier = verifier ?? SendVerifier(db: db)
         self.sendResolver = SendResolver(db: db, resolver: resolver)
         self.accountStatus = accountStatus
@@ -27,12 +30,13 @@ struct SendTool: Sendable {
     static func definition(db: Database, resolver: ContactResolver, access: MessagesAccess, reservations: SendReservations? = nil) -> ToolDefinition {
         let tool = SendTool(
             db: db, resolver: resolver, runner: LiveScriptRunner(access: access),
+            groupStarter: LiveGroupStarter(access: access),
             reservations: reservations, accountStatus: { await MessagesAccess.offPool { access.account.status() } })
 
         return ToolDefinition(
             name: "send",
             description: """
-                Send a message or file to a person or an existing chat.
+                Send a message or file to a person, an existing chat, or a new group.
 
                 Prefer 'chat_id' when the exact thread matters.
                 Use 'to' when it is fine to start from a person.
@@ -49,6 +53,7 @@ struct SendTool: Sendable {
                 retry_safe=true means a retry cannot duplicate the message, because nothing reached Messages or chat.db shows that the row failed.
                 retry_safe=false means you must not resend blindly. Check with get_messages first.
                 A send runs immediately when the destination is exact. An ambiguous destination returns status 'ambiguous' and sends nothing: a name that matches more than one number or email, even of one contact. A name that matches exactly one number or email in Contacts is exact, and so is a phone number or email, even when Messages has no conversation with it yet; then the send starts one and message names the handle. To start a first conversation by name, the name must be the contact's full name; a partial name returns 'ambiguous' with the candidate. Invalid input returns status 'failed' and sends nothing. A file transfer may return 'pending_confirmation' while Messages.app finishes the transfer. When text was sent with that file, text_status reports the text's own result (confirmed or uncertain).
+                To start a new group, pass 'participants' with start_new_group: true and a text. The tool types the message into Messages on a desktop that is not showing, checks the people and the text there, and presses Return once. It takes about 5 seconds, and needs Accessibility (diagnose's start_group has the state and the fix). If a group with exactly these people exists, the message goes there instead. A new group is hard to take back, so be sure the user wants one with exactly these people.
                 With 'to', the tool sends through the person's existing 1:1 chat (iMessage, SMS or RCS, the one with the newest message) and reports that chat. Only a person with no 1:1 chat yet is sent to over iMessage, or over SMS when Messages has no iMessage account turned on but SMS is. With no account that can send, the send fails with disposition not_started; diagnose's imessage_account has the fix.
                 """,
             inputSchema: InputSchema.object(
@@ -56,9 +61,10 @@ struct SendTool: Sendable {
                     "to": .string(description: "Contact name, phone number, or email. find_contact lists a contact's numbers and emails."),
                     "chat_id": .string(description: "Existing chat ID. Use it for groups or to resolve an ambiguous recipient."),
                     "participants": .array(
-                        description: "The people in an existing group chat, leaving out the user: names, phone numbers or emails, at least two. Sends to the group that holds exactly these people. If several groups fit, or a name fits several contacts, nothing is sent and the reply lists the choices. Cannot start a new group.",
+                        description: "The people in a group chat, leaving out the user: names, phone numbers or emails, at least two. Sends to the group that holds exactly these people. If several groups fit, or a name fits several contacts, nothing is sent and the reply lists the choices. If no group has exactly these people, nothing is sent unless start_new_group is true.",
                         items: .string(description: "Contact name, phone number, or email")
                     ),
+                    "start_new_group": .boolean(description: "With participants: start a new group when none has exactly these people. Needs text. Send files afterwards to the returned chat_id. A name must fit one number or email."),
                     "text": .string(description: "Message content to send"),
                     "file_paths": .array(
                         description: "Local file paths to send as attachments. With text, the tool sends the files first and the text last.",
@@ -105,7 +111,10 @@ struct SendTool: Sendable {
             guard people.count == value.arrayValue?.count, (2...50).contains(people.count) else {
                 throw invalid("'participants' must be an array of 2 to 50 names, numbers or emails. For one person, use 'to'.")
             }
-            destination = .group(people)
+            if let value = args?["start_new_group"], value.boolValue == nil {
+                throw invalid("'start_new_group' must be true or false.")
+            }
+            destination = .group(people, startNew: args?["start_new_group"]?.boolValue == true)
         } else if let chatId = args?["chat_id"]?.stringValue {
             destination = .chatId(chatId)
         } else {
@@ -180,6 +189,8 @@ struct SendTool: Sendable {
         switch await sendResolver.resolve(destination) {
         case .success(let target):
             resolved = target
+        case .newGroup(let group):
+            return await start(group, with: payloads)
         case .failure(let errorMsg):
             return .error(errorMsg)
         case .ambiguous(let candidates, let reason):
@@ -191,6 +202,42 @@ struct SendTool: Sendable {
         let response = await deliver(payloads, to: resolved)
         guard resolved.handleIsNew, let handle = resolved.recipientHandle else { return response }
         return response.adding(note: "Messages had no conversation with \(handle) before this send.")
+    }
+
+    private func start(_ group: NewGroup, with payloads: [SendPayload]) async -> SendResponse {
+        guard payloads.count == 1, case .text(let text) = payloads[0] else {
+            return .error("A new group starts with a text and no files. Send the text first, then the files to the chat_id in the reply.")
+        }
+        guard let groupStarter else { return .error(GroupStartProblem.macOSUnsupported.message) }
+        guard let baseline = try? verifier.baseline() else {
+            return .error("Cannot read chat.db to check a new group, so nothing was sent. Run diagnose.")
+        }
+        var transportError: String? = nil
+        if case .failure(let failure) = await groupStarter.start(handles: group.handles, text: text) {
+            transportError = ClientErrorMessages.sanitized(failure.error)
+            guard failure.disposition == .mayHaveCompleted else { return .error(transportError ?? "") }
+        }
+        guard let (result, chatId) = try? await verifier.verifyNewGroup(
+            handles: group.handles, afterRowId: baseline, expectedText: text)
+        else {
+            return .uncertain(deliveredTo: group.names, chat: nil, transportError: transportError)
+        }
+        var chat: ChatReference? = nil
+        if let chatId { chat = await sendResolver.reference(to: chatId) }
+        let started = "This started a new group with \(group.names.joined(separator: ", "))."
+        switch result {
+        case .confirmed(let guid):
+            return SendResponse.confirmed(
+                guid: guid, deliveredTo: group.names, chat: chat, transportError: transportError).adding(note: started)
+        case .failedDelivery(let guid, let errorCode):
+            return SendResponse.failedDelivery(
+                guid: guid, errorCode: errorCode, deliveredTo: group.names, chat: chat,
+                note: started + " Send to its chat_id, not to a new group.")
+        case .mismatch(let actualChatId):
+            return .mismatch(intendedChat: nil, actualChatId: actualChatId, deliveredTo: group.names)
+        case .notFound:
+            return .uncertain(deliveredTo: group.names, chat: nil, transportError: transportError)
+        }
     }
 
     private func deliver(_ payloads: [SendPayload], to resolved: ResolvedSendTarget) async -> SendResponse {

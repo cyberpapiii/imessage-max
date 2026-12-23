@@ -17,6 +17,8 @@ macOS charges the helper's privacy access to the app that contains it. The helpe
 | Automation for Messages | `AppleEvents`, receiver `com.apple.MobileSMS` | Send through Messages |
 | Background activity | Managed Login Items (`com.apple.servicemanagement`) | Let launchd run the helper and keep the user from turning it off |
 
+Starting a new group chat also needs Accessibility (profile service `Accessibility`), which is optional and not in the profile below. From macOS 27.3 the user also chooses which apps iMessage Max may control. How a profile sets that is untested here.
+
 Reading attachments needs nothing more. `get_attachment` transcribes audio on the Mac with `SpeechTranscriber`, which does not use the Speech Recognition service, so the profile has no `SpeechRecognition` rule.
 
 ## The app's designated requirement

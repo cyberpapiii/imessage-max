@@ -163,6 +163,9 @@ public enum CapabilityKey: String, CaseIterable, Sendable {
   case sendTextGroup = "send_text_group"
   case sendFileDM = "send_file_dm"
   case sendFileGroup = "send_file_group"
+  /// Whether `send` can start a new group. The only thing that needs
+  /// Accessibility.
+  case startGroup = "start_group"
   case verifiedSend = "verified_send"
   case attachmentsRead = "attachments_read"
   case attachmentsOffloaded = "attachments_offloaded"
@@ -176,6 +179,7 @@ public enum CapabilityKey: String, CaseIterable, Sendable {
   case permContacts = "perm_contacts"
   /// `detail` carries the raw `PermissionStatus`.
   case permAutomation = "perm_automation"
+  case permAccessibility = "perm_accessibility"
   /// Whether Messages has an iMessage account that can send. `detail`
   /// carries the `IMessageAccountStatus`.
   case imessageAccount = "imessage_account"
