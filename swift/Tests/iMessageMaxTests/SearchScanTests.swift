@@ -65,29 +65,26 @@ final class SearchScanTests: XCTestCase {
     func testASearchOutOfTimeSaysWhereItStoppedAndResumes() async throws {
         let fixture = try buriedMatchFixture(match: "the volcano erupted")
         var cursor: String?
-        var calls = 0
+        var stops: [String] = []
         var found: [String] = []
         repeat {
             let page = try await decodeJSONDictionary(from: SearchTool.execute(
                 query: "volcno", cursor: cursor, limit: 1, fuzzy: true, scanBudget: .zero,
                 db: fixture.database(), resolver: makeSeededResolver()))
-            calls += 1
             found = try itemIds(page, "results")
             cursor = page["cursor"] as? String
-            if found.isEmpty {
-                XCTAssertEqual(page["partial"] as? Bool, true)
-                XCTAssertEqual(page["more"] as? Bool, true)
-                XCTAssertNotNil(cursor)
-                XCTAssertEqual(page["total"] as? Int, 0)
-                let searchedTo = try XCTUnwrap(page["searched_to"] as? String)
-                if calls == 1 {
-                    // 1,201 rows, 500 per fetch: the first stops at row 702.
-                    XCTAssertEqual(searchedTo, TimeUtils.formatISO(AppleTime.toDate(fixtureDay(0) + 702 * appleMinute)))
-                }
-            }
-        } while found.isEmpty && cursor != nil && calls < 10
+            guard found.isEmpty else { break }
+            XCTAssertEqual(page["partial"] as? Bool, true)
+            XCTAssertEqual(page["more"] as? Bool, true)
+            XCTAssertEqual(page["total"] as? Int, 0)
+            let stop = try XCTUnwrap(page["searched_to"] as? String)
+            let resumesAt = try XCTUnwrap(TimelineCursor.decode(try XCTUnwrap(cursor)))
+            XCTAssertEqual(stop, TimeUtils.formatISO(AppleTime.toDate(resumesAt.date)), "the next page starts where this one stopped")
+            if let last = stops.last, stop >= last { return XCTFail("the search did not move back: \(last), then \(stop)") }
+            stops.append(stop)
+        } while cursor != nil
         XCTAssertEqual(found, ["msg_1"])
-        XCTAssertEqual(calls, 3)
+        XCTAssertFalse(stops.isEmpty, "the match must lie past the first page")
     }
 
     func testGroupedResultsAlsoSayWhereTheyStopped() async throws {

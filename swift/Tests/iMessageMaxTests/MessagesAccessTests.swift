@@ -313,35 +313,29 @@ final class MessagesAccessTests: XCTestCase {
 
     /// Messages may quit between polls. A poll that let the query start it
     /// would show its window, so each poll starts it hidden first.
-    func testTransferPollsStartMessagesHiddenFirst() throws {
+    func testTransferPollsNeverReachAClosedMessages() throws {
         let fake = FakeMessages(running: true, answer: .authorized)
         let source = folder.appendingPathComponent("photo.txt")
         try Data("x".utf8).write(to: source)
-        let transferQueries = Mutex(0)
-        let sendScript = fake.script(output: Self.resultLine("ok", "completed", "0", ""))
-        let emptyScript = fake.script(output: "")
+        let sent = Mutex(false)
         let script: ScriptExecutor = { script, arguments in
-            guard script.contains("file transfer") else { return sendScript(script, arguments) }
-            _ = emptyScript(script, arguments)
-            let count = transferQueries.withLock { count in
-                count += 1
-                return count
+            let output = switch script {
+            case TransferMonitor.idsForNameScript: sent.withLock { $0 } ? "transfer-1" : ""
+            case TransferMonitor.statusForIdScript: "finished"
+            default: Self.resultLine("ok", "completed", "0", "")
             }
-            // The id snapshot before the send, the new id after it, then its status.
-            let stdout = [1: "", 2: "transfer-1", 3: "finished"][count] ?? ""
-            return .success(Osascript.Output(stdout: stdout, stderr: "", terminationStatus: 0))
+            let result = fake.script(output: output)(script, arguments)
+            if script != TransferMonitor.idsForNameScript { sent.withLock { $0 = true } }
+            if sent.withLock({ $0 }) { fake.quit() }
+            return result
         }
         let runner = LiveScriptRunner(
-            access: fake.access(
-                memory: AutomationMemory(folder: folder),
-                runScript: script),
-            // The stager refuses a root under a symlink, and /var is one.
-            stager: OutgoingFileStager(
-                root: URL(fileURLWithPath: try XCTUnwrap(SecurePath.absoluteLexicalPath(folder.path)))
-                    .appendingPathComponent("staging", isDirectory: true)))
+            access: fake.access(memory: AutomationMemory(folder: folder), runScript: script),
+            stager: try makeStager())
         let result = runner.sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123"))
         guard case .success = result else { return XCTFail("expected success, got \(result)") }
-        XCTAssertEqual(fake.events, ["launch", "script", "script", "launch", "script", "launch", "script"])
+        XCTAssertTrue(sent.withLock { $0 })
+        XCTAssertEqual(fake.scriptsWhileClosed, 0)
     }
 
     func testRefusedSendRemembersDenied() {
@@ -421,9 +415,7 @@ final class MessagesAccessTests: XCTestCase {
         let result = LiveScriptRunner(
             access: fake.access(
                 memory: memory, runScript: refused),
-            stager: OutgoingFileStager(
-                root: URL(fileURLWithPath: try XCTUnwrap(SecurePath.absoluteLexicalPath(folder.path)))
-                    .appendingPathComponent("staging", isDirectory: true))
+            stager: try makeStager()
         ).sendBlocking(.file(path: source.path), to: .participant(handle: "+15555550123"))
         guard case .failure(let failure) = result, case .automationPermissionRequired = failure.error else {
             return XCTFail("expected an Automation refusal, got \(result)")
@@ -484,6 +476,7 @@ private final class FakeMessages: Sendable {
         var launches: [String] = []
         var prompts: [Bool] = []
         var prompted = false
+        var scriptsWhileClosed = 0
     }
 
     private let state: Mutex<State>
@@ -497,6 +490,7 @@ private final class FakeMessages: Sendable {
     var events: [String] { state.withLock { $0.events } }
     var launches: [String] { state.withLock { $0.launches } }
     var prompts: [Bool] { state.withLock { $0.prompts } }
+    var scriptsWhileClosed: Int { state.withLock { $0.scriptsWhileClosed } }
     func quit() { state.withLock { $0.running = false } }
     func setAnswer(_ answer: PermissionStatus) { state.withLock { $0.answer = answer } }
     func launchSucceeds(_ succeeds: Bool) { state.withLock { $0.launchSucceeds = succeeds } }
@@ -515,7 +509,10 @@ private final class FakeMessages: Sendable {
 
     func script(output: String) -> ScriptExecutor {
         { _, _ in
-            self.state.withLock { $0.events.append("script") }
+            self.state.withLock {
+                $0.events.append("script")
+                if !$0.running { $0.scriptsWhileClosed += 1 }
+            }
             return .success(Osascript.Output(stdout: output, stderr: "", terminationStatus: 0))
         }
     }
