@@ -20,6 +20,7 @@
 - An unknown `sort`, `format`, `has` or `type` is a `validation_error`, and a cursor the tool did not make is `invalid_cursor`. Before, the filter was dropped or the first page came back again. `get_messages` also takes `has: "videos"`.
 - A page that ends on a message with no date still returns a cursor.
 - `list_attachments` with `sort: "largest_first"` says `more: true` when `limit` cut it off, and refuses a cursor, which it used to ignore.
+- `from_person` with a name, number or email returns only what that person sent, as documented. Before, `search`, `get_messages` and `list_attachments` could include your own messages to them.
 - `has: "link"` also finds a URL in a message whose text Messages keeps only in its rich-text body.
 - `get_messages` with `session` spends its 10 images on that session only.
 - `filtered_hidden` in `list_chats` counts only the chats the page's own filters would list.

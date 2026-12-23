@@ -141,14 +141,13 @@ enum SharedMessages {
     private static func attachments(
         db: Database,
         messageIds: [Int64],
-        typeFilter: AttachmentType?,
-        allowedRoots: [String] = AttachmentPathPolicy.defaultRoots
+        typeFilter: AttachmentType?
     ) throws -> [Int64: [SharedAttachmentSummary]] {
         try MessageAnnotations.attachmentsByMessage(db: db, messageIds: messageIds, ofType: typeFilter)
             .mapValues { attachments in
                 attachments.map { attachment in
                     let path = attachment.filename
-                    let validatedPath = path.flatMap { AttachmentPathPolicy.validatedPath($0, allowedRoots: allowedRoots) }
+                    let validatedPath = path.flatMap { AttachmentPathPolicy.validatedPath($0) }
                     return SharedAttachmentSummary(
                         id: AttachmentIdentifier.format(attachment.id),
                         type: AttachmentType.from(mimeType: attachment.mimeType, uti: attachment.uti),

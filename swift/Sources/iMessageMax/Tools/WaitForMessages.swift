@@ -88,14 +88,7 @@ struct WaitForMessagesTool: Sendable {
     private func executeImpl(args: [String: Value]) async throws -> WaitForMessagesResponse {
         let chat = try args["chat_id"]?.stringValue.map { try ChatIdentifier.resolve($0, db: db) }
         let sender = await SenderFilter.resolve(args["from_person"]?.stringValue, resolver: resolver)
-        // A message I send in a 1:1 chat carries the other person's handle,
-        // so from_person alone would count it as theirs.
-        let incomingOnly =
-            switch sender {
-            case .me: false
-            case .some: true
-            case nil: !(args["include_from_me"]?.boolValue ?? false)
-            }
+        let incomingOnly = sender == nil && !(args["include_from_me"]?.boolValue ?? false)
         let deadline = ContinuousClock.now + .seconds(Self.timeout.read(args))
         let generation = arrivals.generation
         let start: Int

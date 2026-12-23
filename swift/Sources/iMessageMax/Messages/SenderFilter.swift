@@ -23,6 +23,8 @@ enum SenderFilter: Equatable {
         }
     }
 
+    /// A message I send in a 1:1 chat can carry the other person's handle, so
+    /// a handle alone would count it as theirs.
     var predicate: (sql: String, params: [Any]) {
         switch self {
         case .me:
@@ -30,9 +32,9 @@ enum SenderFilter: Equatable {
         case .handles(let handles):
             // Through the message's own column, so SQLite reads by the handle
             // index. A filter on the joined handle can walk every message.
-            return ("m.handle_id IN (SELECT sender.ROWID FROM handle sender WHERE \(HandleLookup.matches(handles, alias: "sender")))", handles)
+            return ("m.is_from_me = 0 AND m.handle_id IN (SELECT sender.ROWID FROM handle sender WHERE \(HandleLookup.matches(handles, alias: "sender")))", handles)
         case .handleContains(let text):
-            return ("h.id LIKE ? ESCAPE '\\'", ["%\(QueryBuilder.escapeLike(text))%"])
+            return ("m.is_from_me = 0 AND h.id LIKE ? ESCAPE '\\'", ["%\(QueryBuilder.escapeLike(text))%"])
         }
     }
 }

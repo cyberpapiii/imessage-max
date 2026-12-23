@@ -76,7 +76,11 @@ actor GetMessagesSinceTool {
                 To page or poll, pass the returned next_rowid back as since_rowid. next_rowid can be \
                 larger than the last returned message's rowid, because rows that are read but not \
                 returned (reactions, filtered chats, orphans) still advance it. Omit since_rowid to \
-                get only the current cursor. A cursor is valid only against this Mac's chat.db.                 A message with late: true is old history that synced into chat.db late, often from                 iCloud on a newly set-up Mac: its date is more than an hour older than messages that                 were already there. Do not treat it as new mail. Pass max_age to skip anything                 dated more than that many seconds ago.
+                get only the current cursor. A cursor is valid only against this Mac's chat.db. \
+                A message with late: true is old history that synced into chat.db late, often from \
+                iCloud on a newly set-up Mac: its date is more than an hour older than messages that \
+                were already there. Do not treat it as new mail. Pass max_age to skip anything \
+                dated more than that many seconds ago.
                 """,
             inputSchema: InputSchema.object(
                 properties: [
