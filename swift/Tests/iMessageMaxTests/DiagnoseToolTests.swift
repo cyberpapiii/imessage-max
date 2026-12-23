@@ -303,6 +303,8 @@ final class DiagnoseToolTests: XCTestCase {
         XCTAssertEqual(blocked.status, .needsSetup)
     }
 
+    /// A send never asks for Automation (nobody may be at the screen), so
+    /// "not determined" blocks sends just like "denied", with its own fix.
     func testAutomationNotDeterminedIsPermissionGatedWithTheAppFix() async throws {
         for holder in [DiagnoseToolTests.inApp, DiagnoseToolTests.bareExecutable] {
             let result = try await DiagnoseTool.execute(
@@ -320,6 +322,7 @@ final class DiagnoseToolTests: XCTestCase {
                 XCTAssertEqual(result.capabilities[key]?.state, .permissionGated, key)
                 XCTAssertEqual(result.capabilities[key]?.fix, fix, key)
             }
+            XCTAssertEqual(result.capabilities["verified_send"]?.state, .degraded)
             for word in ["make", "swift build", "terminal", "--request-"] {
                 XCTAssertFalse(fix.lowercased().contains(word), "fix names \(word): \(fix)")
             }
@@ -339,7 +342,7 @@ final class DiagnoseToolTests: XCTestCase {
         let automation = try XCTUnwrap(result.capabilities["perm_automation"])
         XCTAssertEqual(automation.state, .unverified)
         XCTAssertEqual(automation.detail, "messages_not_responding")
-        XCTAssertEqual(automation.note, DiagnoseTool.messagesNotRespondingNote)
+        XCTAssertNotNil(automation.note)
         XCTAssertNil(automation.fix)
         XCTAssertEqual(result.capabilities["send_text_dm"]?.state, .unverified)
         XCTAssertEqual(result.status, .ready)

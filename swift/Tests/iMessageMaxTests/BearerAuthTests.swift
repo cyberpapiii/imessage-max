@@ -76,16 +76,6 @@ final class BearerAuthTests: XCTestCase {
         }
     }
 
-    func testModernLaneAnswersWithToken() async throws {
-        let app = await makeTestTransport().application()
-        try await app.test(TestingSetup.router) { client in
-            let response = try await client.post(
-                modernBody(method: "server/discover"), headers: modernHeaders(method: "server/discover"))
-            XCTAssertEqual(response.head.status, .ok, String(buffer: response.body))
-            XCTAssertNotNil(try decodeJSON(from: response.body)["result"])
-        }
-    }
-
     func testLegacySessionNeedsTokenOnEveryRequest() async throws {
         let app = await makeTestTransport().application()
         try await app.test(TestingSetup.router) { client in

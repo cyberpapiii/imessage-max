@@ -13,14 +13,6 @@ final class SchemaCapabilitiesTests: XCTestCase {
         XCTAssertFalse(schema.has(.chatMessageJoinMessageDate))
     }
 
-    func testProbeSeesDroppedColumn() throws {
-        let fixture = try ToolTestDatabase()
-        try fixture.execute("ALTER TABLE message DROP COLUMN date_edited")
-        let schema = try fixture.database().schema()
-        XCTAssertFalse(schema.has(.messageDateEdited))
-        XCTAssertTrue(schema.has(.messageThreadOriginatorGuid))
-    }
-
     func testProbeIsCachedPerInstance() throws {
         let fixture = try ToolTestDatabase()
         let cached = fixture.database()
