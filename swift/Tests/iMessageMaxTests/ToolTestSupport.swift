@@ -1,6 +1,7 @@
 import Foundation
 import IMessageMaxContract
 import SQLite3
+import Synchronization
 import XCTest
 import MCP
 import CoreGraphics
@@ -222,6 +223,44 @@ final class ToolTestDatabase {
         );
         """
     }
+}
+
+func eventually(_ timeout: Duration = .seconds(5), _ condition: @Sendable () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
+        if condition() { return true }
+        await AsyncTimeout.sleep(.milliseconds(20))
+    }
+    return condition()
+}
+
+/// Holds a handler until the test opens it. The wait gives up after 10 s, so
+/// a failed test does not hang the suite.
+final class TestGate: Sendable {
+    private let opened = Mutex(false)
+
+    var isOpen: Bool { opened.withLock { $0 } }
+    func open() { opened.withLock { $0 = true } }
+
+    @discardableResult
+    func wait() async -> Bool { await eventually(.seconds(10)) { isOpen } }
+}
+
+/// The server executable built beside the tests, or the one that
+/// IMESSAGE_MAX_BINARY names, such as the release binary.
+func helperBinary() throws -> URL {
+    if let path = ProcessInfo.processInfo.environment["IMESSAGE_MAX_BINARY"] {
+        return URL(fileURLWithPath: path)
+    }
+    let besideTests = Bundle(for: ToolTestDatabase.self).bundleURL
+        .deletingLastPathComponent()
+        .appendingPathComponent("imessage-max")
+    guard FileManager.default.isExecutableFile(atPath: besideTests.path) else {
+        throw CocoaError(.fileNoSuchFile, userInfo: [
+            NSLocalizedDescriptionKey: "no imessage-max binary at \(besideTests.path); set IMESSAGE_MAX_BINARY"
+        ])
+    }
+    return besideTests
 }
 
 func makeSeededResolver() -> ContactResolver {

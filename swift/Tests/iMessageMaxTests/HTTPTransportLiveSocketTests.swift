@@ -35,47 +35,17 @@ final class HTTPTransportLiveSocketTests: XCTestCase {
 
     func testSSEGetSurvivesChannelIdleTimeout() async throws {
         try await withLiveTransport(channelIdleTimeout: .milliseconds(300)) { _, port in
-            let initFd = try connectLoopback(port: port)
-            defer { close(initFd) }
-            setRecvTimeout(initFd, seconds: 2)
-
-            let body = """
-                {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"tests","version":"1.0"}}}
-                """
-            let post = """
-                POST / HTTP/1.1\r\n\
-                Host: 127.0.0.1\r\n\
-                Authorization: \(testAuthorization)\r\n\
-                Content-Type: application/json\r\n\
-                Accept: application/json, text/event-stream\r\n\
-                Content-Length: \(body.utf8.count)\r\n\
-                \r\n\
-                \(body)
-                """
-            try writeAll(initFd, post)
-            let response = try readUntilDoubleCRLF(initFd)
-            let sessionId = try XCTUnwrap(
-                sessionId(from: response),
-                "initialize response missing Mcp-Session-Id: \(response)"
-            )
-
-            let getFd = try connectLoopback(port: port)
-            defer { close(getFd) }
-            setRecvTimeout(getFd, seconds: 2)
-            let get = """
-                GET / HTTP/1.1\r\n\
-                Host: 127.0.0.1\r\n\
-                Authorization: \(testAuthorization)\r\n\
-                Accept: text/event-stream\r\n\
-                Mcp-Session-Id: \(sessionId)\r\n\
-                \r\n
-                """
-            try writeAll(getFd, get)
+            let stream = try openSSEStream(port: port, session: try initializeSession(port: port))
+            defer { close(stream) }
             await AsyncTimeout.sleep(.seconds(1))
 
-            var one: [UInt8] = [0]
-            let n = recv(getFd, &one, 1, MSG_PEEK)
-            XCTAssertNotEqual(n, 0, "SSE GET hit EOF after 1s idle")
+            // 0 is EOF, and any byte is the end of the response: no keep-alive
+            // is due for 30 s.
+            var byte: UInt8 = 0
+            let n = recv(stream, &byte, 1, MSG_DONTWAIT)
+            let code = errno
+            XCTAssertEqual(n, -1, "the server ended an SSE stream that was idle for 1 s")
+            XCTAssertEqual(code, EAGAIN)
         }
     }
 
@@ -84,19 +54,8 @@ final class HTTPTransportLiveSocketTests: XCTestCase {
             let sessionA = try initializeSession(port: port)
             let sessionB = try initializeSession(port: port)
 
-            let getFd = try connectLoopback(port: port)
+            let getFd = try openSSEStream(port: port, session: sessionA, recvTimeout: 2)
             defer { close(getFd) }
-            setRecvTimeout(getFd, seconds: 2)
-            let get = """
-                GET / HTTP/1.1\r\n\
-                Host: 127.0.0.1\r\n\
-                Authorization: \(testAuthorization)\r\n\
-                Accept: text/event-stream\r\n\
-                Mcp-Session-Id: \(sessionA)\r\n\
-                \r\n
-                """
-            try writeAll(getFd, get)
-            _ = try readUntilDoubleCRLF(getFd)
 
             let delivered = await transport.notifyNewMessages(maxRowid: 4242)
             XCTAssertEqual(delivered, 2)
@@ -124,18 +83,8 @@ final class HTTPTransportLiveSocketTests: XCTestCase {
     func testDeletingSessionEndsItsSSEResponse() async throws {
         try await withLiveTransport(channelIdleTimeout: .seconds(5)) { _, port in
             let session = try initializeSession(port: port)
-            let getFd = try connectLoopback(port: port)
+            let getFd = try openSSEStream(port: port, session: session, recvTimeout: 2)
             defer { close(getFd) }
-            setRecvTimeout(getFd, seconds: 2)
-            try writeAll(getFd, """
-                GET / HTTP/1.1\r\n\
-                Host: 127.0.0.1\r\n\
-                Authorization: \(testAuthorization)\r\n\
-                Accept: text/event-stream\r\n\
-                Mcp-Session-Id: \(session)\r\n\
-                \r\n
-                """)
-            _ = try readUntilDoubleCRLF(getFd)
 
             let deleteFd = try connectLoopback(port: port)
             defer { close(deleteFd) }
@@ -166,18 +115,8 @@ final class HTTPTransportLiveSocketTests: XCTestCase {
     func testGracefulShutdownClosesOpenSSEStreams() async throws {
         try await withLiveTransport(channelIdleTimeout: .seconds(5)) { transport, port in
             let session = try initializeSession(port: port)
-            let getFd = try connectLoopback(port: port)
+            let getFd = try openSSEStream(port: port, session: session, recvTimeout: 5)
             defer { close(getFd) }
-            setRecvTimeout(getFd, seconds: 5)
-            try writeAll(getFd, """
-                GET / HTTP/1.1\r\n\
-                Host: 127.0.0.1\r\n\
-                Authorization: \(testAuthorization)\r\n\
-                Accept: text/event-stream\r\n\
-                Mcp-Session-Id: \(session)\r\n\
-                \r\n
-                """)
-            _ = try readUntilDoubleCRLF(getFd)
 
             let start = ContinuousClock.now
             await transport.shutdown()
@@ -192,18 +131,8 @@ final class HTTPTransportLiveSocketTests: XCTestCase {
             sseKeepAliveInterval: .milliseconds(100)
         ) { _, port in
             let session = try initializeSession(port: port)
-            let getFd = try connectLoopback(port: port)
+            let getFd = try openSSEStream(port: port, session: session, recvTimeout: 1)
             defer { close(getFd) }
-            setRecvTimeout(getFd, seconds: 1)
-            try writeAll(getFd, """
-                GET / HTTP/1.1\r\n\
-                Host: 127.0.0.1\r\n\
-                Authorization: \(testAuthorization)\r\n\
-                Accept: text/event-stream\r\n\
-                Mcp-Session-Id: \(session)\r\n\
-                \r\n
-                """)
-            _ = try readUntilDoubleCRLF(getFd)
 
             var received = [UInt8]()
             var buffer = [UInt8](repeating: 0, count: 256)
@@ -235,11 +164,8 @@ final class HTTPTransportLiveSocketTests: XCTestCase {
         XCTAssertEqual(capture.lines.filter { $0.contains("is in use by another process") }.count, 1, "\(capture.lines)")
 
         holder.release()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !transport.listenerState.isListening, ContinuousClock.now < deadline {
-            await AsyncTimeout.sleep(.milliseconds(10))
-        }
-        XCTAssertTrue(transport.listenerState.isListening)
+        let listening = await eventually { transport.listenerState.isListening }
+        XCTAssertTrue(listening)
         _ = try initializeSession(port: holder.port)
         await transport.shutdown()
     }
@@ -256,12 +182,14 @@ final class HTTPTransportLiveSocketTests: XCTestCase {
     func testShutdownWhileWaitingForATakenPortEnds() async throws {
         let holder = try HeldPort()
         defer { holder.release() }
-        let transport = makeTestTransport(port: holder.port)
+        var configuration = HTTPTransport.Configuration.test
+        configuration.bindRetry = BindRetry(initial: .seconds(60), maximum: .seconds(60))
+        let transport = makeTestTransport(port: holder.port, configuration: configuration)
         let outcome = try await transport.connect(gracefulShutdownSignals: [])
         XCTAssertEqual(outcome, .portInUse)
         let start = ContinuousClock.now
         await transport.shutdown()
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(2), "shutdown waited out the bind retry")
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(10), "shutdown waited out the bind retry")
     }
 
     func testBindRetryDoublesUpToTheCap() {
@@ -283,7 +211,6 @@ final class HTTPTransportLiveSocketTests: XCTestCase {
         let transport = makeTestTransport(port: port, configuration: configuration)
         try await transport.connect(gracefulShutdownSignals: [])
         do {
-            try await waitUntilListening(port: port)
             try await body(transport, port)
         } catch {
             await transport.shutdown()
@@ -325,16 +252,4 @@ final class HeldPort {
     }
 
     deinit { release() }
-}
-
-private func waitUntilListening(port: Int) async throws {
-    let deadline = ContinuousClock.now + .seconds(5)
-    while true {
-        do {
-            close(try connectLoopback(port: port))
-            return
-        } catch where ContinuousClock.now < deadline {
-            await AsyncTimeout.sleep(.milliseconds(10))
-        }
-    }
 }

@@ -47,18 +47,15 @@ final class SocketSupervisorTests: XCTestCase {
     /// Waits until the path accepts a connection, not only until the file
     /// exists: bind creates the file before listen starts, and a connect in
     /// between is refused (ECONNREFUSED), which made this test flaky.
-    private func waitForSocketFile(within seconds: Double = 5) async -> Bool {
-        let deadline = ContinuousClock.now + .milliseconds(Int(seconds * 1000))
-        var info = stat()
-        while ContinuousClock.now < deadline {
-            if lstat(socket.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK,
-               let fd = try? connectClient(socket) {
-                close(fd)
-                return true
-            }
-            await AsyncTimeout.sleep(.milliseconds(20))
+    private func waitForSocketFile() async -> Bool {
+        let socket = self.socket!
+        return await eventually {
+            var info = stat()
+            guard lstat(socket.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK,
+                  let fd = try? connectClient(socket) else { return false }
+            close(fd)
+            return true
         }
-        return false
     }
 
     func testTheTimerRecreatesADeletedSocketFile() async throws {
@@ -96,11 +93,8 @@ final class SocketSupervisorTests: XCTestCase {
         XCTAssertFalse(supervisor.isListening, "a live helper's socket must not be taken")
 
         other.stop()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !supervisor.isListening, ContinuousClock.now < deadline {
-            await AsyncTimeout.sleep(.milliseconds(20))
-        }
-        XCTAssertTrue(supervisor.isListening)
+        let tookOver = await eventually { supervisor.isListening }
+        XCTAssertTrue(tookOver)
         try assertEchoes(try client(), #"{"took":"over"}"#)
     }
 

@@ -61,11 +61,8 @@ final class KeepAwakeTests: XCTestCase {
         defer { keeper.stop() }
 
         FileManager.default.createFile(atPath: marker(in: folder).path, contents: nil)
-        let deadline = ContinuousClock.now + .seconds(3)
-        while fake.held.withLock({ $0.isEmpty }), ContinuousClock.now < deadline {
-            await AsyncTimeout.sleep(.milliseconds(20))
-        }
-        XCTAssertEqual(fake.held.withLock { $0.count }, 1)
+        let held = await eventually { fake.held.withLock { $0.count } == 1 }
+        XCTAssertTrue(held)
     }
 
     func testStopReleasesTheAssertion() throws {

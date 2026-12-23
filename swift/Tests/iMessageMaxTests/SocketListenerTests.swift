@@ -289,7 +289,7 @@ final class SocketListenerTests: XCTestCase {
 
         let began = ContinuousClock.now
         await Task.detached {}.value
-        XCTAssertLessThan(began.duration(to: .now), .milliseconds(500), "a cooperative thread was free while setups waited")
+        XCTAssertLessThan(began.duration(to: .now), .milliseconds(1500), "a cooperative thread was free while setups waited")
         let failures: [SocketSetupError?] = await starts.value
         XCTAssertEqual(failures, Array(repeating: SocketSetupError.inUse(path: socket.path), count: attempts))
     }

@@ -44,19 +44,8 @@ final class SignalShutdownTests: XCTestCase {
         let server = try SpawnedServer(stayStopped: false)
         XCTAssertTrue(server.waitForStderr(containing: "Socket listening path="), server.stderr)
         let session = try initializeSession(port: server.port, authorization: server.authorization)
-        let stream = try connectLoopback(port: server.port)
+        let stream = try openSSEStream(port: server.port, session: session, authorization: server.authorization)
         defer { close(stream) }
-        setRecvTimeout(stream, seconds: 5)
-        try writeAll(stream, """
-            GET / HTTP/1.1\r\n\
-            Host: 127.0.0.1\r\n\
-            Authorization: \(server.authorization)\r\n\
-            Accept: text/event-stream\r\n\
-            Mcp-Session-Id: \(session)\r\n\
-            \r\n
-            """)
-        let head = try readUntilDoubleCRLF(stream)
-        XCTAssertTrue(head.hasPrefix("HTTP/1.1 200"), "SSE stream did not open: \(head)")
 
         try server.terminate(within: 5, expecting: 0, signal: GracefulStop.signal)
         var info = stat()
@@ -104,19 +93,8 @@ final class SignalShutdownTests: XCTestCase {
     func testServerWithAnOpenSSEStreamExitsZeroOnSIGTERM() throws {
         let server = try SpawnedServer()
         let session = try initializeSession(port: server.port, authorization: server.authorization)
-        let stream = try connectLoopback(port: server.port)
+        let stream = try openSSEStream(port: server.port, session: session, authorization: server.authorization)
         defer { close(stream) }
-        setRecvTimeout(stream, seconds: 5)
-        try writeAll(stream, """
-            GET / HTTP/1.1\r\n\
-            Host: 127.0.0.1\r\n\
-            Authorization: \(server.authorization)\r\n\
-            Accept: text/event-stream\r\n\
-            Mcp-Session-Id: \(session)\r\n\
-            \r\n
-            """)
-        let head = try readUntilDoubleCRLF(stream)
-        XCTAssertTrue(head.hasPrefix("HTTP/1.1 200"), "SSE stream did not open: \(head)")
 
         try server.terminate(within: 5)
     }
@@ -253,14 +231,14 @@ final class UpdateRestartTests: XCTestCase {
         let folder = URL(fileURLWithPath: try makeShortTempFolder())
         defer { try? FileManager.default.removeItem(at: folder) }
         let executable = folder.appendingPathComponent("imessage-max")
-        try FileManager.default.copyItem(at: try SpawnedServer.binary(), to: executable)
+        try FileManager.default.copyItem(at: try helperBinary(), to: executable)
         let server = try SpawnedServer(stayStopped: true, executable: executable)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(server.isRunning, server.stderr)
 
         // As brew and ditto do: a new file, so a new inode, at the same path.
         let staged = folder.appendingPathComponent("imessage-max.new")
-        try FileManager.default.copyItem(at: try SpawnedServer.binary(), to: staged)
+        try FileManager.default.copyItem(at: try helperBinary(), to: staged)
         XCTAssertEqual(rename(staged.path, executable.path), 0)
 
         let status = try server.waitForExit(within: 30)
@@ -331,7 +309,7 @@ private final class SpawnedServer {
         FileManager.default.createFile(atPath: stderrURL.path, contents: nil)
 
         self.port = try port ?? freeLoopbackPort()
-        process.executableURL = try executable ?? Self.binary()
+        process.executableURL = try executable ?? helperBinary()
         process.arguments = [
             "--http", "--port", String(self.port),
             "--token-file", tokenURL.path,
@@ -423,7 +401,7 @@ private final class SpawnedServer {
         let process = Process()
         let exited = DispatchSemaphore(value: 0)
         let errors = Pipe()
-        process.executableURL = try binary()
+        process.executableURL = try helperBinary()
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
@@ -436,19 +414,6 @@ private final class SpawnedServer {
         }
         let text = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         return (process.terminationStatus, text)
-    }
-
-    static func binary() throws -> URL {
-        if let path = ProcessInfo.processInfo.environment["IMESSAGE_MAX_BINARY"] {
-            return URL(fileURLWithPath: path)
-        }
-        let besideTests = Bundle(for: SpawnedServer.self).bundleURL
-            .deletingLastPathComponent()
-            .appendingPathComponent("imessage-max")
-        guard FileManager.default.isExecutableFile(atPath: besideTests.path) else {
-            throw SpawnError("no imessage-max binary at \(besideTests.path); set IMESSAGE_MAX_BINARY")
-        }
-        return besideTests
     }
 
     private static func tail(_ url: URL, lines: Int = 5) -> String {
