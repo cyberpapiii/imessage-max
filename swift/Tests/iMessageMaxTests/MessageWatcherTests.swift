@@ -45,7 +45,8 @@ final class MessageWatcherTests: XCTestCase {
         watcher.start()
         defer { watcher.stop() }
 
-        var batch = ""
+        // Without this, a busy disk stretches the inserts past the debounce.
+        var batch = "PRAGMA synchronous=OFF;"
         for rowid in 1...20 {
             batch += """
                 INSERT INTO message (ROWID, guid, text, date, is_from_me, handle_id, associated_message_type)
@@ -53,8 +54,7 @@ final class MessageWatcherTests: XCTestCase {
                 """
         }
         try fixture.execute(batch)
-        _ = await eventually { !collected.withLock { $0.isEmpty } }
-        await AsyncTimeout.sleep(.milliseconds(200))
+        _ = await eventually(.seconds(20)) { collected.withLock { $0.last } == 20 }
         let values = collected.withLock { $0 }
         XCTAssertLessThanOrEqual(values.count, 2, "burst produced \(values)")
         XCTAssertEqual(values.last, 20)
