@@ -1,10 +1,8 @@
 import Foundation
 
-/// What a config write did. A write that changes nothing touches nothing.
 public enum ConfigWrite: Sendable, Equatable {
   case unchanged
   case created
-  /// The file as it was before this write is at `backup`.
   case updated(backup: URL)
 }
 
@@ -27,9 +25,6 @@ public enum ConfigFileError: Error, Sendable, Equatable, LocalizedError {
   }
 }
 
-/// Edits one config file in place. The backup sits next to the file, the
-/// file keeps its mode, and the new bytes replace the old in one rename, so a
-/// crash leaves either the old file or the new one.
 public enum ConfigFile {
   public static let backupSuffix = ".imessage-max-backup"
 
@@ -77,8 +72,8 @@ public enum ConfigFile {
     return .updated(backup: backup)
   }
 
-  /// Copies `file` to its backup with the same mode. Used before another
-  /// program, such as a client's own CLI, edits the file.
+  /// Call it before another program, such as a client's own CLI, edits the
+  /// file. nil when there is no file.
   public static func saveBackup(of file: URL, display: String) throws -> URL? {
     let target = file.resolvingSymlinksInPath()
     guard let data = FileManager.default.contents(atPath: target.path) else { return nil }

@@ -9,8 +9,6 @@ struct ResolvedSendTarget {
     let target: SendTarget
     let deliveredTo: [String]
     let chat: ChatReference?
-    /// The recipient's handle for a `to:` send. Verification also looks for
-    /// the message in the handle's other chats, to catch a misrouted send.
     var recipientHandle: String? = nil
     /// chat.db has no handle row for `recipientHandle`: this send starts the
     /// first conversation with it.
@@ -24,7 +22,6 @@ enum SendResolution {
 }
 
 enum AmbiguityReason: Equatable {
-    /// More than one contact number or email matches the name.
     case multipleMatches
     /// The name is only part of the one matching contact's name, and Messages
     /// has never seen that contact's handle: "Sam" must not start a first
@@ -105,8 +102,6 @@ struct SendResolver: Sendable {
         }
     }
 
-    /// Only a handle that Messages already has, or a contact saved under
-    /// these digits, can be meant.
     private func resolveUnreadableNumber(_ text: String) async -> SendResolution {
         if text.hasPrefix("+") {
             return .failure("Invalid phone number format: \(text)")
@@ -148,9 +143,8 @@ struct SendResolver: Sendable {
         if matches.count == 1 {
             let match = matches[0]
             do {
-                // A number saved without a country
-                // code is read in the Mac's region, as Messages reads it, and
-                // one that cannot be read that way never reaches the cache.
+                // A number saved without a country code is read in the Mac's
+                // region, as Messages reads it.
                 let known = try HandleLookup.messagesHandle(for: match.handle, db: db)
                 if known == nil, !Self.isFullName(name, of: match.name) {
                     return .ambiguous(
@@ -193,18 +187,14 @@ struct SendResolver: Sendable {
         )
     }
 
-    /// Whether `query` names every word of `name`, ignoring case, so a
-    /// prefix ("Sam" for "Samira Khan") is not a full name.
     private static func isFullName(_ query: String, of name: String) -> Bool {
         ContactResolver.nameWords(query) == ContactResolver.nameWords(name)
     }
 
-    /// A recipient goes through their existing 1:1 chat when there is one,
-    /// whatever its service, so the send lands where Messages would put it
-    /// and verification reads the chat that was used. A participant send
-    /// always goes over iMessage: with only an SMS or RCS DM it reached a
+    /// The existing 1:1 chat, whatever its service, is where Messages would
+    /// put the send. A participant send goes over iMessage whenever an
+    /// iMessage account is turned on: with only an SMS or RCS DM it reached a
     /// different chat, and the check of the DM reported a false mismatch.
-    /// Only a handle with no DM goes through the iMessage participant.
     private func participantTarget(handle: String, displayName: String, isNew: Bool) async throws -> ResolvedSendTarget {
         guard let direct = try HandleLookup.latestDirectChat(for: handle, db: db) else {
             return ResolvedSendTarget(

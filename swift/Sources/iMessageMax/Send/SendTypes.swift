@@ -95,11 +95,8 @@ enum SendTarget: Sendable, Equatable {
 }
 
 enum SendError: LocalizedError {
-    /// What macOS said about Automation for Messages: denied, or never asked.
     case automationPermissionRequired(PermissionStatus)
     case messagesAppUnavailable
-    /// Messages has no account the send could go through: no iMessage
-    /// account is turned on, and no SMS account fits.
     case noSendingAccount
     case recipientNotFound(String)
     case chatNotFound(String)

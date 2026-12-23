@@ -24,8 +24,6 @@ final class AutomationMemory: Sendable {
 
     var answer: PermissionStatus? { current.withLock { $0 } }
 
-    /// Keeps a definite answer and ignores any other word. Writes the file
-    /// only when the answer changes.
     func remember(_ status: PermissionStatus) {
         guard Self.definite.contains(status) else { return }
         let changed = current.withLock { stored in

@@ -85,8 +85,6 @@ enum ServerStartup {
             http: { listenerState.diagnosis(port: port) }, keepAwake: keepAwake, arrivals: arrivals,
             reservations: SendReservations(folder: supportFolder)
         )
-        // One drain for every lane. HTTP starts it, on SIGTERM, SIGUSR1 or an
-        // update, and both lanes then have the same bound.
         let (draining, drainSink) = AsyncStream<Void>.makeStream()
         let startDrain: @Sendable () -> Void = {
             arrivals.drain()
@@ -102,9 +100,9 @@ enum ServerStartup {
             onDrain: startDrain
         )
 
-        // Returns once the port listens, or once it is known to be taken. A
-        // taken port keeps the helper up: it serves the socket and retries
-        // the bind, instead of exiting into a launchd relaunch loop (088 #10).
+        // A taken port keeps the helper up: it serves the socket and retries
+        // the bind, instead of exiting into a launchd relaunch loop (088
+        // #10).
         let bind: BindOutcome
         do {
             bind = try await transport.connect()
@@ -155,10 +153,6 @@ enum ServerStartup {
         try ended.get()
     }
 
-    /// Starts the socket every stdio bridge connects to, and keeps it
-    /// listening (`SocketSupervisor`). Each connection is its own dual-era
-    /// session over the shared catalog.
-    ///
     /// Best effort: a socket problem logs one warning, and HTTP keeps
     /// serving. The helper runs under launchd KeepAlive, so a helper that
     /// exited over its socket would restart into the same problem in a loop

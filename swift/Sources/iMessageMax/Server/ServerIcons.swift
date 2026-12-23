@@ -1,7 +1,6 @@
 import Foundation
 import MCP
 
-/// The server's icons in each era's handshake.
 extension IconMetadata {
     private static let serverInfoMarker = Data(#""serverInfo""#.utf8)
 

@@ -3,30 +3,20 @@ import Foundation
 import Synchronization
 import SystemConfiguration
 
-/// How a bridge run ended. One exit code per case, and one client-facing
-/// message for each way the bridge never reached a helper.
 enum BridgeOutcome: Equatable, Sendable {
     /// The client closed stdin and the helper drained and closed, or the
     /// client stopped reading stdout.
     case finished
-    /// Never connected. The first request on stdin got a JSON-RPC error.
     case helperUnavailable(Unavailable)
-    /// The helper closed the connection mid-session (restart, crash,
-    /// update) and did not come back within the grace. Every request still
-    /// waiting got a JSON-RPC error.
     case helperDisconnected(Unavailable)
-    /// A read or write failed for a reason other than the peer leaving.
     case ioFailure(String)
 
     enum Unavailable: Error, Equatable, Sendable {
-        /// Nothing listens on the socket once the grace has passed.
         case notRunning
-        /// Nothing listens, and this user has no desktop login, which the
-        /// helper needs: launchd starts it only inside one.
+        /// The helper needs a desktop login: launchd starts it only inside
+        /// one.
         case noDesktopLogin
-        /// The process serving the socket runs as another user.
         case foreignPeer(uid: uid_t)
-        /// The socket's folder is not a folder you own.
         case unsafeFolder(path: String)
         case connectFailed(reason: String)
 
@@ -46,7 +36,6 @@ enum BridgeOutcome: Equatable, Sendable {
         }
     }
 
-    /// 0, EX_UNAVAILABLE (69), EX_TEMPFAIL (75), EX_IOERR (74).
     var exitCode: Int32 {
         switch self {
         case .finished: 0
@@ -84,13 +73,8 @@ enum StdioBridge {
     }
     fileprivate static let chunkBytes = 64 * 1024
 
-    /// Copies `input` to the helper's socket and the socket to `output`
-    /// until the client leaves, or the helper leaves and does not come back
-    /// within `connectGrace`. Never closes `input` or `output`; the caller
-    /// owns them. `hasDesktopLogin` says whether this user has a desktop
-    /// login, to explain a helper that never comes up.
-    ///
-    /// Runs on its own threads, so no cooperative thread blocks.
+    /// Never closes `input` or `output`. Runs on its own threads, so no
+    /// cooperative thread blocks.
     static func run(
         socket: SocketPath,
         input: Int32 = STDIN_FILENO,
@@ -140,11 +124,8 @@ enum StdioBridge {
         return 0
     }
 
-    /// Blocking, but never past `grace`. Retries a missing socket or folder,
-    /// and a refused connect, every 100 to 500 ms until `grace` passes. A
-    /// connect the helper does not accept by then fails. Checks the folder
-    /// with PrivateFolder.requirePrivate and never creates it. Checks the
-    /// server's uid after connecting.
+    /// Blocks the calling thread, but never past `grace`. Never creates the
+    /// folder.
     static func connect(_ socket: SocketPath, grace: Duration) -> Result<OwnedSocket, BridgeOutcome.Unavailable> {
         let clock = ContinuousClock()
         let deadline = clock.now + grace
@@ -209,11 +190,7 @@ enum StdioBridge {
         }
     }
 
-    /// Blocking. Reads newline-delimited messages from `input` until the
-    /// first request, writes one JSON-RPC error with that id and code
-    /// -32000, and returns. Notifications and responses are skipped. A
-    /// batch gets that error with id null; an unparseable or oversized line
-    /// gets a -32700 parse error with id null. On EOF first, writes nothing.
+    /// Blocks until the first request or EOF.
     static func answerFirstRequest(input: Int32, output: Int32, with reason: BridgeOutcome.Unavailable) {
         var framer = LineFramer()
         var buffer = [UInt8](repeating: 0, count: chunkBytes)
@@ -273,9 +250,8 @@ enum DesktopLogin {
     }
 }
 
-/// One connection to the helper. The session, the writer and a stdin
-/// failure each hold a reference while they use the fd; the last release
-/// closes it, so no thread writes to a closed or reused fd.
+/// The last release closes the fd, so no thread writes to a closed or reused
+/// fd.
 private final class BridgeConnection: Sendable {
     let fd: Int32
     private let holders = Atomic<Int>(1)
@@ -297,12 +273,6 @@ private final class BridgeConnection: Sendable {
 
 /// One client session across any number of helper connections.
 ///
-/// Three threads: the caller's runs the connections (reads the helper,
-/// reconnects), one reads stdin into the outbox, and one writes the outbox
-/// to the helper while the session is live. Only the stdin and helper reads
-/// parse JSON-RPC, and only to track which requests wait for a reply and
-/// which `initialize` to replay.
-///
 /// While the helper is away, new client messages wait in the outbox, up to
 /// `maxQueuedMessages` and `maxQueuedBytes`, and go out in order after the
 /// reconnect. A restart takes about the 10 s throttle, and a request that
@@ -319,18 +289,13 @@ private final class BridgeSession: @unchecked Sendable {
     static let queueFullMessage = "iMessage Max is restarting, and too many requests are already waiting for it. Retry in a few seconds."
 
     private enum Phase {
-        /// No connection. The outbox waits.
         case down
-        /// Connected, the replayed initialize is out, and its reply has not
-        /// come back. The outbox waits.
         case replaying
-        /// The writer drains the outbox to the helper.
         case live
     }
 
     private struct Outgoing {
         let line: Data
-        /// The request's key and raw id, for a request.
         let request: (key: String, id: Any)?
     }
 
@@ -361,20 +326,14 @@ private final class BridgeSession: @unchecked Sendable {
     private var phase = Phase.down
     private var outbox: [Outgoing] = []
     private var outboxBytes = 0
-    /// Requests written to the current helper with no reply yet, by key.
     private var inFlight: [String: Any] = [:]
-    /// The client's latest initialize, until a successful reply confirms it.
     private var pendingInitialize: (key: String, line: Data)?
-    /// The client's last successful initialize, replayed on each reconnect.
     private var initializeLine: Data?
     private var initializedLine: Data?
     private var replayKey: String?
     private var replayCount = 0
     private var replayTimer: DispatchSourceTimer?
-    /// A helper accepted the connection and never answered the replay.
     private var replayUnanswered = false
-    /// When the session last stopped being live. A reconnect gives up
-    /// `grace` after this, however many connections it tried in between.
     private var downSince: ContinuousClock.Instant?
     private var inputEnded = false
     private var inputFailure: String?
@@ -481,8 +440,6 @@ private final class BridgeSession: @unchecked Sendable {
         timer.resume()
     }
 
-    /// Detaches `connection` and returns what the disconnect left: requests
-    /// that will get no reply, and whether stdin has ended or failed.
     private func endConnection(_ connection: BridgeConnection) -> (orphans: [Any], ended: Bool, failure: String?) {
         condition.lock()
         self.connection = nil
@@ -504,8 +461,6 @@ private final class BridgeSession: @unchecked Sendable {
         return (orphans, ended, failure)
     }
 
-    /// Retries until the grace since the session went down is up. Gives up
-    /// early when stdin fails, or ends with no request left to deliver.
     private func reconnect() -> Result<BridgeConnection, ReconnectFailure> {
         condition.lock()
         let deadline = (downSince ?? clock.now) + grace
@@ -537,14 +492,11 @@ private final class BridgeSession: @unchecked Sendable {
         }
     }
 
-    /// Call with the lock held. The client left, and no request of its is
-    /// waiting for an answer.
+    /// Call with the lock held.
     private var inputEndedWithNothingToDeliver: Bool {
         inputEnded && !outbox.contains { $0.request != nil }
     }
 
-    /// Waits on the condition, so stdin failing, or ending with nothing
-    /// left to deliver, cuts the wait short.
     private func wait(_ duration: Duration) {
         let wake = Date(timeIntervalSinceNow: Self.seconds(duration))
         condition.lock()
@@ -627,7 +579,7 @@ private final class BridgeSession: @unchecked Sendable {
         return true
     }
 
-    /// Writes one line to stdout, whole. Returns 0 or the errno.
+    /// Returns 0 or the errno.
     @discardableResult
     private func emit(_ line: Data) -> Int32 {
         stdoutLock.lock()
@@ -720,7 +672,6 @@ private final class BridgeSession: @unchecked Sendable {
             condition.broadcast()
         }
         condition.unlock()
-        // A notification over the bound is dropped; a request is answered.
         if rejected, let request {
             emit(JSONRPC.error(id: request.id, code: .serverError, message: Self.queueFullMessage))
         }
@@ -746,7 +697,6 @@ private final class BridgeSession: @unchecked Sendable {
                 condition.broadcast()
                 condition.unlock()
                 if StdioBridge.writeAll(connection.fd, [UInt8](item.line) + [0x0A]) != 0 {
-                    // The read side sees the end and reconnects.
                     shutdown(connection.fd, SHUT_RDWR)
                 }
                 connection.release()

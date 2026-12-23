@@ -2,10 +2,8 @@ import Dispatch
 import Foundation
 import Synchronization
 
-/// Keeps the stdio-bridge socket listening for the life of the HTTP helper.
-/// Every `interval` it checks that the socket file is still the one its
-/// listener bound. When the file is gone, or no listener runs because setup
-/// failed or another helper held the path, it starts one again (088 #32).
+/// Starts the socket again when its file is gone, or when setup failed or
+/// another helper held the path (088 #32).
 ///
 /// A listener whose file vanished is retired, not stopped: its open bridge
 /// sessions keep working, and only drain ends them.
@@ -20,7 +18,6 @@ final class SocketSupervisor: Sendable {
         var timer: (any DispatchSourceTimer)?
         var checking = false
         var stopped = false
-        /// The last failure logged, so a retry that fails the same way stays quiet.
         var lastProblem: String?
     }
 
@@ -33,7 +30,6 @@ final class SocketSupervisor: Sendable {
         startListener = start
     }
 
-    /// Starts the first listener, then checks every `interval`.
     static func start(
         at socket: SocketPath,
         interval: Duration = defaultInterval,
@@ -49,8 +45,7 @@ final class SocketSupervisor: Sendable {
 
     var isListening: Bool { state.withLock { $0.listener != nil } }
 
-    /// One check: nothing while the listener's file is in place, otherwise
-    /// retire it and start a new one. Overlapping calls do nothing.
+    /// Overlapping calls do nothing.
     func check() async {
         let current: SocketListener?? = state.withLock { state in
             guard !state.stopped, !state.checking else { return .none }
@@ -91,7 +86,6 @@ final class SocketSupervisor: Sendable {
         if !keep { started.stop() }
     }
 
-    /// Stops checking, then drains every listener within one `bound`.
     func drain(within bound: Duration) async {
         let listeners: [SocketListener] = state.withLock { state in
             state.stopped = true

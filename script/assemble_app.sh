@@ -33,11 +33,9 @@ HELPER_PORT="${HELPER_PORT:-}"
 HELPER_SOCKET="${HELPER_SOCKET:-}"
 HELPER_TOKEN_FILE="${HELPER_TOKEN_FILE:-}"
 
-# Resolved once so an ad hoc warning prints once for both signatures.
 SIGN_IDENTITY="$("$ROOT_DIR/script/signing_identity.sh")"
 export SIGN_IDENTITY
 
-# The companion and the helper are separate packages, so they build at once.
 swift build --package-path "$ROOT_DIR/macos" -c "$CONFIGURATION" &
 MENU_BUILD_PID=$!
 make -C "$ROOT_DIR/swift" sign

@@ -86,8 +86,6 @@ struct ImageProcessor {
         return result
     }
 
-    /// Encodes an image that is already at its final size, such as a video
-    /// frame or a rendered PDF page.
     func jpeg(_ cgImage: CGImage) -> ImageResult? {
         jpeg(CIImage(cgImage: cgImage))
     }

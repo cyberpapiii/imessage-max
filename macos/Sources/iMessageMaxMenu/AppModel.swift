@@ -8,7 +8,6 @@ import ServiceManagement
 
 @MainActor @Observable
 final class AppModel {
-  /// The Settings window's page, with its back and forward history.
   var history = PageHistory()
   var menuOpen = false
   var windowOpen = false
@@ -22,18 +21,16 @@ final class AppModel {
   private(set) var celebration = 0
   private(set) var loginStatus = SMAppService.mainApp.status
   var opensAtLogin: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
-  /// Settings → General → Keep running. nil when this copy of the app has no
-  /// valid agent plist, so there is no helper to keep running.
+  /// nil when this copy of the app has no valid agent plist, so there is no
+  /// helper to keep running.
   private(set) var keepRunning: Bool?
-  /// Settings → General → Keep this Mac awake, nil like `keepRunning`.
+  /// nil like `keepRunning`.
   private(set) var keepAwake: Bool?
   /// The clients found on this Mac, in table order. Empty until the first scan.
   private(set) var clients: [ClientRow] = []
   private(set) var clientsScanned = false
   private(set) var connectSettled: Bool
   private(set) var tried: Bool
-  /// An assistant just used iMessage Max for the first time. The status menu
-  /// and the sidebar say so until the user has seen it.
   private(set) var triedNews = false
   @ObservationIgnored private var timer: DispatchSourceTimer?
   @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -42,8 +39,6 @@ final class AppModel {
   @ObservationIgnored private var sleeping = false
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var noticeTimer: DispatchWorkItem?
-  /// When `periodicCheck` first saw the helper on an old binary, and when
-  /// it last restarted an outdated helper.
   @ObservationIgnored private var outdatedSince: ContinuousClock.Instant?
   @ObservationIgnored private var lastUpdateRestart: ContinuousClock.Instant?
   @ObservationIgnored private let updateGrace: Duration
@@ -53,12 +48,9 @@ final class AppModel {
   @ObservationIgnored private let milestones: Milestones
   /// nil leaves the client list empty, as in the design harness.
   @ObservationIgnored private let clientContext: ClientContext?
-  /// Bumped by every connect, so a scan that started before a write cannot
-  /// put back what the write replaced.
   @ObservationIgnored private var clientWrites = 0
-  /// How long a service change, or a permission request with its prompt, may
-  /// hold `busy`. Past it the panel shows an error and the buttons return,
-  /// because SMAppService and a prompt can fail to answer at all.
+  /// SMAppService and a permission prompt can fail to answer at all, so each
+  /// wait has a bound.
   @ObservationIgnored private let changeDeadline: Double
   @ObservationIgnored private let permissionDeadline: Double
   @ObservationIgnored private let log = Logger(
@@ -108,7 +100,6 @@ final class AppModel {
     PanelState(
       service: service, facts: facts, busy: busy, problem: problem, checked: lastCheck != nil)
   }
-  /// The last action's failure, or else what is wrong with the service.
   var problem: String? { failure?.message ?? serviceProblem }
   private var serviceProblem: String? {
     guard controller != nil else {
@@ -128,8 +119,6 @@ final class AppModel {
       ?? "http://\(ServiceDefaults.host):\(ServiceDefaults.port)/"
   }
   var canControl: Bool { service?.isRegistered == true && busy == nil }
-  /// The status menu or the Settings window is on screen, so checks also
-  /// scan clients and the face may move.
   var awake: Bool { menuOpen || windowOpen }
 
   func startMonitoring() {
@@ -157,9 +146,8 @@ final class AppModel {
       })
     Task {
       await refresh()
-      // A step waiting on a launch-time grant restarts the helper anyway,
-      // which also replaces an outdated one. That restart is skipped for a
-      // helper that just started, which may still run under an old plist.
+      // `recheckIfStale` skips a helper that just started, which may still
+      // run under an old plist.
       if diagnosis?.grantNeedsRestartToCheck == true, controller?.definitionIsCurrent != false {
         await recheckIfStale()
       } else {
@@ -169,8 +157,7 @@ final class AppModel {
   }
 
   /// `--register-helper` from `make install`: the command is the consent to
-  /// replace an older install, and a running helper restarts on the new
-  /// binary. The restart registers again when the bundled plist changed.
+  /// replace an older install.
   func registerHelper() {
     change(.starting) { controller in
       switch await controller.inspect() {
@@ -181,7 +168,6 @@ final class AppModel {
     }
   }
 
-  /// `--unregister-helper`: removes the background item, then quits.
   func unregisterHelperAndQuit() {
     change(.stopping) { try await $0.unregister() }
     Task {
@@ -190,13 +176,9 @@ final class AppModel {
     }
   }
 
-  /// The minute timer's check. It also moves a helper an update left on the
-  /// old binary or plist to the new one, whether or not that helper answers,
-  /// so an update takes effect while the companion runs in the background
-  /// (088 #19). The helper restarts itself for a new binary once idle, so the
-  /// companion gives it `updateGrace` first; only the companion can load a
-  /// changed plist, so that restarts at once. At most one try per
-  /// `updateRetry`, so a restart that cannot fix it does not repeat each minute.
+  /// The helper restarts itself for a new binary once idle, so the companion
+  /// gives it `updateGrace` first. Only the companion can load a changed
+  /// plist, so that restarts at once (088 #19).
   func periodicCheck() async {
     await refresh()
     guard let controller, let service, busy == nil, !sleeping else { return }
@@ -217,8 +199,6 @@ final class AppModel {
     change(.starting) { try await $0.restartIfOutdated() }
   }
 
-  /// A caller that arrives during a check waits for that check, so it acts
-  /// on the state the check found.
   func refresh() async {
     if let inFlight = checkTask { return await inFlight.value }
     let task = Task { await check() }
@@ -249,8 +229,8 @@ final class AppModel {
     if awake { await refreshClients() }
   }
 
-  /// What a client needs to reach the helper. nil until the helper has
-  /// written its token, which it does on first start.
+  /// nil until the helper has written its token, which it does on first
+  /// start.
   var clientAccess: ClientAccess? {
     guard let configuration = controller?.configuration,
       let token = ServiceClient.readToken(configuration.tokenFile)
@@ -258,9 +238,6 @@ final class AppModel {
     return ClientAccess(endpoint: configuration.endpoint, token: token)
   }
 
-  /// Finds the clients on this Mac and whether each reaches the helper. A
-  /// client the user is finishing in its own app keeps that note until it
-  /// shows as connected.
   func refreshClients() async {
     guard let context = clientContext else {
       clientsScanned = true
@@ -285,8 +262,6 @@ final class AppModel {
     settleConnectIfConnected()
   }
 
-  /// One click: writes the client's config, or opens the client's own
-  /// install step, then reads the config back to show the result.
   func connect(_ id: ClientID) {
     guard let context = clientContext, let access = clientAccess,
       let index = clients.firstIndex(where: { $0.id == id }),
@@ -321,7 +296,6 @@ final class AppModel {
     }
   }
 
-  /// A connected assistant retires the connect card for good.
   private func settleConnectIfConnected() {
     guard !connectSettled, clients.contains(where: { $0.link == .connected }) else { return }
     connectSettled = true
@@ -339,16 +313,13 @@ final class AppModel {
     }
   }
 
-  /// Opening the menu, or coming back to the Settings window, checks. A grant
-  /// that macOS gives only to a new helper gets one, so turning a switch in
-  /// System Settings and coming back is all a permission asks.
+  /// macOS gives some grants only to a new helper, so coming back from System
+  /// Settings starts one.
   func opened() async {
     await refresh()
     await recheckIfStale()
   }
 
-  /// Restarts a helper that lacks a launch-time grant, unless it started
-  /// moments ago. Check again restarts it either way.
   private func recheckIfStale() async {
     guard let controller, let diagnosis, diagnosis.grantNeedsRestartToCheck,
       await !controller.helperIsFresh(diagnosis.processID)
@@ -356,8 +327,6 @@ final class AppModel {
     recheck(announce: false)
   }
 
-  /// A permission's Check again. `announce` says so when the permission is
-  /// still missing afterwards.
   func recheck(announce: Bool = true) {
     guard diagnosis?.grantNeedsRestartToCheck == true else {
       Task { await refresh() }
@@ -369,7 +338,6 @@ final class AppModel {
     }
   }
 
-  /// Not now on the connect card. The Connections page still connects.
   func dismissConnect() {
     connectSettled = true
     milestones.mark(.skippedConnect)
@@ -387,7 +355,6 @@ final class AppModel {
     }
   }
 
-  /// The consent button for replacing an install from before 2.0.
   func migrate() {
     change(.starting) { try await $0.migrate() } then: { _ in self.announce(.connected) }
   }
@@ -426,8 +393,7 @@ final class AppModel {
     }
   }
 
-  /// Copies the app into Applications, opens the copy and quits. The copy
-  /// loses the quarantine flag so it is not translocated again.
+  /// The copy loses the quarantine flag so it is not translocated again.
   func moveToApplications() {
     guard busy == nil else { return }
     let source = Bundle.main.bundleURL
@@ -459,8 +425,6 @@ final class AppModel {
     }
   }
 
-  /// The copy in Applications may be running. Its files are about to be
-  /// replaced, so it quits first, within five seconds, or the move stops.
   nonisolated private static func quitCopy(at target: URL) throws {
     let target = target.standardizedFileURL
     let running = NSWorkspace.shared.runningApplications.filter {
@@ -475,8 +439,6 @@ final class AppModel {
     throw AppMover.Failure.copyStillRunning
   }
 
-  /// Runs file work on a Dispatch queue, so a large copy or the wait for a
-  /// running copy to quit never blocks the main thread.
   nonisolated private static func offMainActor<T: Sendable>(
     _ work: @escaping @Sendable () throws -> T
   ) async throws -> T {
@@ -546,10 +508,8 @@ final class AppModel {
 
   func show(_ page: SettingsPage) { history.go(page) }
 
-  /// The user saw the news in the menu or the sidebar.
   func newsSeen() { triedNews = false }
 
-  /// Shows a notice where its action was, for a few seconds, and reads it out.
   private func note(_ shown: Notice) {
     noticeTimer?.cancel()
     notice = shown
@@ -562,7 +522,6 @@ final class AppModel {
       deadline: .now() + 4 + 0.04 * Double(shown.text.count), execute: timer)
   }
 
-  /// Reads a notice out with VoiceOver. The screen already shows the change.
   private func announce(_ notice: Notice) {
     guard let app = NSApp as NSApplication? else { return }
     NSAccessibility.post(
@@ -604,8 +563,6 @@ final class AppModel {
     await actionTask?.value
   }
 
-  /// Runs one service change, then shows the state it settled on, or the
-  /// error and the state as it is now.
   private func change(
     _ kind: Busy, _ operation: @escaping @Sendable (ServiceController) async throws -> ServiceState,
     then: @escaping (ServiceState) -> Void = { _ in }
@@ -632,7 +589,6 @@ final class AppModel {
     }
   }
 
-  /// Runs one action at a time, and starts it with a clean slate.
   private func begin(_ kind: Busy, _ work: @escaping @MainActor () async -> Void) {
     generation += 1
     busy = kind
@@ -691,15 +647,12 @@ final class AppModel {
   }
 }
 
-/// What the last action could not do. It stays until the next action starts,
-/// or until a check finds that what the action was for has happened anyway.
 private struct ActionFailure {
   let message: String
   var isResolved: @MainActor (AppModel) -> Bool = { _ in false }
 }
 
 extension ServiceState {
-  /// One word for the diagnostic report.
   var summary: String {
     switch self {
     case .misplaced(let translocated): translocated ? "translocated" : "outside Applications"

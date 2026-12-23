@@ -2,8 +2,7 @@ import Darwin
 import Foundation
 import IMessageMaxContract
 
-/// An absolute filesystem path that fits sockaddr_un.sun_path. Only
-/// `resolve` creates one, so every SocketPath can be bound or connected.
+/// An absolute filesystem path that fits sockaddr_un.sun_path.
 struct SocketPath: Sendable, Equatable, CustomStringConvertible {
     enum FolderRule: Sendable, Equatable {
         /// The default app-support folder: the helper creates it 0700.
@@ -29,11 +28,7 @@ struct SocketPath: Sendable, Equatable, CustomStringConvertible {
     var folder: String { (path as NSString).deletingLastPathComponent }
     var description: String { path }
 
-    /// The one rule both helper and bridge use. Pure: no filesystem access.
-    ///
-    /// An override must be absolute after tilde expansion and fit. Without
-    /// one, the app-support path is used when it fits, else the per-user
-    /// temp folder.
+    /// The one rule both helper and bridge use.
     ///
     /// `home` defaults to the account record, not $HOME, so a client that
     /// rewrites HOME still finds the helper. `userTempDir` defaults to
@@ -85,8 +80,6 @@ struct SocketPath: Sendable, Equatable, CustomStringConvertible {
         return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
-    /// Builds a sockaddr_un and calls `body`. Cannot fail: the length was
-    /// proven in resolve.
     func withAddress<R>(_ body: (UnsafePointer<sockaddr>, socklen_t) throws -> R) rethrows -> R {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -105,11 +98,8 @@ enum SocketSetupError: Error, Equatable, CustomStringConvertible {
     case relativePath(String)
     case pathTooLong(path: String, bytes: Int)
     case unsafeFolder(path: String)
-    /// Something other than a socket sits at the path. Left alone.
     case notASocket(path: String)
-    /// A socket owned by another user sits at the path. Left alone.
     case wrongOwner(path: String)
-    /// Another live helper answers on the path.
     case inUse(path: String)
     case io(path: String, operation: String, reason: String)
 
@@ -148,13 +138,11 @@ enum SocketSetupError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// Sole owner of one socket descriptor. Closing is the deinit, so every
-/// early exit (peer rejected, setup failed) closes it with no extra code.
-/// `release()` is the one hand-off point: after it, the new owner closes it.
+/// Owns the descriptor: deinit closes it, unless `release()` hands it to a
+/// new owner.
 struct OwnedSocket: ~Copyable {
     let fd: Int32
 
-    /// A new AF_UNIX stream socket.
     static func make(for socket: SocketPath) throws(SocketSetupError) -> OwnedSocket {
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw .posix(socket.path, "create socket for", errno) }

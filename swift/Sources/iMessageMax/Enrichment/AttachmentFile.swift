@@ -1,8 +1,6 @@
 import Foundation
 import MCP
 
-/// The blocks for one attachment type, plus the fields that type adds to the
-/// metadata block.
 struct TypedAttachmentContent {
     var detail: (any Encodable & Sendable)?
     var blocks: [Tool.Content]

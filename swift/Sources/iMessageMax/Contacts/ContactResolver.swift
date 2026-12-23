@@ -34,8 +34,6 @@ actor ContactResolver {
     private var hasLastGoodCache = false
     private var lastLoadFailed = false
     private var accessRequestSkippedHeadless = false
-    /// The reload running off the actor, if any. Requests keep using `cache`
-    /// until it finishes and swaps the new names in.
     private var reloadTask: Task<Void, Never>?
     private var reloadAgain = false
     /// Bumped whenever the names are cleared, so a reload that began before
@@ -117,12 +115,8 @@ actor ContactResolver {
         invalidated = true
     }
 
-    /// Reloads the names when they are older than `refreshInterval`, when
-    /// Contacts changed, or when access changed. Only the first load, which
-    /// has nothing to answer with yet, runs on the request path. Every later
-    /// one runs off the actor while requests use the last good names (088
-    /// #26: a reload of 1.7k contacts held every request for about 0.5 s
-    /// every 30 s). Revoked access clears the names at once.
+    /// Only the first load runs on the request path: a reload of 1.7k
+    /// contacts held every request for about 0.5 s every 30 s (088 #26).
     private func refresh() {
         checkedAt = now()
         let (authorized, _) = source.authorization()
@@ -248,7 +242,6 @@ actor ContactResolver {
         return names
     }
 
-    /// Given and family name, else the nickname, else the organization.
     static func displayName(givenName: String, familyName: String, nickname: String, organization: String) -> String? {
         let candidates = [
             [givenName, familyName]
@@ -294,8 +287,6 @@ actor ContactResolver {
         let handles: [String]
     }
 
-    /// The contacts whose name matches `query`, or the contact that owns the
-    /// number or email `query`, each with every number and email it has.
     /// Contacts that share a display name read as one.
     func contacts(matching query: String) -> [Contact] {
         let names: Set<String>

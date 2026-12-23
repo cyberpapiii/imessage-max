@@ -18,7 +18,6 @@ enum DocumentText {
         let pages: Int?
     }
 
-    /// Bound document input and accumulated PDF text.
     static let maxReadBytes = 32 * 1024 * 1024
 
     /// Messages records a UTI for most attachments; the file extension covers the rest.
@@ -99,8 +98,6 @@ enum DocumentText {
         }
     }
 
-    /// Renders the first pages of a PDF with no text layer, such as a scan,
-    /// so a model can read them as images.
     static func renderPages(path: String, maxPages: Int, maxDimension: Int) -> [CGImage] {
         guard let document = PDFDocument(url: URL(fileURLWithPath: path)), !document.isLocked else { return [] }
         return (0..<min(maxPages, document.pageCount)).compactMap { index in
@@ -122,7 +119,6 @@ enum DocumentText {
     }
 }
 
-/// Which window of a document's text a get_attachment call asks for.
 struct TextRequest {
     static let offsetArgument = IntArgument(name: "offset", defaultValue: 0, range: 0...Int(Int32.max))
     static let maxCharsArgument = IntArgument(name: "max_chars", defaultValue: 10_000, range: 1_000...50_000)
@@ -131,7 +127,6 @@ struct TextRequest {
     var maxChars = TextRequest.maxCharsArgument.defaultValue
 }
 
-/// One window of a document's text, and where the next one starts.
 struct TextWindow: Encodable, Sendable {
     let pages: Int?
     let chars: Int
@@ -145,8 +140,6 @@ struct TextWindow: Encodable, Sendable {
         case renderedPages = "rendered_pages"
     }
 
-    /// Cuts `text` to at most `maxChars` characters from `offset`, ending at a
-    /// line or word break when one is close.
     static func cut(_ text: String, offset: Int, maxChars: Int, pages: Int?) throws -> (window: TextWindow, text: String) {
         let total = text.count
         guard offset == 0 || offset < total else {

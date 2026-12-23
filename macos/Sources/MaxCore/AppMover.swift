@@ -1,11 +1,9 @@
 import Foundation
 
-/// Moves the app into Applications so the helper is registered from a path
-/// that lasts. Gatekeeper runs a quarantined download from a random read-only
-/// path, and macOS keeps whatever path a helper was registered from.
+/// Gatekeeper runs a quarantined download from a random read-only path, and
+/// macOS keeps whatever path a helper was registered from.
 public enum AppMover {
   public enum Failure: Error, LocalizedError, Equatable {
-    /// Applications holds another app under this name.
     case otherApp(name: String)
     case copyStillRunning
 
@@ -19,19 +17,14 @@ public enum AppMover {
     }
   }
 
-  /// /Applications when this user can write there, else ~/Applications.
   public static func destination(home: URL) -> URL {
     FileManager.default.isWritableFile(atPath: "/Applications")
       ? URL(fileURLWithPath: "/Applications", isDirectory: true)
       : home.appendingPathComponent("Applications", isDirectory: true)
   }
 
-  /// Copies `bundle` into `directory` and returns the copy. A copy already
-  /// there is replaced only when it is this app, after `beforeReplacing`
-  /// has quit it. The new copy is staged next to the target, on the same
-  /// volume, and swapped in with one replace, so a failure leaves the old
-  /// copy in place. Its file is never written over: writing over a running
-  /// helper's file makes macOS kill it.
+  /// `beforeReplacing` must quit the copy that is there. Its file is never
+  /// written over: writing over a running helper's file makes macOS kill it.
   public static func install(
     _ bundle: URL, into directory: URL, beforeReplacing: (URL) throws -> Void = { _ in }
   ) throws -> URL {
@@ -67,7 +60,6 @@ public enum AppMover {
     ".\(target.lastPathComponent).staging-"
   }
 
-  /// Removes staged copies an earlier move left behind when it crashed.
   private static func sweepStaging(for target: URL) {
     let fm = FileManager.default
     let directory = target.deletingLastPathComponent()

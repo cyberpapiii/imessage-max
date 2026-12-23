@@ -19,7 +19,6 @@ actor HTTPTransport {
         var cleanupInterval: Duration = .seconds(300)
         var sessionTimeout: TimeInterval = 3600
         var sseKeepAliveInterval: Duration = .seconds(30)
-        /// The waits between bind attempts while another process holds the port.
         var bindRetry = BindRetry()
         var makeServer: @Sendable (ToolCatalog) async -> Server = { await Version.makeServer(catalog: $0) }
     }
@@ -39,8 +38,6 @@ actor HTTPTransport {
     private var serverTask: Task<Void, Error>?
     private var serviceGroup: ServiceGroup?
     private var shutdownDeadline: DispatchSourceTimer?
-    /// Resumed with the first bind attempt's outcome, so connect() returns
-    /// only once the port listens or is known to be taken.
     private var firstBind: CheckedContinuation<BindOutcome, Error>?
     nonisolated let listenerState: HTTPListenerState
     /// Runs when a drain starts, on every stop path (SIGTERM, SIGUSR1, an
@@ -78,11 +75,9 @@ actor HTTPTransport {
         self.sseManager = SSEConnectionManager(keepAliveInterval: configuration.sseKeepAliveInterval)
     }
 
-    /// Starts serving, and returns once the first bind attempt has an
-    /// outcome: `.listening`, or `.portInUse` when another process holds the
-    /// port. Then the service keeps retrying the bind, with backoff, until
-    /// it binds or stops, and the caller keeps the stdio socket serving.
-    /// Any other bind failure throws.
+    /// Returns once the first bind attempt has an outcome. After `.portInUse`
+    /// the service keeps retrying the bind until it succeeds or the service
+    /// stops. Any other bind failure throws.
     @discardableResult
     func connect(gracefulShutdownSignals: [UnixSignal] = [.sigterm, .sigint]) async throws -> BindOutcome {
         guard !isConnected else { return listenerState.isListening ? .listening : .portInUse }
@@ -214,8 +209,6 @@ actor HTTPTransport {
         await sseManager.closeAll()
     }
 
-    /// Cancels the service group if the drain outlasts
-    /// `maximumGracefulShutdownDuration`, as ServiceGroup's own bound would.
     private func armShutdownDeadline() {
         guard shutdownDeadline == nil, let serverTask else { return }
         shutdownDeadline = DispatchDeadline.arm(Self.maximumGracefulShutdownDuration) { serverTask.cancel() }
@@ -619,8 +612,7 @@ private final class SSELease: Sendable {
         self.sessions = sessions
     }
 
-    /// nil when the session is unknown or has expired. Registers first, so a
-    /// session that ends in between closes the stream too.
+    /// nil when the session is unknown or has expired.
     static func take(
         sessionId: String, streams: SSEConnectionManager, sessions: SessionManager
     ) async -> SSELease? {
@@ -664,8 +656,6 @@ struct BindRetry: Sendable {
     }
 }
 
-/// Whether the HTTP listener holds its port, for diagnose. Made before the
-/// transport, because the tool catalog that reads it is.
 final class HTTPListenerState: Sendable {
     enum Phase: Sendable, Equatable { case starting, listening, portInUse }
 
@@ -683,7 +673,6 @@ final class HTTPListenerState: Sendable {
         }
     }
 
-    /// The `http` field of the diagnose reply.
     func diagnosis(port: Int) -> DiagnoseResult.HTTPEndpoint {
         switch current {
         case .starting: .init(port: port, state: .starting)
@@ -699,10 +688,9 @@ final class HTTPListenerState: Sendable {
     }
 }
 
-/// Runs the Hummingbird application. While another process holds the port
-/// it waits on a Dispatch timer and tries again. A bind-only probe comes
-/// first on every attempt, so a taken port never starts the application,
-/// and its date-cache timer, only for it to fail.
+/// A bind-only probe comes first on every attempt, so a taken port never
+/// starts the Hummingbird application, and its date-cache timer, only for it
+/// to fail.
 private struct HTTPListenerService: Service {
     let transport: HTTPTransport
     let retry: BindRetry

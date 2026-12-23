@@ -46,7 +46,6 @@ enum MessagesApp {
 }
 
 extension ClientContext {
-  /// The clients of the person using this Mac.
   static func live(home: URL) -> ClientContext {
     ClientContext(
       home: home,
@@ -65,11 +64,9 @@ extension ClientContext {
       scratch: FileManager.default.temporaryDirectory.appendingPathComponent("iMessage Max"))
   }
 
-  /// `--client-root`, which only a test build honors. Client configs live
-  /// under `root`, apps are found only in `root/Applications`, commands only
-  /// under `root`, and opening a file or link appends it to
-  /// `root/open-requests.log` instead, so a live check never installs
-  /// anything into a real client.
+  /// `--client-root`, which only a test build honors. Opening a file or link
+  /// only logs it, so a live check never installs anything into a real
+  /// client.
   static func sandbox(root: URL) -> ClientContext {
     var context = live(home: root)
     let names = [Client.claudeDesktopID: "Claude", Client.cursorID: "Cursor"]

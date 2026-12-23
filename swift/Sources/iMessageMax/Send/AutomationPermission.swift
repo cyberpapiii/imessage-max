@@ -13,9 +13,7 @@ enum AutomationPermission {
     /// holds at most one thread however often diagnose and sends ask.
     static let boundedProbe = BoundedProbe(timeout: probeTimeout) { rawStatus(askUserIfNeeded: false) }
 
-    /// With `askUserIfNeeded` false the probe is bounded, and a Messages that
-    /// does not answer in time reports `messagesNotResponding`. A probe that
-    /// may prompt waits for the user, so it has no bound.
+    /// A probe that may prompt waits for the user, so it has no bound.
     static func checkAutomationPermission(askUserIfNeeded: Bool = false) -> (ok: Bool, status: PermissionStatus) {
         guard !askUserIfNeeded else { return status(for: rawStatus(askUserIfNeeded: true)) }
         guard let raw = boundedProbe.run() else { return (false, .messagesNotResponding) }
@@ -58,15 +56,10 @@ enum AutomationPermission {
     }
 }
 
-/// Runs a blocking probe on its own thread and waits at most `timeout` for
-/// it. `AEDeterminePermissionToAutomateTarget` has no time limit, and against
-/// a Messages that is running but hung it blocks until Messages answers,
-/// which may be never.
-///
-/// Only one probe runs at a time. A caller waits for the one in flight, and
-/// the wait counts against its own timeout, so while a probe is stuck every
-/// caller gives up after `timeout` and no second thread is started. The probe
-/// thread frees the slot when the probe returns, whoever still waits for it.
+/// `AEDeterminePermissionToAutomateTarget` has no time limit, and against a
+/// Messages that is running but hung it blocks until Messages answers, which
+/// may be never. Only one probe runs at a time, so a stuck one holds one
+/// thread.
 final class BoundedProbe: Sendable {
     private let slot = DispatchSemaphore(value: 1)
     private let timeout: DispatchTimeInterval
@@ -77,7 +70,7 @@ final class BoundedProbe: Sendable {
         self.probe = probe
     }
 
-    /// The probe's answer, or nil when it did not answer in time.
+    /// nil when the probe did not answer in time.
     func run() -> OSStatus? {
         let deadline = DispatchTime.now() + timeout
         guard slot.wait(timeout: deadline) == .success else { return nil }

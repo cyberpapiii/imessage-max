@@ -31,12 +31,10 @@ enum Log {
         writeLine(format(level, message()), to: STDERR_FILENO)
     }
 
-    /// Writes `line` to `fd` and never fails. `FileHandle.write(_: Data)`
-    /// raises an Objective-C exception on any write error, which aborts the
-    /// helper, and launchd then relaunches it into the same full disk or
-    /// closed stderr every 10 s. A line that cannot be written is dropped.
-    /// A line to stderr holds `standardErrorSwap`, so a rotation never
-    /// swaps the descriptor out from under it.
+    /// Never fails: a line that cannot be written is dropped.
+    /// `FileHandle.write(_: Data)` raises an Objective-C exception on any
+    /// write error, which aborts the helper, and launchd then relaunches it
+    /// into the same full disk or closed stderr every 10 s.
     static func writeLine(_ line: String, to fd: Int32) {
         if fd == STDERR_FILENO {
             standardErrorSwap.withLock { _ in writeAll(line, to: fd) }
@@ -70,7 +68,6 @@ enum Log {
         }
     }
 
-    /// The size above which the log moves to `<path>.1`.
     static let rotationThreshold = 10 * 1024 * 1024
 
     /// Points stderr at `path`, appending, so launchd needs no StandardErrorPath.
@@ -85,10 +82,8 @@ enum Log {
         }
     }
 
-    /// Moves a log over `threshold` to `<path>.1`, then opens `path` and puts
-    /// it on stderr with dup2, under `standardErrorSwap`. Each line lands
-    /// whole in one file or the other. A line written with no lock, such as
-    /// one from the Swift runtime, can still be lost during the swap.
+    /// A line written with no lock, such as one from the Swift runtime, can
+    /// still be lost during the swap.
     private static func reopen(_ path: String, rotateAbove threshold: Int) throws {
         let url = URL(fileURLWithPath: expanded(path))
         try FileManager.default.createDirectory(
@@ -108,8 +103,6 @@ enum Log {
 
     private static func expanded(_ path: String) -> String { (path as NSString).expandingTildeInPath }
 
-    /// The source that starts each rotation check, and a semaphore its
-    /// cancel handler signals once no check is running.
     private struct RotationTrigger: @unchecked Sendable {
         let source: any DispatchSourceProtocol
         let stopped: DispatchSemaphore
@@ -132,9 +125,7 @@ enum Log {
         rotate(path, above: threshold, whenever: timer)
     }
 
-    /// Runs `rotateIfNeeded` on each event of `trigger`, in place of any
-    /// earlier trigger. `rotatePeriodically` passes its timer. A test passes
-    /// a source it fires itself, so it decides when a check runs.
+    /// Takes the place of any earlier trigger.
     static func rotate(_ path: String, above threshold: Int, whenever trigger: any DispatchSourceProtocol) {
         let stopped = DispatchSemaphore(value: 0)
         trigger.setEventHandler { rotateIfNeeded(path, above: threshold) }
@@ -165,10 +156,8 @@ enum Log {
         trigger.stopped.wait()
     }
 
-    /// Rotates when stderr has grown past `threshold`. It measures stderr
-    /// itself, and reopens `path` when stderr is no longer the file there,
-    /// so a log someone deleted or moved is put back on the next check. A
-    /// failure is logged once, not on every check.
+    /// Also reopens `path` when stderr is no longer the file there, so a log
+    /// someone deleted or moved is put back on the next check.
     static func rotateIfNeeded(_ path: String, above threshold: Int) {
         var current = stat()
         guard fstat(STDERR_FILENO, &current) == 0, (current.st_mode & S_IFMT) == S_IFREG else { return }

@@ -13,13 +13,10 @@ enum SendScript {
     private static let preDispatchPhase = "pre_dispatch"
     private static let dispatchStartedPhase = "dispatch_started"
 
-    /// Picks the account a participant send goes through, in this order: an
-    /// iMessage account that is turned on and connected, one that is turned
-    /// on, and, for a phone number only, an SMS account that is turned on and
-    /// connected (Text Message Forwarding). With none, the script stops before
-    /// anything reaches Messages with `ErrorNumber.noSendingAccount`. Before,
-    /// it took the first iMessage account even when it was turned off, and a
-    /// Mac with none reported the recipient as missing (-1728).
+    /// Messages also lists accounts that are turned off, and on a Mac with no
+    /// iMessage account it reports the recipient as missing (-1728), so the
+    /// script picks an account that can send. SMS (Text Message Forwarding)
+    /// is for phone numbers only.
     static let participantAccountLines = [
         "set haveService to false",
         "try",
@@ -165,11 +162,9 @@ enum SendScript {
         }
     }
 
-    /// Classifies a failed script by its AppleScript error number: the
-    /// marker's errno field, or the "(-1728)" osascript puts at the end of
-    /// an execution error. English text decides only when the number is
-    /// missing or not one of `ErrorNumber`'s. A bare "not permitted" is not
-    /// an Automation refusal: it is how a POSIX EPERM reads.
+    /// osascript puts the number, "(-1728)", at the end of an execution
+    /// error. A bare "not permitted" is not an Automation refusal: it is how
+    /// a POSIX EPERM reads.
     static func classifyStderr(
         _ rawStderr: String,
         errorNumber: Int? = nil,
@@ -210,12 +205,10 @@ enum SendScript {
         return unclassified(rawStderr)
     }
 
-    /// A failed script that only reads: there is no file or recipient to blame.
     static func classifyQueryFailure(_ rawStderr: String) -> SendError {
         accessError(rawStderr, number: trailingErrorNumber(rawStderr)) ?? unclassified(rawStderr)
     }
 
-    /// The failures any script can meet: no Automation access, or no Messages.
     private static func accessError(_ rawStderr: String, number: Int?) -> SendError? {
         switch number {
         case ErrorNumber.denied?:

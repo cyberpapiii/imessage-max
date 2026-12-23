@@ -28,8 +28,6 @@ public func withDeadline<T: Sendable>(
   }
 }
 
-/// Resumes its continuation once, for whichever of the operation and the
-/// timer finishes first.
 private final class Pending<T: Sendable>: Sendable {
   private let continuation: Mutex<CheckedContinuation<T, any Error>?>
 

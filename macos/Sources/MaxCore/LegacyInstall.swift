@@ -19,9 +19,8 @@ public struct LegacyInstall: Sendable {
     return jobLoaded || fm.fileExists(atPath: plist.path) || fm.fileExists(atPath: helper.path)
   }
 
-  /// Removes the plist and the copied helper, then the helper's folders if
-  /// nothing else is in them. A developer's plist may name a build in a
-  /// checkout; that binary is not ours to delete and stays.
+  /// A developer's plist may name a build in a checkout; that binary is not
+  /// ours to delete and stays.
   public func removeFiles() throws {
     let fm = FileManager.default
     for file in [plist, helper] where fm.fileExists(atPath: file.path) {

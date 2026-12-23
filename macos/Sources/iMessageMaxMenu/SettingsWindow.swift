@@ -1,9 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Owns the one Settings window: an AppKit split view with a native sidebar
-/// and toolbar, and SwiftUI in each pane. The app is a menu bar app, so it
-/// shows in the Dock and the app switcher only while this window is open.
+/// The app is a menu bar app, so it shows in the Dock and the app switcher
+/// only while this window is open.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
   private static let navigation = NSToolbarItem.Identifier("navigation")
@@ -15,7 +14,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
   private let forward = NSToolbarItem(itemIdentifier: .init("forward"))
 
   enum Focus {
-    /// The app comes forward, with a Dock icon while the window is open.
     case app
     /// The design harness: the window shows without taking focus.
     case none
@@ -79,7 +77,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     return window
   }
 
-  /// Keeps the title and the back and forward buttons on the current page.
   private func followPage() {
     let history = withObservationTracking { model.history } onChange: { [weak self] in
       Task { @MainActor in self?.followPage() }
@@ -126,8 +123,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
   @objc private func goBack() { model.history.back() }
   @objc private func goForward() { model.history.forward() }
 
-  /// Coming back from System Settings checks again, so a switch turned on
-  /// there shows here without a click.
   func windowDidBecomeKey(_ notification: Notification) {
     Task { await model.opened() }
   }
@@ -218,9 +213,6 @@ struct SettingsDetail: View {
   }
 }
 
-/// The top of the sidebar: who this is and how it is doing, like the account
-/// row in System Settings. It is the app's own page, with the service,
-/// Open at login and Keep running.
 struct IdentityRow: View {
   let model: AppModel
 

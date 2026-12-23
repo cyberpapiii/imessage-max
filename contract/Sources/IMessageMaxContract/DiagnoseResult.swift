@@ -98,7 +98,6 @@ public struct DiagnoseResult: Codable, Sendable, Equatable {
     public let sleepMinutes: Int?
     /// `pmset disablesleep 1`: the Mac never sleeps on its own.
     public let sleepDisabled: Bool?
-    /// The Keep this Mac awake setting is on.
     public let keepAwake: Bool
     /// The helper holds its PreventUserIdleSystemSleep assertion now.
     public let assertionHeld: Bool

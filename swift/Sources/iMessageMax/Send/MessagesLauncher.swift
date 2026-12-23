@@ -18,15 +18,9 @@ enum MessagesLauncher {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
     }
 
-    /// Returns once Messages answers Apple events: true when it does, false
-    /// when it is missing, failed to launch, or did not answer in time.
-    /// Blocks its thread, so call it off the cooperative pool. `reason` goes
-    /// to the log.
-    ///
-    /// Each probe is bounded (`AutomationPermission.boundedProbe`). A Messages
-    /// that was already running and lets a probe time out is hung, and this
-    /// returns false at once instead of waiting out `timeout`. One that is
-    /// still starting gets until the deadline.
+    /// Blocks its thread, so call it off the cooperative pool. A Messages
+    /// that was already running and lets a probe time out is hung, so waiting
+    /// longer does not help.
     static func ensureRunningHidden(
         reason: String,
         timeout: TimeInterval = readyTimeout,

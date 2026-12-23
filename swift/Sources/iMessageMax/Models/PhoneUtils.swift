@@ -6,7 +6,6 @@ enum PhoneUtils {
     /// this region would read it.
     static let currentRegion: String? = Locale.current.region?.identifier
 
-    /// How a region writes numbers without a country code.
     struct DialingPlan: Equatable {
         /// The country calling code, without "+".
         let callingCode: String

@@ -86,8 +86,7 @@ struct AccessToken: Sendable {
         }
     }
 
-    /// Accepts an `Authorization` header value of the form `Bearer <token>`.
-    /// The comparison takes the same time wherever the first differing byte is.
+    /// Takes the same time wherever the first differing byte is.
     func authorizes(_ header: String?) -> Bool {
         guard let header else { return false }
         let scheme = Array("bearer ".utf8)

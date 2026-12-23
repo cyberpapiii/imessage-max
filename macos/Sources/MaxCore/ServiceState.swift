@@ -1,8 +1,6 @@
 import Foundation
 import IMessageMaxContract
 
-/// Everything the companion knows about the helper, as one value. The
-/// controller derives it from a `ServiceObservation`, so each case has one rule.
 public enum ServiceState: Sendable, Equatable {
   /// The app runs from outside Applications. Registering from here would
   /// record a path that macOS keeps after the user moves or deletes the app.
@@ -68,7 +66,6 @@ public enum ServiceState: Sendable, Equatable {
     if case .running(let diagnosis) = self { diagnosis } else { nil }
   }
 
-  /// The helper is registered and launchd may run it.
   public var isRegistered: Bool {
     switch self {
     case .stopped, .failing, .unresponsive, .tokenRejected, .running: true
@@ -81,7 +78,6 @@ public enum ServiceState: Sendable, Equatable {
   }
 }
 
-/// The raw facts the state comes from. A test builds any case from a literal.
 public struct ServiceObservation: Sendable, Equatable {
   public var location: AppLocation
   public var legacy: Bool
@@ -95,7 +91,6 @@ public struct ServiceObservation: Sendable, Equatable {
   /// The helper runs but does not listen on its port, and something else
   /// answers there: another user's helper, whose listener lsof cannot show.
   public var portTaken: Bool
-  /// The reason the helper's log gives for its last failed launch.
   public var startupFailure: String?
 
   public init(
@@ -166,8 +161,8 @@ public struct Job: Sendable, Equatable {
 public enum AppLocation: Sendable, Equatable {
   case installed, translocated, elsewhere
 
-  /// Installed means under /Applications or ~/Applications. Gatekeeper runs a
-  /// quarantined app from anywhere else at a random read-only path.
+  /// Gatekeeper runs a quarantined app from outside the Applications folders
+  /// at a random read-only path.
   public init(bundleURL: URL, home: URL) {
     let path = bundleURL.resolvingSymlinksInPath().path
     let roots = ["/Applications", home.appendingPathComponent("Applications").resolvingSymlinksInPath().path]
@@ -182,8 +177,6 @@ public enum AppLocation: Sendable, Equatable {
 }
 
 extension DiagnoseResult {
-  /// The first permission this helper still lacks, nil once it can read,
-  /// show names and send. Background activity is on while it answers.
   public var missingGrant: SetupStep? {
     SetupStep.allCases.first { !hasGrant(for: $0) }
   }
