@@ -11,7 +11,7 @@ tags: [send, group-chat, accessibility, messages-app]
 
 # Starting a new group chat in the background
 
-Status: a route that shows nothing is proven on macOS 27.3 up to the Return key, with SIP on (2026-12-23). Eight runs in a row built the draft with both people and the text right, and typed and removed one letter. In each, sampling about every 5 ms found no visible Messages window, no desktop switch, and the user's front app and focused window unchanged. Return has not been pressed on this route. It did send on the older, visible route: one message to two fictional numbers made one new group (`chat.style` 43). Not in the product yet.
+Status: proven end to end on macOS 27.3 with SIP on (2026-12-23), as a prototype. One message to two reserved fictional numbers made one new SMS group (`chat.style` 43, both handles) with one outgoing row, `error` 4 as expected for numbers nobody has. In 1,359 samples no Messages window of any layer was on screen, the desktop did not switch, and the user's front app and focused window did not change. Eight unsent runs before it gave the same result.
 
 ## The route: run Messages on a desktop that is not showing
 
@@ -23,14 +23,13 @@ Messages takes keys only once it believes it is active, and activating it orders
 4. Send `imessage:open?addresses=<a>,<b>&body=<text>` as a GetURL Apple event to the pid. It fills in several people and the text.
 5. Read back every recipient and the body. Stop on any difference.
 6. Post the window-focus record with `SLPSPostEventRecordTo` (byte 0x8a = 1), then set `AXFocused` and press `messageBodyField`. The record alone was not enough. Keys posted with `CGEvent.postToPid` now arrive, and Edit > Send Message is enabled.
-7. Type one letter, see it in the body, remove it. Then Return, or Send Message (neither tried here).
+7. Type one letter, see it in the body, remove it. Then press Return once. Edit > Send Message is enabled too, but was not tried.
 8. Post the record with byte 0x8a = 2, hide, confirm hidden through `AXHidden`, then assign the process back. Assigning back before it is hidden flashed the window once. `NSRunningApplication.isHidden` lags without a run loop.
 
 Post each key-up a second time with empty flags, as Beeper does. That may also cure the stuck comma described below.
 
 ## Open before building it
 
-- The send itself on this route.
 - A Mac with one desktop has nowhere to put the window. Say so and send nothing.
 - Messages not running, or running with no window; a full-screen app in front; more than one display; a locked screen.
 - Whether assigning back leaves Messages tied to that desktop until it quits.
