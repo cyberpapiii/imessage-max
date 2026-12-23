@@ -15,23 +15,26 @@ enum SenderFilter: Equatable {
     }
 
     static func exactHandles(for person: String, resolver: ContactResolver) async -> [String] {
-        if let normalized = PhoneUtils.normalizeToE164(person, region: resolver.region) {
-            return [normalized]
+        switch PersonReference(person, region: resolver.region) {
+        case .number(let handle), .email(let handle):
+            return [handle]
+        case .unreadableNumber(let text), .name(let text):
+            return Set(await resolver.searchByName(text).map(\.handle)).sorted()
         }
-        if PhoneUtils.isEmail(person) {
-            return [person.lowercased()]
-        }
-        return Set(await resolver.searchByName(person).map(\.handle)).sorted()
     }
 
+    /// A message I send in a 1:1 chat can carry the other person's handle, so
+    /// a handle alone would count it as theirs.
     var predicate: (sql: String, params: [Any]) {
         switch self {
         case .me:
             return ("m.is_from_me = 1", [])
         case .handles(let handles):
-            return ("h.id IN (\(SQLFragments.placeholders(handles.count)))", handles)
+            // Through the message's own column, so SQLite reads by the handle
+            // index. A filter on the joined handle can walk every message.
+            return ("m.is_from_me = 0 AND m.handle_id IN (SELECT sender.ROWID FROM handle sender WHERE \(HandleLookup.matches(handles, alias: "sender")))", handles)
         case .handleContains(let text):
-            return ("h.id LIKE ? ESCAPE '\\'", ["%\(QueryBuilder.escapeLike(text))%"])
+            return ("m.is_from_me = 0 AND h.id LIKE ? ESCAPE '\\'", ["%\(QueryBuilder.escapeLike(text))%"])
         }
     }
 }

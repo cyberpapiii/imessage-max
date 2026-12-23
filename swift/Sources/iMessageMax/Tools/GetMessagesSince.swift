@@ -63,6 +63,10 @@ actor GetMessagesSinceTool {
         self.resolver = resolver
     }
 
+    static let replyFields = ["messages": "array", "next_rowid": "integer", "has_more": "boolean",
+                              "current_rowid": "integer", "since_rowid": "integer", "stalled": "boolean"]
+    static let optionalReplyFields = ["cursor_reset": "boolean"]
+
     static func definition(db: Database, resolver: ContactResolver) -> ToolDefinition {
         let tool = GetMessagesSinceTool(db: db, resolver: resolver)
         return ToolDefinition(
@@ -72,7 +76,11 @@ actor GetMessagesSinceTool {
                 To page or poll, pass the returned next_rowid back as since_rowid. next_rowid can be \
                 larger than the last returned message's rowid, because rows that are read but not \
                 returned (reactions, filtered chats, orphans) still advance it. Omit since_rowid to \
-                get only the current cursor. A cursor is valid only against this Mac's chat.db.                 A message with late: true is old history that synced into chat.db late, often from                 iCloud on a newly set-up Mac: its date is more than an hour older than messages that                 were already there. Do not treat it as new mail. Pass max_age to skip anything                 dated more than that many seconds ago.
+                get only the current cursor. A cursor is valid only against this Mac's chat.db. \
+                A message with late: true is old history that synced into chat.db late, often from \
+                iCloud on a newly set-up Mac: its date is more than an hour older than messages that \
+                were already there. Do not treat it as new mail. Pass max_age to skip anything \
+                dated more than that many seconds ago.
                 """,
             inputSchema: InputSchema.object(
                 properties: [
@@ -84,7 +92,7 @@ actor GetMessagesSinceTool {
                     "max_age": .integer(description: "Skip messages dated more than this many seconds before now. Skipped rows still advance next_rowid and are counted in skipped_old."),
                 ]
             ),
-            outputSchema: OutputSchema.inbox(wait: false),
+            outputSchema: OutputSchema.object(replyFields, optional: optionalReplyFields),
             annotations: .init(
                 title: "Get Messages Since",
                 readOnlyHint: true,
@@ -102,9 +110,6 @@ actor GetMessagesSinceTool {
         return [.plainText(try FormatUtils.encodeJSON(response))]
     }
 
-    /// One read of the rows above a cursor. `wait_for_messages` reads with
-    /// the sender filters and without late history; `get_messages_since`
-    /// reads everything.
     struct Query {
         var sinceRowid: Int
         var scope: ChatScope
@@ -166,8 +171,6 @@ actor GetMessagesSinceTool {
         let oldest = request.oldest
         let schema = try db.schema()
         var skippedOld = 0
-        var lateness = LateHistory.Tracker(
-            baseline: try LateHistory.baseline(db: db, atOrBelow: Int64(sinceRowid), now: now), now: now)
         var lateRows: Set<Int64> = []
 
         var consumed = sinceRowid
@@ -192,6 +195,7 @@ actor GetMessagesSinceTool {
                 break
             }
 
+            let late = try LateHistory.late(among: rows.map { ($0.message.id, $0.message.date) }, db: db, now: now)
             for row in rows {
                 if kept.count == limit {
                     hasMore = true
@@ -213,7 +217,6 @@ actor GetMessagesSinceTool {
                     continue
                 }
                 consumed = Int(row.message.id)
-                let late = lateness.observe(row.message.date)
                 if scope.hidesChats && row.chatIsFiltered != 0 {
                     hiddenChats.insert(row.chatId ?? 0)
                     continue
@@ -222,7 +225,7 @@ actor GetMessagesSinceTool {
                     skippedOld += 1
                     continue
                 }
-                if late {
+                if late.contains(row.message.id) {
                     guard request.keepLate else { continue }
                     lateRows.insert(row.message.id)
                 }

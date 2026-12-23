@@ -60,25 +60,13 @@ actor PendingRequestRegistry {
     }
 
     private func store(_ key: Key, generation: UUID, continuation: CheckedContinuation<Data, Error>) {
-        // Use a Dispatch timer instead of Task.sleep here. On this launchd-run
-        // service, sleeping unstructured Swift tasks have repeatedly aborted in
-        // swift_task_dealloc when they wake around the timeout boundary.
-        //
-        // Use a cancellable DispatchSourceTimer, not asyncAfter. A cancelled
-        // asyncAfter work item stays enqueued (timer source, group, blocks,
-        // about 0.65 KiB) until its deadline. Every served request retained
-        // its 300 s timer, and sustained load carried tens of MB of dead
-        // timers. Cancelling a timer source releases it immediately.
-        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.setEventHandler { [weak self] in
+        let timer = DispatchDeadline.arm(timeout) { [weak self] in
             Task { [weak self] in
                 await self?.fail(key, generation: generation, error: MCPError.serverError(
                     code: .init(rawValue: JSONRPCErrorCode.serverError.rawValue), message: "Request timeout"
                 ))
             }
         }
-        timer.schedule(deadline: .now() + AsyncTimeout.dispatchInterval(for: timeout))
-        timer.resume()
         entries[key] = Entry(generation: generation, continuation: continuation, timer: timer)
     }
 

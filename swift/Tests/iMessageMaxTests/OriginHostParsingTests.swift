@@ -48,12 +48,6 @@ final class OriginHostParsingTests: XCTestCase {
         return response.head.status
     }
 
-    private func bodyString(of response: Response) async throws -> String {
-        let box = ByteBufferBox()
-        try await response.body.write(CollectingWriter(box: box))
-        return String(buffer: box.buffer)
-    }
-
     func testAllowedHostsWithPortAreAccepted() async throws {
         for authority in ["localhost:8080", "127.0.0.1:8080", "[::1]:8080"] {
             let status = try await status(forAuthority: authority)
@@ -114,19 +108,4 @@ final class OriginHostParsingTests: XCTestCase {
         let status = try await status(forAuthority: "[fd00::5]:8080", middleware: middleware)
         XCTAssertEqual(status, .ok)
     }
-}
-
-private final class ByteBufferBox: @unchecked Sendable {
-    var buffer = ByteBuffer()
-}
-
-private struct CollectingWriter: ResponseBodyWriter {
-    let box: ByteBufferBox
-
-    mutating func write(_ buffer: ByteBuffer) async throws {
-        var copy = buffer
-        box.buffer.writeBuffer(&copy)
-    }
-
-    consuming func finish(_ trailingHeaders: HTTPFields?) async throws {}
 }

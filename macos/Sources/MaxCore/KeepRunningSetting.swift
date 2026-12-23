@@ -2,17 +2,13 @@ import Darwin
 import Foundation
 import IMessageMaxContract
 
-/// Settings → General → Keep running. On, the default, means launchd starts
-/// the helper again after it quits. Off is a stay-stopped file beside the
-/// helper's token, which the helper reads as it stops, so a change applies
-/// to the running helper. Stop unloads the job either way.
+/// The helper reads the file as it stops, so a change applies to the running
+/// helper.
 public struct KeepRunningSetting: Sendable, Equatable {
   public let marker: URL
 
   public init(marker: URL) { self.marker = marker }
 
-  /// The file beside the token file the bundled plist names, so a test
-  /// variant reads and writes only its own.
   public init(configuration: ServiceConfiguration) {
     self.init(marker: SettingMarker.url(ServiceDefaults.stayStoppedFileName, configuration))
   }
@@ -24,10 +20,8 @@ public struct KeepRunningSetting: Sendable, Equatable {
   }
 }
 
-/// Settings → General → Keep this Mac awake. Off by default. On is a
-/// keep-awake file beside the helper's token. The running helper checks for
-/// it every few seconds and, while it exists, holds a power assertion that
-/// stops the Mac sleeping while idle, so a change needs no restart.
+/// The running helper checks for the file every few seconds, so a change
+/// needs no restart.
 public struct KeepAwakeSetting: Sendable, Equatable {
   public let marker: URL
 
@@ -44,7 +38,6 @@ public struct KeepAwakeSetting: Sendable, Equatable {
   }
 }
 
-/// A setting stored as an empty file beside the helper's token file.
 enum SettingMarker {
   static func url(_ name: String, _ configuration: ServiceConfiguration) -> URL {
     configuration.tokenFile.deletingLastPathComponent().appendingPathComponent(name)
@@ -61,17 +54,21 @@ enum SettingMarker {
       return
     }
     guard !exists(marker) else { return }
-    let folder = marker.deletingLastPathComponent()
     do {
-      // The helper makes this folder 0700 on first start; match it.
-      try FileManager.default.createDirectory(
-        at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      try makeFolder(of: marker)
     } catch {
       throw CoreError.commandFailed("Could not change \(setting). \(error.localizedDescription)")
     }
     let fd = open(marker.path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
     guard fd >= 0 else { throw failure(setting, errno) }
     close(fd)
+  }
+
+  /// The helper makes this folder 0700 on first start; match it.
+  static func makeFolder(of file: URL) throws {
+    try FileManager.default.createDirectory(
+      at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
   }
 
   private static func failure(_ setting: String, _ code: Int32) -> CoreError {

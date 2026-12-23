@@ -1,14 +1,12 @@
 import Foundation
 
-/// Follows the Messages file transfer a send created, by its id.
-///
 /// Messages finds transfers by file name only, and a staged copy keeps the
-/// name the recipient sees, so two sends of files with the same name used to
-/// read each other's status. Now a send holds `nameLocks` for its name from
-/// the snapshot of existing transfer ids, through the dispatch, until its own
-/// new transfer id shows up. After that it polls that id alone, and another
-/// send of the same name can start.
+/// name the recipient sees, so two sends of files with the same name would
+/// read each other's status. A send holds `nameLocks` for its name until its
+/// own new transfer id shows up, then polls that id alone.
 enum TransferMonitor {
+    typealias Query = (_ script: String, _ arguments: [String]) -> Result<String, SendError>
+
     enum Observation {
         case finished
         case failed
@@ -57,9 +55,9 @@ enum TransferMonitor {
 
     static func outgoingTransferIds(
         named trackingName: String,
-        runScript: ScriptExecutor
+        query: Query
     ) throws -> [String] {
-        try output(of: idsForNameScript, [trackingName], runScript: runScript)
+        try query(idsForNameScript, [trackingName]).get()
             .split(whereSeparator: \.isNewline)
             .map { String($0).trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
@@ -67,24 +65,10 @@ enum TransferMonitor {
 
     static func transferStatus(
         id transferId: String,
-        runScript: ScriptExecutor
+        query: Query
     ) throws -> String {
-        let status = try output(of: statusForIdScript, [transferId], runScript: runScript)
+        let status = try query(statusForIdScript, [transferId]).get()
         return status == "missing value" ? "" : status
-    }
-
-    private static func output(of script: String, _ arguments: [String], runScript: ScriptExecutor) throws -> String {
-        let execution = try runScript(script, arguments).get()
-        let output = execution.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard execution.terminationStatus == 0 else {
-            let raw = output.isEmpty ? execution.stderr : output
-            guard let line = Osascript.clientSafeFirstLine(raw, logLabel: "transfer status stderr (scrubbed)") else {
-                throw SendError.failed("Transfer status query failed. Check the server log for details.")
-            }
-            throw SendError.failed(line.isEmpty ? "transfer status query failed" : line)
-        }
-        return output
     }
 
     static func interpret(_ statuses: [String]) -> Observation {
@@ -104,10 +88,8 @@ enum TransferMonitor {
         return .unknown
     }
 
-    /// Waits for the transfers this send created: ids named like the staged
-    /// file that were not in `baseline`. Call it while holding the name's lock,
-    /// so no other send of the same name can add one. Returns an empty list
-    /// when none appeared by `deadline`.
+    /// Call it while holding the name's lock, so no other send of the same
+    /// name can add a transfer. Empty when none appeared by `deadline`.
     static func newTransferIds(
         named trackingName: String,
         excluding baseline: Set<String>,
@@ -122,8 +104,6 @@ enum TransferMonitor {
         }
     }
 
-    /// Polls the status of `transferIds` until they finish, fail or
-    /// `deadline` passes, and removes the staged copy once it is no longer needed.
     static func waitForCompletion(
         of staged: OutgoingFileStager.StagedFile,
         transferIds: [String],

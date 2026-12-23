@@ -1,9 +1,7 @@
 import Darwin
 import Foundation
 
-/// Folder rules for files only this user may reach. Mechanism only: each
-/// caller turns a Failure into its own error text, because the remedy names
-/// a different flag (--token-file, --socket-path).
+/// Folder rules for files only this user may reach.
 enum PrivateFolder {
     enum Failure: Error, Equatable {
         /// ensure: the path exists but is not a folder.

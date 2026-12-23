@@ -57,16 +57,13 @@ final class SessionManagerTests: XCTestCase {
             await manager.terminateSession(sessionId: session.id)
         }
 
-        // At the cap a new session closes the least recently active one, so
-        // more than two can be created, but never more than two are live.
         XCTAssertLessThanOrEqual(live, 2)
         XCTAssertGreaterThanOrEqual(created.count, 2)
         XCTAssertEqual(startFailed, 0, "successes=\(created.count) atCapacity=\(atCapacity)")
     }
 
     /// 088 #30: idle time came from the wall clock, so a clock change or an
-    /// hour's sleep expired live sessions. It now comes from the injected
-    /// uptime clock, and the wall clock plays no part.
+    /// hour's sleep expired live sessions.
     func testIdleTimeIsMeasuredOnTheInjectedUptimeClock() async {
         let clock = Mutex<TimeInterval>(50)
         let manager = SessionManager(
@@ -91,11 +88,10 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertFalse(expired)
     }
 
-    func testUptimeClockIsMonotonic() {
-        let first = SessionManager.uptime()
-        let second = SessionManager.uptime()
-        XCTAssertGreaterThan(first, 0)
-        XCTAssertGreaterThanOrEqual(second, first)
+    /// A wall clock is decades away from this one.
+    func testUptimeIsTheClockThatStopsWhileTheMacSleeps() {
+        let expected = TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000
+        XCTAssertEqual(SessionManager.uptime(), expected, accuracy: 1)
     }
 
     func testTerminateStopsServer() async {

@@ -17,7 +17,7 @@ The Settings window has a sidebar and a grouped form on each page, built from st
 
 The top of the sidebar shows the face, **iMessage Max** and the status word, like the account row in System Settings. It is a page of its own, the first one:
 
-- **iMessage Max** shows what the helper is doing, with **Stop iMessage Max…** (which asks first) or **Start iMessage Max**, or the one button that clears a blocked state: Move to Applications, Replace Older Helper, Restart iMessage Max or Check Again. An error shows here with a Restart button. **Open at login** is off by default. If macOS requires approval, the page links to Login Items. **Keep running**, on by default, starts the helper again when it quits; Stop iMessage Max… still keeps it stopped. **Keep this Mac awake**, off by default, makes the helper hold a power assertion so the Mac does not sleep while idle.
+- **iMessage Max** shows what the helper is doing, with **Stop iMessage Max…** (which asks first) or **Start iMessage Max**, or the one button that clears a blocked state: Move to Applications, Replace Older Helper, Restart iMessage Max or Check Again. An error shows here with a Restart button. A failed action's error stays until the next action, or until a check finds that what it was for has happened. **Open at login** is off by default. If macOS requires approval, the page links to Login Items. **Keep running**, on by default, starts the helper again when it quits; Stop iMessage Max… still keeps it stopped. **Keep this Mac awake**, off by default, makes the helper hold a power assertion so the Mac does not sleep while idle.
 - **Permissions** lists Background activity, Full Disk Access, Contacts and Automation by their System Settings names, each with a line on what it is for and its status (On or Off, Allowed, Some contacts or Not allowed, or Not checked while the helper is not running). The page looks the same during first run and after. The first missing permission shows its explanation and buttons in its row. Each permission is judged on every check, so a grant turned off in System Settings shows at the next check.
   - Full Disk Access and Contacts need a grant that macOS gives only to a newly started helper. When you open the menu or come back to the window with one of those missing, or you choose Check Again, the app restarts the helper itself and checks.
   - Once every permission is on, a **Connect your assistant** section lists the assistants found on this Mac with one Connect button each. It leaves for good once an assistant connects or calls a tool, or when you choose Not Now.
@@ -37,14 +37,12 @@ From the repository root:
 # ~/Applications, and registers its helper.
 make -C swift install
 
-# Build, sign, install in ~/Applications, and launch the companion.
-./script/build_and_run.sh --install
-
-# Build, sign, and run from dist/; also available through Codex's Run action.
+# Build, sign, and run from dist/. Quits only a copy already running from
+# dist/. Also available through Codex's Run action.
 ./script/build_and_run.sh
 
 # Run the companion's service-boundary, state and menu tests.
-swift test --package-path macos
+make -C swift test-companion
 ```
 
 The build script also supports `--build-only`, `--verify`, `--debug`, `--logs`, and `--telemetry`. `script/assemble_app.sh <app path> <configuration>` does the bundle assembly and signing on its own. The app and the helper both get hardened runtime and `swift/iMessageMax.entitlements`, because macOS charges the helper's Contacts and Apple Events access to the app. `APP_NAME`, `APP_BUNDLE_ID`, `HELPER_LABEL`, `HELPER_PORT`, `HELPER_SOCKET` and `HELPER_TOKEN_FILE` build a test variant that can run next to the real app. A test variant launched with `--client-root <folder>` reads and writes client configs under that folder, finds Claude and Cursor only in `<folder>/Applications` and command-line tools only under `<folder>`, and logs what it would open to `<folder>/open-requests.log` instead of opening it. The released app ignores the flag. The signing identity is the Developer ID Application identity in your keychain that expires last, or the certificate SHA-1 in `SIGN_IDENTITY`. Without a Developer ID the build signs ad hoc and prints a warning, and Full Disk Access must be granted again after each build.
@@ -53,7 +51,7 @@ The build produces `dist/iMessage Max.app`. The helper is `Contents/MacOS/imessa
 
 ## Installing, updating and replacing an older install
 
-People install the app from the notarized DMG on the GitHub release, or with `brew install --cask cyberpapiii/tap/imessage-max`. The cask also links `imessage-max`, the stdio bridge, into Homebrew's `bin`. `brew upgrade --cask imessage-max` replaces the app and leaves the helper running. If the companion was open, brew quits and reopens it, and the reopened companion restarts the helper on the new binary. Otherwise the helper moves to the new binary the next time you open the app or log in. `brew uninstall --cask imessage-max` quits the companion, stops the helper and removes the app. It stops the helper with SIGUSR1, which the helper treats as a stop that stays stopped: it drains and exits 0 whatever Keep running says, so launchd does not start it again from the deleted app. Adding `--zap` also removes the launchd job, the token, the socket, the logs and the preferences.
+People install the app from the notarized DMG on the GitHub release, or with `brew install --cask cyberpapiii/tap/imessage-max`. The cask also links `imessage-max`, the stdio bridge, into Homebrew's `bin`. `brew upgrade --cask imessage-max` replaces the app and leaves the helper running. If the companion was open, brew quits and reopens it, and the reopened companion restarts the helper on the new binary. Otherwise the helper notices the new binary within seconds and restarts itself on it once no tool call is running. `brew uninstall --cask imessage-max` quits the companion, stops the helper and removes the app. It stops the helper with SIGUSR1, which the helper treats as a stop that stays stopped: it drains and exits 0 whatever Keep running says, so launchd does not start it again from the deleted app. Adding `--zap` also removes the launchd job, the token, the socket, the logs and the preferences.
 
 The helper runs from inside the app. **Set up iMessage Max** registers it with `SMAppService`, so it starts at login, restarts after a crash (and after a plain quit while Keep running is on), and appears once, as iMessage Max, under "App Background Activity" in System Settings → General → Login Items & Extensions. Nothing is copied out of the bundle. The companion reads the label, port and log path from the bundled plist, so a test variant with its own label and port manages only its own helper.
 
@@ -63,7 +61,7 @@ An install from before 2.0 (the `local.imessage-max` agent, its plist in `~/Libr
 
 macOS charges the helper's Full Disk Access, Contacts and Automation to the app. The Full Disk Access step asks you to turn on iMessage Max, shows the app in Finder, and offers a restart, because the grant applies only to a newly launched helper. Contacts is asked by the companion itself: a helper inside an app that asks for Contacts is denied with no prompt. The companion then restarts the helper, which reads Contacts access only at launch. Automation requests run in the helper, through a loopback setup endpoint that accepts only native requests. macOS cannot check Automation for a closed app, so the helper starts Messages hidden first: no Messages window appears and focus does not move. You never have to open Messages, for setup or for sending. While Messages is closed, the Automation row shows the last answer macOS gave. If a grant already exists, setup finishes without another permission prompt. Afterward, the app checks the running service again. It never treats a prompt or a command's exit as proof of a grant. The explicit CLI modes are still available for manual setup.
 
-The setup endpoint is not one of the fourteen MCP tools. It rejects browser origins, requires an explicit native request header, accepts only Contacts or Automation requests, and is not available on externally bound listeners. Startup and ordinary tool calls never invoke it. It sends no message. If the companion quits while macOS is asking for consent, the companion stops waiting. The helper and the macOS dialog stay open until you answer.
+The setup endpoint is not an MCP tool. It rejects browser origins, requires an explicit native request header, accepts only Contacts or Automation requests, and is not available on externally bound listeners. Startup and ordinary tool calls never invoke it. It sends no message. If the companion quits while macOS is asking for consent, the companion stops waiting. The helper and the macOS dialog stay open until you answer.
 
 ## Implementation
 

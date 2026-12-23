@@ -1,9 +1,6 @@
 import Foundation
 
-/// Just enough of TOML to find one table in a config file and edit its keys,
-/// leaving every other byte as it was. It reads table headers and the extent
-/// of each key's value, multi-line arrays and strings included. It never
-/// rewrites a value it was not asked to change.
+/// Edits one table's keys and leaves every other byte of the file as it was.
 public struct TOMLTable: Sendable {
   public let path: [String]
 
@@ -23,9 +20,8 @@ public struct TOMLTable: Sendable {
     Document(text).tables.contains { $0.path == path && !$0.isArray }
   }
 
-  /// Sets `values` in this table, in order, and deletes `removing` keys and
-  /// the `dropping` subtables. Keys already present keep their place. A
-  /// missing table is appended at the end.
+  /// `removing` names keys to delete, and `dropping` names subtables to
+  /// delete.
   public func upsert(
     _ text: String?, values: [(key: String, value: String)], removing: Set<String> = [],
     dropping subtables: Set<String> = []
@@ -61,8 +57,6 @@ public struct TOMLTable: Sendable {
       }
     }
     for value in values where !placed.contains(value.key) {
-      // A key that was only present as dotted subkeys takes the place of
-      // the first of them.
       if let entry = table.entries.first(where: { $0.key.first == value.key }) {
         replace[entry.lines.lowerBound] = "\(Self.key(value.key)) = \(value.value)"
         placed.insert(value.key)
@@ -88,7 +82,6 @@ public struct TOMLTable: Sendable {
       }
     }
     if anchor >= lines.count {
-      // The table's last key is the file's last line, with no final newline.
       output += missing.map { "\(Self.key($0.key)) = \($0.value)" }
       if !missing.isEmpty { output.append("") }
     }
@@ -149,12 +142,10 @@ public struct TOMLTable: Sendable {
 
 public struct TOMLLayoutError: Error, Sendable {}
 
-/// A TOML file as lines, with each table's header and each key's lines.
 private struct Document {
   struct Entry {
     var key: [String]
     var lines: Range<Int>
-    /// Where the value starts on its first line.
     var valueStart: String.Index
   }
 
@@ -276,8 +267,6 @@ private struct Document {
   }
 }
 
-/// Tracks strings and brackets across lines, so a value that spans lines is
-/// read as one value and a `#` inside a string is not a comment.
 private struct Scanner {
   private enum Mode { case code, basic, literal, multiBasic, multiLiteral }
   private var mode = Mode.code

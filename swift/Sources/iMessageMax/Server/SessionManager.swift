@@ -258,8 +258,6 @@ actor SessionManager {
         }
     }
 
-    /// The session that has gone longest without a request. Ties go to the
-    /// lower id so the choice is stable.
     private func leastRecentlyActive() -> MCPSessionState? {
         sessions.values.filter { $0.users == 0 }.min { ($0.lastActivity, $0.id) < ($1.lastActivity, $1.id) }
     }

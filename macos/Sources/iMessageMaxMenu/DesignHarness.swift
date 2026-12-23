@@ -8,13 +8,10 @@ struct DesignOptions {
   var appearance: NSAppearance.Name?
   var artworkSheet: URL?
   var fixture: String?
-  /// `--design-window`: the Settings window, without taking focus.
   var window = false
-  /// `--design-menu`: the status menu drawn in a window.
   var menu = false
   var page: SettingsPage?
   var act: String?
-  /// `--client-root <folder>`: client configs are read and written there.
   var clientRoot: URL?
   var motion = MotionSettings()
 
@@ -39,7 +36,6 @@ struct DesignOptions {
   }
 
   var isActive: Bool { fixture != nil || capture }
-  /// Shows windows for a screenshot, and leaves the user's focus alone.
   var capture: Bool { window || menu }
 
   @MainActor func prepare(_ model: AppModel) {
@@ -49,9 +45,8 @@ struct DesignOptions {
     }
   }
 
-  /// Shows the Settings window, the menu drawing, or both, and prints each
-  /// window number on its own line, the Settings window first. Returns the
-  /// menu drawing's window, which the caller keeps alive.
+  /// Prints each window number on its own line, the Settings window first.
+  /// The caller keeps the returned menu window alive.
   @MainActor func show(settings: SettingsWindowController, model: AppModel) -> NSWindow? {
     var drawing: NSWindow?
     if window {
@@ -92,8 +87,6 @@ struct DesignOptions {
 }
 
 extension AppModel {
-  /// A fixture drives the real controller through a fake system, so the
-  /// design states are the states the controller derives.
   static func designFixture(_ name: String, milestones: Milestones, clientRoot: URL?) -> AppModel {
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("imessage-max-design")
     let app = name == "misplaced" ? "/Users/Shared/Downloads" : "/Applications"

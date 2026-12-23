@@ -34,7 +34,7 @@ final class ResponseContractTests: XCTestCase {
         let resolver = makeOverviewResolver()
         let tool = ListAttachments(db: fixture.database(), resolver: resolver)
 
-        let result = try await tool.execute(type: "image", limit: 5)
+        let result = try await tool.execute(type: .image, limit: 5)
         let response = result
 
         guard let first = response.messages.first else {

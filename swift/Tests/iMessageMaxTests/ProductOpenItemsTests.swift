@@ -45,40 +45,11 @@ final class ProductOpenItemsTests: XCTestCase {
         XCTAssertEqual(chats.first?["group"] as? Bool, true)
     }
 
-    func testFindChatContainsRecentMatchesAttributedBody() async throws {
-        let fixture = try makeFindChatAttributedFixture()
-        let blob = typedstreamBlob(payload: Array("secret volcano hike".utf8))
-        try fixture.execute("DELETE FROM message WHERE ROWID = 10;")
-        try fixture.execute("DELETE FROM chat_message_join WHERE message_id = 10;")
-        try fixture.insertMessage(
-            rowId: 10,
-            guid: "attr-only",
-            text: nil,
-            date: 1_000_000_000_000,
-            isFromMe: false,
-            handleId: 1,
-            attributedBody: blob
-        )
-        try fixture.joinChatMessage(chatId: 1, messageId: 10)
-
-        let contents = try await FindChatTool.execute(
-            arguments: [
-                "contains_recent": .string("volcano"),
-                "limit": .int(5),
-            ],
-            database: fixture.database(),
-            resolver: makeSeededResolver()
-        )
-        let payload = try decodeJSONDictionary(from: contents)
-        let chats = try decodeJSONArray(try XCTUnwrap(payload["chats"]))
-        XCTAssertEqual(chats.first?["id"] as? String, "chat1")
-    }
-
     func testListChatsMostActiveOrdersByMessageCount() async throws {
         let fixture = try makeMostActiveFixture()
         let result = try await ListChatsTool.execute(
             limit: 10,
-            sort: "most_active",
+            sort: .mostActive,
             db: fixture.database(),
             resolver: makeSeededResolver()
         )
@@ -137,23 +108,6 @@ final class ProductOpenItemsTests: XCTestCase {
         try fixture.joinChatHandle(chatId: 2, handleId: 1)
         try fixture.joinChatHandle(chatId: 2, handleId: 2)
 
-        return fixture
-    }
-
-    private func makeFindChatAttributedFixture() throws -> ToolTestDatabase {
-        let fixture = try ToolTestDatabase(name: "find-chat-attr")
-        try fixture.insertHandle(rowId: 1, handle: "+15555550123")
-        try fixture.insertChat(rowId: 1, guid: "attr-chat", displayName: "Hike")
-        try fixture.joinChatHandle(chatId: 1, handleId: 1)
-        try fixture.insertMessage(
-            rowId: 10,
-            guid: "placeholder",
-            text: "placeholder",
-            date: 1_000_000_000_000,
-            isFromMe: false,
-            handleId: 1
-        )
-        try fixture.joinChatMessage(chatId: 1, messageId: 10)
         return fixture
     }
 

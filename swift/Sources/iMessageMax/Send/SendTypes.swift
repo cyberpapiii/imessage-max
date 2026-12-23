@@ -1,4 +1,5 @@
 import Foundation
+import IMessageMaxContract
 
 enum SendPayload: Sendable, Equatable {
     case text(String)
@@ -50,19 +51,19 @@ enum SendPayload: Sendable, Equatable {
 }
 
 enum SendTarget: Sendable, Equatable {
-    case participant(handle: String, chatId: Int64?)
+    case participant(handle: String)
     case chat(guid: String, chatId: Int64)
 
     var chatId: Int64? {
         switch self {
-        case .participant(_, let chatId): return chatId
+        case .participant: return nil
         case .chat(_, let chatId): return chatId
         }
     }
 
     var scriptArgument: String {
         switch self {
-        case .participant(let handle, _): return handle
+        case .participant(let handle): return handle
         case .chat(let guid, _): return guid
         }
     }
@@ -76,14 +77,14 @@ enum SendTarget: Sendable, Equatable {
 
     var missingTargetError: SendError {
         switch self {
-        case .participant(let handle, _): return .recipientNotFound(handle)
+        case .participant(let handle): return .recipientNotFound(handle)
         case .chat(let guid, _): return .chatNotFound(guid)
         }
     }
 
     var validationError: SendError? {
         switch self {
-        case .participant(let handle, _):
+        case .participant(let handle):
             if Osascript.containsNUL(handle) { return .invalidParams(Osascript.nulRejection) }
             return handle.count > 100 ? .invalidParams("Recipient too long") : nil
         case .chat(let guid, _):
@@ -94,10 +95,8 @@ enum SendTarget: Sendable, Equatable {
 }
 
 enum SendError: LocalizedError {
-    case automationPermissionRequired
+    case automationPermissionRequired(PermissionStatus)
     case messagesAppUnavailable
-    /// Messages has no account the send could go through: no iMessage
-    /// account is turned on, and no SMS account fits.
     case noSendingAccount
     case recipientNotFound(String)
     case chatNotFound(String)
@@ -111,16 +110,16 @@ enum SendError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .automationPermissionRequired:
+        case .automationPermissionRequired(let status):
             return "iMessage Max needs Automation permission for Messages.app. "
-                + DiagnoseTool.automationFix(holder: .current)
+                + (SetupFix.automation(status, holder: .current) ?? "Run diagnose for the fix.")
         case .messagesAppUnavailable:
             // No "try again": after the send began, this error does not say
             // whether the message went out. retry_safe does.
             return "Messages.app is not responding."
         case .noSendingAccount:
             return "Nothing was sent: no iMessage account is turned on in Messages on this Mac. "
-                + DiagnoseTool.iMessageSignInFix
+                + SetupFix.iMessageSignIn
         case .recipientNotFound(let recipient):
             return "Could not find recipient '\(recipient)' in Messages.app."
         case .chatNotFound(let guid):

@@ -23,7 +23,7 @@ final class ListChatsToolTests: XCTestCase {
         func run(cursor: String?) async throws -> ListChatsResponse {
             let result = try await ListChatsTool.execute(
                 limit: 1,
-                sort: "recent",
+                sort: .recent,
                 cursor: cursor,
                 db: fixture.database(),
                 resolver: ContactResolver(seedCache: [:])
@@ -40,27 +40,6 @@ final class ListChatsToolTests: XCTestCase {
         XCTAssertNil(second.totalChats)
         XCTAssertNil(second.totalGroups)
         XCTAssertNil(second.totalDms)
-    }
-
-    func testChatsWithNoMessagesPageWithACursor() async throws {
-        let fixture = try ToolTestDatabase(name: "list-chats-null-tail")
-        try fixture.insertHandle(rowId: 1, handle: "+15550000001")
-        for chatId in 1...3 {
-            try fixture.insertChat(rowId: chatId, guid: "null-tail-\(chatId)", displayName: "Chat \(chatId)")
-            try fixture.joinChatHandle(chatId: chatId, handleId: 1)
-        }
-
-        let result = try await ListChatsTool.execute(
-            limit: 1,
-            sort: "recent",
-            db: fixture.database(),
-            resolver: ContactResolver(seedCache: [:])
-        )
-        let page = result
-        XCTAssertEqual(page.chats.count, 1)
-        XCTAssertEqual(page.more, page.cursor != nil,
-                       "more=\(page.more) cursor=\(String(describing: page.cursor))")
-        XCTAssertTrue(page.more)
     }
 
     func testLastMessagePreviewDescribesGroupEvents() async throws {
@@ -102,7 +81,7 @@ final class ListChatsToolTests: XCTestCase {
 
         let result = try await ListChatsTool.execute(
             limit: 5,
-            sort: "recent",
+            sort: .recent,
             cursor: nil,
             db: fixture.database(),
             resolver: ContactResolver(seedCache: [:])
@@ -125,7 +104,7 @@ final class ListChatsToolTests: XCTestCase {
 
         let hidden = try await ListChatsTool.execute(
             limit: 10,
-            sort: "recent",
+            sort: .recent,
             db: fixture.database(),
             resolver: ContactResolver(seedCache: [:])
         )
@@ -135,7 +114,7 @@ final class ListChatsToolTests: XCTestCase {
 
         let shown = try await ListChatsTool.execute(
             limit: 10,
-            sort: "recent",
+            sort: .recent,
             includeFiltered: true,
             db: fixture.database(),
             resolver: ContactResolver(seedCache: [:])
@@ -187,6 +166,30 @@ final class ListChatsToolTests: XCTestCase {
                 if cursor == nil { break }
             }
             XCTAssertEqual(seen, ["chat2", "chat1", "chat5", "chat4", "chat3"], sort)
+        }
+    }
+
+    func testFilteredHiddenCountsOnlyChatsThePageWouldList() async throws {
+        let fixture = try ToolTestDatabase(name: "hidden-by-kind")
+        for handle in 1...3 { try fixture.insertHandle(rowId: handle, handle: "+1555000000\(handle)") }
+        let chats: [(id: Int, handles: [Int])] = [(1, [1]), (2, [2]), (3, [1, 2]), (4, [1, 2, 3])]
+        for chat in chats {
+            try fixture.insertChat(rowId: chat.id, guid: "k\(chat.id)", isFiltered: 1)
+            for handle in chat.handles { try fixture.joinChatHandle(chatId: chat.id, handleId: handle) }
+            try fixture.insertMessage(rowId: chat.id, guid: "m\(chat.id)", text: "hi", date: fixtureDay(chat.id), isFromMe: false, handleId: 1)
+            try fixture.joinChatMessage(chatId: chat.id, messageId: chat.id)
+        }
+        let cases: [([String: Value], Int)] = [
+            ([:], 4), (["is_group": true], 2), (["is_group": false], 2), (["min_participants": 3], 1),
+            (["max_participants": 2], 3), (["is_group": true, "max_participants": 2], 1),
+            (["is_group": true, "since": "2020-01-10T00:00:00Z"], 1),
+        ]
+        for (arguments, expected) in cases {
+            let page = try await callTool("list_chats", arguments, database: fixture.database())
+            XCTAssertEqual(page["filtered_hidden"] as? Int, expected, "\(arguments)")
+            let shown = try await callTool(
+                "list_chats", arguments.merging(["include_filtered": true]) { $1 }, database: fixture.database())
+            XCTAssertEqual(try decodeJSONArray(shown["chats"]).count, expected, "\(arguments)")
         }
     }
 }

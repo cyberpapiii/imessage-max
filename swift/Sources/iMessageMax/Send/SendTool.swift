@@ -3,8 +3,6 @@ import IMessageMaxContract
 import MCP
 
 struct SendTool: Sendable {
-    private let db: Database
-    private let resolver: ContactResolver
     private let reservations: SendReservations?
     private let runner: any ScriptRunning
     private let verifier: SendVerifier
@@ -19,8 +17,6 @@ struct SendTool: Sendable {
         reservations: SendReservations? = nil,
         accountStatus: @escaping IMessageAccountProbe = { nil }
     ) {
-        self.db = db
-        self.resolver = resolver
         self.reservations = reservations
         self.runner = runner
         self.verifier = verifier ?? SendVerifier(db: db)
@@ -72,7 +68,10 @@ struct SendTool: Sendable {
                     ["anyOf": [["required": ["text"]], ["required": ["file_paths"]]]]
                 ]
             ),
-            outputSchema: OutputSchema.send,
+            outputSchema: OutputSchema.object(
+                ["status": "string", "disposition": "string", "retry_safe": "boolean"],
+                choices: ["status": SendStatus.allCases.map(\.rawValue),
+                          "disposition": DeliveryDisposition.allCases.map(\.rawValue)]),
             annotations: Tool.Annotations(
                 title: "Send Message",
                 readOnlyHint: false,
@@ -136,17 +135,15 @@ struct SendTool: Sendable {
 
     /// A send that Messages took but chat.db does not confirm, or shows as
     /// failed, most often means iMessage is signed out, which nobody sees
-    /// while Messages runs hidden. Such a result names the account state
-    /// when it is anything but signed in. Only these results ask, so a
-    /// confirmed send never waits on the check.
+    /// while Messages runs hidden.
     func explainingAccount(_ response: SendResponse) async -> SendResponse {
         guard [.uncertain, .failedDelivery].contains(response.status),
               let status = await accountStatus(),
-              [.signedOut, .disabled, .noAccount, .connecting].contains(status)
+              status.blocksSending || status == .connecting
         else { return response }
         return response.adding(
             note: "Messages reports its iMessage account as \(status.rawValue), which may be why. "
-                + (DiagnoseTool.accountCapability(status).fix ?? "Run diagnose again in a minute."))
+                + (status.capability.fix ?? "Run diagnose again in a minute."))
     }
 
     private func send(
@@ -254,8 +251,6 @@ struct SendTool: Sendable {
             return .sent(deliveredTo: resolved.deliveredTo, chat: resolved.chat)
         }
 
-        // A pending file does not skip this: the text's result is reported
-        // beside the file's, so the caller knows whether to resend the text.
         let verification: VerificationResult
         do {
             verification = try await verifier.verify(
@@ -285,7 +280,7 @@ struct SendTool: Sendable {
         }
 
         switch verification {
-        case .confirmed(let guid, _):
+        case .confirmed(let guid):
             if let pendingNote {
                 return .pending(
                     pendingNote, deliveredTo: resolved.deliveredTo, chat: resolved.chat,
@@ -307,7 +302,7 @@ struct SendTool: Sendable {
                 deliveredTo: resolved.deliveredTo, chat: resolved.chat,
                 transportError: textTransportError
             )
-        case .mismatch(let actualChatId, _):
+        case .mismatch(let actualChatId):
             return .mismatch(
                 intendedChat: resolved.chat,
                 actualChatId: actualChatId,

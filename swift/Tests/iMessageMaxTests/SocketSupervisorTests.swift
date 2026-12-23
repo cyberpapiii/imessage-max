@@ -22,7 +22,7 @@ final class SocketSupervisorTests: XCTestCase {
     override func tearDown() async throws {
         clients.forEach { close($0) }
         for supervisor in supervisors {
-            await supervisor.stop()
+            await supervisor.drain(within: .zero)
         }
         try? FileManager.default.removeItem(atPath: folder)
     }
@@ -47,18 +47,15 @@ final class SocketSupervisorTests: XCTestCase {
     /// Waits until the path accepts a connection, not only until the file
     /// exists: bind creates the file before listen starts, and a connect in
     /// between is refused (ECONNREFUSED), which made this test flaky.
-    private func waitForSocketFile(within seconds: Double = 5) async -> Bool {
-        let deadline = ContinuousClock.now + .milliseconds(Int(seconds * 1000))
-        var info = stat()
-        while ContinuousClock.now < deadline {
-            if lstat(socket.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK,
-               let fd = try? connectClient(socket) {
-                close(fd)
-                return true
-            }
-            await AsyncTimeout.sleep(.milliseconds(20))
+    private func waitForSocketFile() async -> Bool {
+        let socket = self.socket!
+        return await eventually {
+            var info = stat()
+            guard lstat(socket.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK,
+                  let fd = try? connectClient(socket) else { return false }
+            close(fd)
+            return true
         }
-        return false
     }
 
     func testTheTimerRecreatesADeletedSocketFile() async throws {
@@ -95,12 +92,9 @@ final class SocketSupervisorTests: XCTestCase {
         let supervisor = await supervise()
         XCTAssertFalse(supervisor.isListening, "a live helper's socket must not be taken")
 
-        await other.stop()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !supervisor.isListening, ContinuousClock.now < deadline {
-            await AsyncTimeout.sleep(.milliseconds(20))
-        }
-        XCTAssertTrue(supervisor.isListening)
+        other.stop()
+        let tookOver = await eventually { supervisor.isListening }
+        XCTAssertTrue(tookOver)
         try assertEchoes(try client(), #"{"took":"over"}"#)
     }
 
@@ -117,12 +111,12 @@ final class SocketSupervisorTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: socket.path, encoding: .utf8), "keep me")
     }
 
-    func testStopRemovesTheSocketAndEndsChecking() async throws {
+    func testDrainRemovesTheSocketAndEndsChecking() async throws {
         let supervisor = await supervise(interval: .milliseconds(20))
-        await supervisor.stop()
+        await supervisor.drain(within: .zero)
         var info = stat()
-        XCTAssertEqual(lstat(socket.path, &info), -1, "stop leaves no socket file")
+        XCTAssertEqual(lstat(socket.path, &info), -1, "drain leaves no socket file")
         await AsyncTimeout.sleep(.milliseconds(100))
-        XCTAssertEqual(lstat(socket.path, &info), -1, "a check after stop listened again")
+        XCTAssertEqual(lstat(socket.path, &info), -1, "a check after the drain listened again")
     }
 }

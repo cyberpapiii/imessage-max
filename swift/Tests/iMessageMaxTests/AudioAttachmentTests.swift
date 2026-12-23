@@ -51,9 +51,6 @@ final class AudioAttachmentTests: XCTestCase {
         XCTAssertTrue(reply.images.isEmpty)
     }
 
-    /// Typedstream writes a string of 128 bytes or more with a 0x81 length,
-    /// and one of 32 KB or more with 0x82.
-    @available(*, deprecated)
     func testATranscriptionThatNeverFinishesIsStoppedAtTheLimit() async {
         let started = ContinuousClock.now
         let workCancelled = expectation(description: "the stuck work is cancelled")
@@ -74,6 +71,9 @@ final class AudioAttachmentTests: XCTestCase {
         XCTAssertEqual(text, "hello")
     }
 
+    /// Typedstream writes a string of 128 bytes or more with a 0x81 length,
+    /// and one of 32 KB or more with 0x82.
+    @available(*, deprecated)
     func testStoredTranscriptsOfEveryLengthWidth() {
         for count in [1, 127, 128, 32_767, 32_768] {
             let text = String(repeating: "a", count: count - 1) + "!"

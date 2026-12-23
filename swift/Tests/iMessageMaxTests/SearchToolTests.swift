@@ -116,7 +116,7 @@ final class SearchToolTests: XCTestCase {
         let response = try await decodeJSONDictionary(from:
             SearchTool.execute(
                 inChat: "chat20",
-                has: "link",
+                has: .link,
                 limit: 10,
                 db: fixture.database(),
                 resolver: resolver
@@ -131,42 +131,6 @@ final class SearchToolTests: XCTestCase {
         XCTAssertEqual(firstResult["id"] as? String, "msg_201")
     }
 
-    func testHasLinkDoesNotMatchLiteralPercentOrUnderscore() async throws {
-        let fixture = try ToolTestDatabase(name: "search-link-escape")
-        try fixture.insertHandle(rowId: 1, handle: "+15550000001")
-        try fixture.insertChat(rowId: 1, guid: "chat-link-guid", displayName: "Links")
-        try fixture.joinChatHandle(chatId: 1, handleId: 1)
-        try fixture.insertMessage(
-            rowId: 1,
-            guid: "g-percent",
-            text: "sale 50%_off today",
-            date: 1_000,
-            isFromMe: false,
-            handleId: 1
-        )
-        try fixture.joinChatMessage(chatId: 1, messageId: 1)
-        try fixture.insertMessage(
-            rowId: 2,
-            guid: "g-http",
-            text: "see http://example.com",
-            date: 2_000,
-            isFromMe: false,
-            handleId: 1
-        )
-        try fixture.joinChatMessage(chatId: 1, messageId: 2)
-
-        let response = try await decodeJSONDictionary(from:
-            SearchTool.execute(
-                has: "link",
-                limit: 10,
-                db: fixture.database(),
-                resolver: makeSeededResolver()
-            )
-        )
-        let results = try decodeJSONArray(try XCTUnwrap(response["results"]))
-        XCTAssertEqual(results.compactMap { $0["id"] as? String }, ["msg_2"])
-    }
-
     func testHasLinkNeedsAURLNotTheWordHttp() async throws {
         let fixture = try ToolTestDatabase(name: "search-link-word")
         try fixture.insertHandle(rowId: 1, handle: "+15550000001")
@@ -176,12 +140,19 @@ final class SearchToolTests: XCTestCase {
         try fixture.joinChatMessage(chatId: 1, messageId: 1)
         try fixture.insertMessage(rowId: 2, guid: "g2", text: "https://example.com", date: 2_000, isFromMe: false, handleId: 1)
         try fixture.joinChatMessage(chatId: 1, messageId: 2)
+        // Messages often keeps the text only in attributedBody.
+        for (row, body) in [(3, "see https://example.com ok"), (4, "the https spec"), (5, "sale 50%_off today")] {
+            try fixture.insertMessage(
+                rowId: row, guid: "g\(row)", text: nil, date: Int64(row) * 1_000, isFromMe: false, handleId: 1,
+                attributedBody: typedstreamBlob(payload: Array(body.utf8)))
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+        }
 
         let response = try await decodeJSONDictionary(from:
-            SearchTool.execute(has: "link", db: fixture.database(), resolver: makeSeededResolver())
+            SearchTool.execute(has: .link, db: fixture.database(), resolver: makeSeededResolver())
         )
         let results = try decodeJSONArray(try XCTUnwrap(response["results"]))
-        XCTAssertEqual(results.compactMap { $0["id"] as? String }, ["msg_2"])
+        XCTAssertEqual(results.compactMap { $0["id"] as? String }, ["msg_3", "msg_2"])
     }
 
     func testFromPersonGroupedResponseUsesStablePeopleKeysAndGeneratedChatNames() async throws {
@@ -192,7 +163,7 @@ final class SearchToolTests: XCTestCase {
             SearchTool.execute(
                 fromPerson: "Bob",
                 limit: 10,
-                format: "grouped_by_chat",
+                format: .groupedByChat,
                 db: fixture.database(),
                 resolver: resolver
             )
@@ -227,7 +198,7 @@ final class SearchToolTests: XCTestCase {
             SearchTool.execute(
                 query: "hello",
                 limit: 10,
-                format: "grouped_by_chat",
+                format: .groupedByChat,
                 db: fixture.database(),
                 resolver: makeSeededResolver()
             )
@@ -254,45 +225,6 @@ final class SearchToolTests: XCTestCase {
         XCTAssertEqual(results.count, 1)
         let firstResult = try XCTUnwrap(results.first)
         XCTAssertEqual(firstResult["id"] as? String, "msg_300")
-    }
-
-    func testCursorPaginatesSearchResults() async throws {
-        let fixture = try makeSearchFixture()
-        let resolver = makeSeededResolver()
-
-        let pageOne = try await decodeJSONDictionary(from:
-            SearchTool.execute(
-                fromPerson: "Bob",
-                limit: 1,
-                db: fixture.database(),
-                resolver: resolver
-            )
-        )
-
-        let pageOneResults = try decodeJSONArray(try XCTUnwrap(pageOne["results"]))
-        XCTAssertEqual(pageOneResults.count, 1)
-        let cursor = try XCTUnwrap(pageOne["cursor"] as? String)
-        guard let firstPageResult = pageOneResults.first else {
-            return XCTFail("Expected first page result")
-        }
-        XCTAssertEqual(firstPageResult["id"] as? String, "msg_250")
-
-        let pageTwo = try await decodeJSONDictionary(from:
-            SearchTool.execute(
-                fromPerson: "Bob",
-                cursor: cursor,
-                limit: 1,
-                db: fixture.database(),
-                resolver: resolver
-            )
-        )
-
-        let pageTwoResults = try decodeJSONArray(try XCTUnwrap(pageTwo["results"]))
-        XCTAssertEqual(pageTwoResults.count, 1)
-        guard let firstResult = pageTwoResults.first else {
-            return XCTFail("Expected second page result")
-        }
-        XCTAssertEqual(firstResult["id"] as? String, "msg_200")
     }
 
     func testFlatSearchAddsExcerptForLongMessages() async throws {
@@ -488,7 +420,7 @@ final class SearchToolTests: XCTestCase {
                 let response = try await decodeJSONDictionary(from:
                     SearchTool.execute(
                         query: "batchname",
-                        format: "grouped_by_chat",
+                        format: .groupedByChat,
                         db: fixture.database(),
                         resolver: makeSeededResolver()
                     )
@@ -540,7 +472,7 @@ final class SearchToolTests: XCTestCase {
         let response = try await decodeJSONDictionary(from:
             SearchTool.execute(
                 query: "unnamedpreview",
-                format: "grouped_by_chat",
+                format: .groupedByChat,
                 db: fixture.database(),
                 resolver: makeSeededResolver()
             )
@@ -690,9 +622,7 @@ final class SearchToolTests: XCTestCase {
         for args: [String: Value] in [["query": "string", "limit": 1], ["query": "strng", "fuzzy": true, "limit": 1]] {
             let found = try await collectPages("search", args, resultsKey: "results", database: fixture.database())
             XCTAssertEqual(found.ids, ["msg_1"], "\(args)")
-            // The first call reads past the full fetch and finds it; a full
-            // page always carries a cursor, so a second call finds nothing older.
-            XCTAssertEqual(found.pages, 2)
+            XCTAssertEqual(found.pages, 1)
         }
     }
 
@@ -706,6 +636,57 @@ final class SearchToolTests: XCTestCase {
         ] {
             let page = try await callTool("search", args, database: fixture.database())
             XCTAssertEqual(page["filtered_hidden"] as? Int, 1, "\(args)")
+        }
+    }
+
+    func testAnUnsentMessageDoesNotCountItsHiddenChat() async throws {
+        let fixture = try hiddenMatchesFixture()
+        try fixture.execute("UPDATE message SET date_retracted = 5 WHERE text LIKE 'volcano%'")
+        let page = try await callTool("search", ["query": "volcano"], database: fixture.database())
+        XCTAssertEqual(try itemIds(page, "results"), [])
+        XCTAssertEqual(page["filtered_hidden"] as? Int, 0)
+    }
+
+    func testAPageThatHoldsEveryMatchSaysSo() async throws {
+        let fixture = try directChatFixture(name: "search-exact-page")
+        for row in 1...3 {
+            try fixture.insertMessage(rowId: row, guid: "g\(row)", text: "hello \(row)", date: fixtureDay(row), isFromMe: false, handleId: 1)
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+        }
+        for tool in [("search", ["query": "hello"]), ("search", ["has": "links"]), ("get_messages", ["chat_id": "chat1"]),
+                     ("get_messages", ["chat_id": "chat1", "contains": "hello"])] as [(String, [String: Value])] {
+            if tool.1["has"] != nil { try fixture.execute("UPDATE message SET text = 'https://a.example/' || ROWID") }
+            let key = tool.0 == "search" ? "results" : "messages"
+            for (limit, more) in [(2, true), (3, false)] {
+                let page = try await callTool(
+                    tool.0, tool.1.merging(["limit": .int(limit)]) { $1 }, database: fixture.database())
+                XCTAssertEqual(try itemIds(page, key).count, limit, "\(tool)")
+                XCTAssertEqual(page["more"] as? Bool, more, "\(tool) limit \(limit)")
+                XCTAssertEqual(page["cursor"] is String, more, "\(tool) limit \(limit)")
+            }
+            try fixture.execute("UPDATE message SET text = 'hello ' || ROWID")
+        }
+    }
+
+    func testPagesNewestFirstReachMessagesWithNoDate() async throws {
+        let fixture = try directChatFixture(name: "search-undated")
+        for row in 1...5 {
+            try fixture.insertMessage(rowId: row, guid: "g\(row)", text: "hello \(row)", date: fixtureDay(row), isFromMe: false, handleId: 1)
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+            try fixture.insertAttachment(rowId: row, filename: "/tmp/a\(row)", mimeType: "image/jpeg", uti: "public.jpeg", totalBytes: 1)
+            try fixture.joinMessageAttachment(messageId: row, attachmentId: row)
+        }
+        try fixture.execute("UPDATE message SET date = NULL WHERE ROWID IN (2, 4)")
+        let expected = ["msg_5", "msg_3", "msg_1", "msg_4", "msg_2"]
+        for limit in 1...5 {
+            for (tool, key, arguments) in [
+                ("search", "results", ["query": "hello"]), ("get_messages", "messages", ["chat_id": "chat1"]),
+                ("list_attachments", "messages", [:]),
+            ] as [(String, String, [String: Value])] {
+                let found = try await collectPages(
+                    tool, arguments.merging(["limit": .int(limit)]) { $1 }, resultsKey: key, database: fixture.database())
+                XCTAssertEqual(found.ids, expected, "\(tool) limit \(limit)")
+            }
         }
     }
 
@@ -760,13 +741,13 @@ final class SearchToolTests: XCTestCase {
 
     func testExcerptSurvivesTextWhoseLowercaseIsLonger() {
         let text = String(repeating: "İ", count: 300) + " needle " + String(repeating: "x", count: 300)
-        let excerpt = SearchTool.makeExcerpt(text: text, query: "needle")
+        let excerpt = SearchTool.makeExcerpt(text: text, words: SearchWords("needle", matchAll: false, fuzzy: false))
         XCTAssertTrue(excerpt.contains("needle"), excerpt)
     }
 
     func testExcerptCentresOnTheMatchPastEmoji() {
         let text = String(repeating: "👍", count: 200) + " needle " + String(repeating: "👍", count: 200)
-        let excerpt = SearchTool.makeExcerpt(text: text, query: "NEEDLE")
+        let excerpt = SearchTool.makeExcerpt(text: text, words: SearchWords("NEEDLE", matchAll: false, fuzzy: false))
         XCTAssertTrue(excerpt.contains("needle"), excerpt)
         XCTAssertTrue(excerpt.hasPrefix("..."))
         XCTAssertTrue(excerpt.hasSuffix("..."))
@@ -781,13 +762,31 @@ final class SearchToolTests: XCTestCase {
                     "search", ["query": "hello", "limit": .int(limit), "sort": .string(sort)],
                     resultsKey: "results", database: fixture.database()
                 )
-                XCTAssertEqual(Set(seen.ids), ["msg_1", "msg_2", "msg_3"], "limit \(limit) \(sort)")
-                XCTAssertEqual(seen.ids.count, 3, "limit \(limit) \(sort)")
+                let oldestFirst = ["msg_1", "msg_2", "msg_3"]
+                XCTAssertEqual(
+                    seen.ids, sort == "oldest_first" ? oldestFirst : oldestFirst.reversed(), "limit \(limit) \(sort)")
             }
         }
         let inSecond = try await callTool("search", ["query": "hello", "in_chat": "chat2"], database: fixture.database())
         XCTAssertEqual(try itemIds(inSecond, "results"), ["msg_2"])
         XCTAssertEqual(try itemChatIds(inSecond, "results"), ["chat2"])
+    }
+
+    func testTheExcerptShowsTheWordThatMatched() async throws {
+        let fixture = try directChatFixture(name: "search-excerpt")
+        let padding = String(repeating: "lorem ipsum ", count: 40)
+        try fixture.insertMessage(
+            rowId: 1, guid: "E1", text: padding + "the pizza place " + padding,
+            date: fixtureDay(0), isFromMe: false, handleId: 1)
+        try fixture.joinChatMessage(chatId: 1, messageId: 1)
+        for arguments: [String: Value] in [
+            ["query": "pizza tonight"], ["query": "place pizza", "match_all": true],
+            ["query": " pizza "], ["query": "piza", "fuzzy": true],
+        ] {
+            let page = try await callTool("search", arguments, database: fixture.database())
+            let excerpt = try XCTUnwrap(try decodeJSONArray(page["results"]).first?["excerpt"] as? String, "\(arguments)")
+            XCTAssertTrue(excerpt.contains("pizza"), "\(arguments): \(excerpt)")
+        }
     }
 }
 

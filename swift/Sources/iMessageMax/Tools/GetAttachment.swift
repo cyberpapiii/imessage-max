@@ -1,8 +1,6 @@
 import Foundation
 import MCP
 
-/// What get_attachment returns: one JSON metadata block, then the blocks that
-/// carry the attachment itself (images, or text).
 struct AttachmentContent {
     let metadata: AttachmentMetadataSummary
     let blocks: [Tool.Content]
@@ -21,24 +19,6 @@ struct AttachmentContent {
         }
         return [.plainText(try FormatUtils.encodeJSON(metadata))] + blocks
     }
-}
-
-/// The blocks for one attachment type, plus the fields that type adds to the
-/// metadata block.
-struct TypedAttachmentContent {
-    var detail: (any Encodable & Sendable)?
-    var blocks: [Tool.Content]
-}
-
-/// A file get_attachment has found on disk and may read.
-struct AttachmentFile {
-    let rowId: Int
-    let path: String
-    let type: AttachmentType
-    let uti: String?
-    let mimeType: String?
-    let totalBytes: Int64?
-    let displayName: String
 }
 
 private struct AttachmentFailure: Encodable, Sendable {
@@ -61,7 +41,6 @@ struct AttachmentMetadataSummary: Encodable {
     let name: String
     let chat: ChatReference?
     let available: Bool
-    /// Type-specific fields, encoded at the top level beside the ones above.
     var detail: (any Encodable & Sendable)?
 
     private enum CodingKeys: String, CodingKey {
@@ -107,7 +86,7 @@ struct GetAttachment: Sendable {
                 "variant": .object([
                     "type": "string",
                     "description": "Resolution variant",
-                    "enum": ["vision", "thumb", "full"],
+                    "enum": ChoiceArgument.schema(ImageVariant.self),
                     "default": "vision",
                 ]),
                 "offset": .object([
@@ -127,6 +106,7 @@ struct GetAttachment: Sendable {
             name: "get_attachment",
             description: "Get an attachment's content by attachment ID. The first block is JSON metadata. An image comes back at the requested resolution variant: vision (1568px, best for AI analysis), thumb (400px, quick preview), or full (original size). A PDF, or a plain text, RTF, Word or OpenDocument file, comes back as its text, max_chars at a time; when the metadata has next_offset, pass it as offset to read on. A PDF with no text layer, such as a scan, comes back as images of its first \(scannedPagesShown) pages. A video comes back as up to \(VideoFrames.count) still frames spread across its length, each half the variant's size on its long side (full: 1568px), with duration_s and frame_times_s in the metadata. A voice message or other audio comes back as its transcript, with duration_s and transcript_source (messages: the transcript Messages stored; on_device: transcribed on this Mac). When there is no transcript, transcript_unavailable says why.",
             inputSchema: inputSchema,
+            gate: .attachments,
             annotations: Tool.Annotations(
                 title: "Get Attachment",
                 readOnlyHint: true,
@@ -139,7 +119,7 @@ struct GetAttachment: Sendable {
                 throw ToolFailure("validation_error", "attachment_id is required")
             }
 
-            let variant = arguments?["variant"]?.stringValue ?? "vision"
+            let variant: ImageVariant = try ChoiceArgument.read(arguments, "variant") ?? .vision
             let text = TextRequest(
                 offset: TextRequest.offsetArgument.read(arguments),
                 maxChars: TextRequest.maxCharsArgument.read(arguments)
@@ -157,14 +137,10 @@ struct GetAttachment: Sendable {
 
     func execute(
         attachmentId: String,
-        variant: String = "vision",
+        variant: ImageVariant = .vision,
         text: TextRequest = TextRequest(),
         allowedRoots: [String] = AttachmentPathPolicy.defaultRoots
     ) async throws -> AttachmentContent {
-        guard let imageVariant = ImageVariant(rawValue: variant) else {
-            let validVariants = ImageVariant.allCases.map { $0.rawValue }.sorted()
-            throw ToolFailure("validation_error", "Invalid variant '\(variant)'. Must be one of: \(validVariants.joined(separator: ", "))")
-        }
 
         guard !attachmentId.isEmpty else {
             throw ToolFailure("validation_error", "attachment_id is required")
@@ -230,17 +206,16 @@ struct GetAttachment: Sendable {
             path: expandedPath,
             type: attachmentType,
             uti: attachment.uti,
-            mimeType: attachment.mimeType,
             totalBytes: attachment.totalBytes,
             displayName: attachment.transferName ?? (expandedPath as NSString).lastPathComponent
         )
         let typed: TypedAttachmentContent
-        if file.type != .audio, let key = MediaFlights.Key(file, imageVariant, text) {
+        if file.type != .audio, let key = MediaFlights.Key(file, variant, text) {
             typed = try await media.render(key) {
-                try await content(of: file, variant: imageVariant, text: text)
+                try await content(of: file, variant: variant, text: text)
             }
         } else {
-            typed = try await content(of: file, variant: imageVariant, text: text)
+            typed = try await content(of: file, variant: variant, text: text)
         }
         let chat = try await resolveAttachmentChat(rowId: rowId)
 
@@ -273,7 +248,6 @@ struct GetAttachment: Sendable {
         }
     }
 
-    /// Scans with no text layer come back as images of their first pages.
     static let scannedPagesShown = 3
 
     private func documentContent(_ file: AttachmentFile, variant: ImageVariant, text: TextRequest) throws -> TypedAttachmentContent {

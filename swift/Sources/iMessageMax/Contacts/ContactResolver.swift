@@ -34,8 +34,6 @@ actor ContactResolver {
     private var hasLastGoodCache = false
     private var lastLoadFailed = false
     private var accessRequestSkippedHeadless = false
-    /// The reload running off the actor, if any. Requests keep using `cache`
-    /// until it finishes and swaps the new names in.
     private var reloadTask: Task<Void, Never>?
     private var reloadAgain = false
     /// Bumped whenever the names are cleared, so a reload that began before
@@ -117,12 +115,8 @@ actor ContactResolver {
         invalidated = true
     }
 
-    /// Reloads the names when they are older than `refreshInterval`, when
-    /// Contacts changed, or when access changed. Only the first load, which
-    /// has nothing to answer with yet, runs on the request path. Every later
-    /// one runs off the actor while requests use the last good names (088
-    /// #26: a reload of 1.7k contacts held every request for about 0.5 s
-    /// every 30 s). Revoked access clears the names at once.
+    /// Only the first load runs on the request path: a reload of 1.7k
+    /// contacts held every request for about 0.5 s every 30 s (088 #26).
     private func refresh() {
         checkedAt = now()
         let (authorized, _) = source.authorization()
@@ -248,7 +242,6 @@ actor ContactResolver {
         return names
     }
 
-    /// Given and family name, else the nickname, else the organization.
     static func displayName(givenName: String, familyName: String, nickname: String, organization: String) -> String? {
         let candidates = [
             [givenName, familyName]
@@ -273,13 +266,16 @@ actor ContactResolver {
         return nil
     }
 
+    static func nameWords(_ text: String) -> [String] {
+        text.lowercased().split(whereSeparator: { $0.isWhitespace || $0 == "-" }).map(String.init)
+    }
+
     func searchByName(_ query: String) -> [(handle: String, name: String)] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard q.count >= 2 else { return [] }
+        let queryWords = Self.nameWords(query)
+        guard queryWords.joined().count >= 2 else { return [] }
         refreshIfStale()
-        let queryWords = q.split(separator: " ").map(String.init)
         return cache.compactMap { handle, name in
-            let nameWords = name.lowercased().split(whereSeparator: { $0 == " " || $0 == "-" }).map(String.init)
+            let nameWords = Self.nameWords(name)
             let ok = queryWords.allSatisfy { qw in nameWords.contains { $0.hasPrefix(qw) } }
             return ok ? (handle, name) : nil
         }
@@ -291,16 +287,14 @@ actor ContactResolver {
         let handles: [String]
     }
 
-    /// The contacts whose name matches `query`, or the contact that owns the
-    /// number or email `query`, each with every number and email it has.
     /// Contacts that share a display name read as one.
     func contacts(matching query: String) -> [Contact] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let names: Set<String>
-        if PhoneUtils.normalizeToE164(trimmed, region: region) != nil || PhoneUtils.isEmail(trimmed) {
-            names = resolve(trimmed).map { [$0] } ?? []
-        } else {
-            names = Set(searchByName(trimmed).map(\.name))
+        switch PersonReference(query, region: region) {
+        case .number(let handle), .email(let handle):
+            names = resolve(handle).map { [$0] } ?? []
+        case .unreadableNumber(let text), .name(let text):
+            names = Set(searchByName(text).map(\.name))
         }
         guard !names.isEmpty else { return [] }
         var handlesByName: [String: [String]] = [:]

@@ -108,7 +108,7 @@ struct MessageRenderer {
             id: MessageIdentifier.format(message.id),
             rowid: message.id,
             from: labels.sender(message),
-            text: message.edit == .unsent ? nil : message.text,
+            text: message.text,
             ts: TimeUtils.formatISO(date),
             ago: TimeUtils.formatCompactRelative(date),
             reactions: Self.reactions(annotations.reactions[message.guid] ?? [], reactorName: labels.reactor),
@@ -166,7 +166,7 @@ struct MessageRenderer {
 
     static func links(in text: String) -> [String] {
         let pattern = #"https?://[^\s<>\"{}|\\^`\[\]]+"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
 
         let range = NSRange(text.startIndex..., in: text)
         return regex.matches(in: text, range: range).compactMap { match in

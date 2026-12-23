@@ -78,11 +78,11 @@ final class ListAttachmentsQueryTests: XCTestCase {
         _ fixture: ToolTestDatabase,
         chatId: String? = nil,
         fromPerson: String? = nil,
-        type: String? = nil,
-        since: String? = nil,
-        before: String? = nil,
+        type: AttachmentType? = nil,
+        since: Int64? = nil,
+        before: Int64? = nil,
         limit: Int = 50,
-        sort: String = "recent_first",
+        sort: AttachmentSort = .recentFirst,
         cursor: String? = nil
     ) async throws -> ListAttachmentsResponse {
         let tool = ListAttachments(db: fixture.database(), resolver: makeSeededResolver())
@@ -110,13 +110,22 @@ final class ListAttachmentsQueryTests: XCTestCase {
     }
 
     func testOldestFirstReversesTheDateOrder() async throws {
-        let response = try await run(try makeFixture(), sort: "oldest_first")
+        let response = try await run(try makeFixture(), sort: .oldestFirst)
         XCTAssertEqual(ids(response), ["msg_101", "msg_102", "msg_103", "msg_104", "msg_105", "msg_106"])
     }
 
     func testLargestFirstRanksByTheMessagesBiggestAttachment() async throws {
-        let response = try await run(try makeFixture(), sort: "largest_first")
+        let response = try await run(try makeFixture(), sort: .largestFirst)
         XCTAssertEqual(ids(response), ["msg_102", "msg_103", "msg_104", "msg_106", "msg_105", "msg_101"])
+    }
+
+    func testLargestFirstSaysWhenTheLimitCutItOff() async throws {
+        let cut = try await run(try makeFixture(), limit: 5, sort: .largestFirst)
+        XCTAssertEqual(cut.messages.count, 5)
+        XCTAssertTrue(cut.more)
+        XCTAssertNil(cut.cursor)
+        let whole = try await run(try makeFixture(), limit: 6, sort: .largestFirst)
+        XCTAssertFalse(whole.more)
     }
 
     func testChatFilterKeepsMessagesSharedIntoThatChat() async throws {
@@ -128,13 +137,13 @@ final class ListAttachmentsQueryTests: XCTestCase {
     }
 
     func testTypeFilterMatchesOnAttachmentsNotMessages() async throws {
-        let images = try await run(try makeFixture(), type: "image")
+        let images = try await run(try makeFixture(), type: .image)
         XCTAssertEqual(ids(images), ["msg_105", "msg_104", "msg_103", "msg_101"])
 
-        let pdfs = try await run(try makeFixture(), type: "pdf")
+        let pdfs = try await run(try makeFixture(), type: .pdf)
         XCTAssertEqual(ids(pdfs), ["msg_106", "msg_102"])
 
-        let videos = try await run(try makeFixture(), type: "video")
+        let videos = try await run(try makeFixture(), type: .video)
         XCTAssertEqual(ids(videos), ["msg_103"])
     }
 
@@ -151,15 +160,12 @@ final class ListAttachmentsQueryTests: XCTestCase {
 
     func testTimeBoundsAreInclusive() async throws {
         let fixture = try makeFixture()
-        let since = try XCTUnwrap(AppleTime.toDate(fixtureDay(3))).ISO8601Format()
-        let before = try XCTUnwrap(AppleTime.toDate(fixtureDay(5))).ISO8601Format()
-
-        let windowed = try await run(fixture, since: since, before: before)
+        let windowed = try await run(fixture, since: fixtureDay(3), before: fixtureDay(5))
         XCTAssertEqual(ids(windowed), ["msg_105", "msg_104", "msg_103"])
     }
 
     func testCursorPagingWalksBothDateSortsWithoutOverlap() async throws {
-        for sort in ["recent_first", "oldest_first"] {
+        for sort in [AttachmentSort.recentFirst, .oldestFirst] {
             let fixture = try makeFixture()
             var seen: [String] = []
             var cursor: String? = nil
@@ -173,7 +179,7 @@ final class ListAttachmentsQueryTests: XCTestCase {
             } while cursor != nil && pages < 10
             XCTAssertNil(cursor, "\(sort) paging did not terminate")
 
-            let expected = sort == "recent_first"
+            let expected = sort == .recentFirst
                 ? ["msg_106", "msg_105", "msg_104", "msg_103", "msg_102", "msg_101"]
                 : ["msg_101", "msg_102", "msg_103", "msg_104", "msg_105", "msg_106"]
             XCTAssertEqual(seen, expected, "\(sort) paging lost or repeated rows")
@@ -204,13 +210,12 @@ final class ListAttachmentsQueryTests: XCTestCase {
                 INSERT INTO attachment (ROWID, mime_type, uti) VALUES (\(index + 1), \(sample.mime.map { "'\($0)'" } ?? "NULL"), \(sample.uti.map { "'\($0)'" } ?? "NULL"))
                 """)
         }
-        for kind in ["image", "video", "audio", "pdf", "document"] {
+        for kind in AttachmentType.filterable {
             let predicate = try XCTUnwrap(AttachmentType.sqlPredicate(for: kind, alias: "a"))
             let matched: [Int64] = try fixture.database().query("SELECT a.ROWID FROM attachment a WHERE \(predicate) ORDER BY 1") { $0.int(0) }
-            let expected = samples.enumerated().filter { $0.element.kind == kind }.map { Int64($0.offset + 1) }
-            XCTAssertEqual(matched, expected, kind)
+            let expected = samples.enumerated().filter { $0.element.kind == kind.rawValue }.map { Int64($0.offset + 1) }
+            XCTAssertEqual(matched, expected, kind.rawValue)
         }
-        XCTAssertNil(AttachmentType.sqlPredicate(for: "any"))
-        XCTAssertNil(AttachmentType.sqlPredicate(for: "other"))
+        XCTAssertNil(AttachmentType.sqlPredicate(for: .other))
     }
 }

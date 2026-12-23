@@ -1,8 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// One line of the status menu, derived from the state alone, so the menu,
-/// its design preview and the tests read the same list.
 enum MenuEntry: Equatable {
   case header(Status)
   case attention(Attention)
@@ -40,8 +38,6 @@ extension Status {
   }
 }
 
-/// The status item's menu: a header with the face and one status word, the
-/// one thing to do next if there is one, Connections, Settings and Quit.
 @MainActor
 final class StatusMenuController: NSObject, NSMenuDelegate {
   let menu = NSMenu()
@@ -82,9 +78,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     model.newsSeen()
   }
 
-  /// Rebuilds the items whenever the entries change while the menu is
-  /// closed. An open menu grows for an added item but never shrinks back,
-  /// so the list waits for the next open; the header still updates live.
+  /// An open menu grows for an added item but never shrinks back, so the list
+  /// waits for the next open.
   private func observe() {
     let entries = withObservationTracking {
       _ = model.triedNews
@@ -143,9 +138,9 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
   }
 }
 
-/// Sizes a menu item's SwiftUI view to its content. Measured before it is
-/// in the menu's window, the view comes out taller than it draws, and an
-/// open menu keeps an item's old height until told the item changed.
+/// Measured before it is in the menu's window, the view comes out taller than
+/// it draws, and an open menu keeps an item's old height until told the item
+/// changed.
 final class MenuItemHostingView<Content: View>: NSHostingView<Content> {
   var resized: (() -> Void)?
 
@@ -167,7 +162,6 @@ final class MenuItemHostingView<Content: View>: NSHostingView<Content> {
   }
 }
 
-/// The face, the name and one status word. Clicking it opens Settings.
 struct MenuHeaderView: View {
   let model: AppModel
   let open: () -> Void
@@ -211,8 +205,8 @@ struct MenuHeaderView: View {
   }
 }
 
-/// The status menu drawn in a window, for design captures: an open NSMenu
-/// takes over the pointer, so the harness never pops the real one up.
+/// An open NSMenu takes over the pointer, so design captures draw the menu in
+/// a window instead.
 struct StatusMenuPreview: View {
   let model: AppModel
 

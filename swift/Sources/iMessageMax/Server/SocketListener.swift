@@ -5,10 +5,7 @@ import Logging
 import MCP
 import Synchronization
 
-/// Accepts stdio-bridge connections on a Unix socket and hands each one, as
-/// an MCP Transport, to `serve`. Knows nothing about MCP itself.
-///
-/// Invariants:
+/// Security rules:
 /// - The socket file is mode 0600 inside a folder only the user can write.
 /// - Every accepted fd is FD_CLOEXEC and SO_NOSIGPIPE before anything else.
 /// - A peer whose uid fails `peerPolicy` is closed before `serve` sees it.
@@ -20,24 +17,19 @@ final class SocketListener: Sendable {
 
     static let sameUser: PeerPolicy = { $0 == geteuid() }
 
-    /// Bounds one turn of the accept handler, so a connect storm cannot hold
-    /// the queue that stop() needs.
     private static let acceptsPerTurn = 32
     /// Live connections past this are accepted and closed at once, so a
     /// client that opens bridges in a loop cannot exhaust descriptors.
     static let maxConnections = 64
-    /// How long accepting pauses after accept fails for a reason other than
-    /// the queue being empty.
     private static let acceptBackoff: DispatchTimeInterval = .milliseconds(250)
-    /// How long a live helper may take to accept the reclaim probe.
     private static let probeTimeout: Duration = .milliseconds(500)
-    /// How long start waits for another helper to finish its own setup.
     private static let setupLockTimeout: Duration = .seconds(2)
 
     private struct State {
         var connections: [UInt64: SocketTransport] = [:]
         var nextID: UInt64 = 0
         var stopped = false
+        var drained: AsyncTimeout.ResumeGate?
         var acceptSource: (any DispatchSourceRead)?
         var backoff: (any DispatchSourceTimer)?
         var rejections = LogThrottle(interval: .seconds(10))
@@ -61,10 +53,6 @@ final class SocketListener: Sendable {
         self.serve = serve
     }
 
-    /// Prepares the folder, reclaims a stale socket, binds 0600, listens,
-    /// and starts accepting. Leaves no socket file behind when a step after
-    /// bind fails.
-    ///
     /// Setup can block for up to `setupLockTimeout` plus `probeTimeout`, so
     /// it runs on its own thread and no cooperative thread waits on it.
     static func start(
@@ -144,31 +132,46 @@ final class SocketListener: Sendable {
         return listener
     }
 
-    /// Stops accepting, unlinks the socket if it is still ours, and aborts
-    /// every live connection so their sessions end and their bridges see
-    /// EOF. Safe to call twice.
-    func stop() async {
-        let live: [SocketTransport]? = state.withLock { state in
-            guard !state.stopped else { return nil }
-            state.stopped = true
-            return Array(state.connections.values)
-        }
-        guard let live else { return }
-        stopAccepting()
-        bound.unlink(at: socket.path)
-        for transport in live {
+    /// Safe to call twice.
+    func stop() {
+        for transport in stopListening() {
             transport.abort()
         }
     }
 
-    /// Whether the socket path still names the file this listener bound.
-    /// False once someone deletes or replaces it: no bridge can reach this
-    /// listener any more.
+    /// As stop(), but each session first answers the calls it has received.
+    /// Idle connections close at once. Past `bound` the rest are aborted.
+    func drain(within bound: Duration) async {
+        let live = stopListening()
+        let drained = AsyncTimeout.ResumeGate()
+        let waits = state.withLock { state in
+            state.drained = drained
+            return !state.connections.isEmpty
+        }
+        for transport in live {
+            transport.endInput()
+        }
+        if waits { await AsyncTimeout.sleep(bound, gate: drained) }
+        stop()
+    }
+
+    private func stopListening() -> [SocketTransport] {
+        let live = state.withLock { state in
+            state.stopped = true
+            return Array(state.connections.values)
+        }
+        stopAccepting()
+        bound.unlink(at: socket.path)
+        return live
+    }
+
+    /// False once someone deletes or replaces the file: no bridge can reach
+    /// this listener any more.
     var isReachable: Bool { FileIdentity(at: socket.path) == bound }
 
     /// Stops accepting and closes the listen fd, but leaves live connections
     /// serving: their bridges never used the path again after connecting.
-    /// For a listener whose socket file vanished. stop() still ends them.
+    /// For a listener whose socket file vanished. stop() and drain still end them.
     func retire() {
         stopAccepting()
     }
@@ -187,10 +190,8 @@ final class SocketListener: Sendable {
         }
     }
 
-    /// Runs on `queue`. The listen fd is non-blocking, so this returns on
-    /// EAGAIN. After `acceptsPerTurn` connections it returns anyway; the
-    /// read source is level-triggered, so it fires again for the rest once
-    /// other work on the queue has run.
+    /// The read source is level-triggered, so it fires again for connections
+    /// left past `acceptsPerTurn`.
     private func acceptPending() {
         for _ in 0..<Self.acceptsPerTurn {
             let fd = accept(listenFD, nil, nil)
@@ -218,8 +219,6 @@ final class SocketListener: Sendable {
                 }
                 continue
             }
-            // Only this queue adds connections, so the count cannot grow
-            // between this check and the insert below.
             let overflow: (full: Bool, held: Int?) = state.withLock { state in
                 guard state.connections.count >= Self.maxConnections else { return (false, nil) }
                 return (true, state.overflows.admit())
@@ -244,7 +243,12 @@ final class SocketListener: Sendable {
             Log.info("socket connection opened id=\(id)")
             Task { [self] in
                 await serve(transport)
-                state.withLock { _ = $0.connections.removeValue(forKey: id) }
+                await transport.disconnect()
+                let drained = state.withLock { state in
+                    state.connections.removeValue(forKey: id)
+                    return state.connections.isEmpty ? state.drained : nil
+                }
+                drained?.cancelAndResume()
                 Log.info("socket connection closed id=\(id)")
             }
         }
@@ -255,12 +259,11 @@ final class SocketListener: Sendable {
     }
 
     /// The read source is level-triggered, so after a failed accept it would
-    /// spin. A cancellable timer resumes it after `acceptBackoff`.
+    /// spin.
     ///
     /// The timer is made, and resumed, only once the pause is certain:
     /// libdispatch traps when a source that was never resumed is released.
     func pauseAccepting(after code: Int32) {
-        // nil: not paused, or paused with the log line held back.
         let held = state.withLock { current -> Int? in
             guard !current.stopped, current.backoff == nil, let source = current.acceptSource else { return nil }
             let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -284,9 +287,8 @@ final class SocketListener: Sendable {
         }
     }
 
-    /// Runs under the setup lock. A socket that refuses the probe is stale
-    /// and is removed. One that accepts, or does not answer within
-    /// `probeTimeout`, belongs to a live helper and is left alone.
+    /// Call under the setup lock. A socket that accepts, or does not answer
+    /// within `probeTimeout`, belongs to a live helper.
     private static func reclaimStale(_ socket: SocketPath) throws(SocketSetupError) {
         var info = stat()
         guard lstat(socket.path, &info) == 0 else {
@@ -311,7 +313,6 @@ final class SocketListener: Sendable {
     }
 }
 
-/// Which file a path named when it was checked.
 private struct FileIdentity: Equatable, Sendable {
     let device: dev_t
     let inode: ino_t
@@ -395,23 +396,9 @@ struct LogThrottle: Sendable {
     }
 }
 
-/// One accepted connection as an MCP Transport. Messages are
-/// newline-delimited JSON, as on stdio.
+/// One bridge connection. Messages are newline-delimited JSON, as on stdio.
 ///
-/// Built on DispatchIO and Dispatch timers, so no method sleeps or blocks a
-/// cooperative thread. Every bound a misbehaving peer could push against
-/// lives here:
-/// - Reads go in chunks of `readChunkBytes`. Before each read, reading
-///   pauses while `maxQueuedMessages` or more messages sit unread, so the
-///   inbox can pass the cap by at most one chunk's messages. A stalled
-///   session stops reading, and the peer's writes back up in the kernel.
-/// - `send` queues the bytes on the channel and returns. A peer that
-///   leaves more than `maxUnsentBytes` unread is disconnected.
-/// - A line over JSONRPCMessage.maxRequestBytes disconnects the peer.
-/// - `disconnect` keeps flushing queued writes while the peer keeps
-///   taking bytes: it closes once `flushTimeout` passes with no progress,
-///   or `maxFlushDuration` after it began, so a peer that stops reading,
-///   or reads a trickle, cannot hold the fd open.
+/// No method sleeps or blocks a cooperative thread (AGENTS.md).
 ///
 /// The DispatchIO handlers run off the actor, so everything they touch sits
 /// in one Mutex, and no method that builds a handler is actor-isolated: a
@@ -421,10 +408,7 @@ struct LogThrottle: Sendable {
 actor SocketTransport: Transport {
     static let maxQueuedMessages = 64
     static let maxUnsentBytes = 16 * 1024 * 1024
-    /// How long a disconnect's flush waits for the peer to take more bytes.
     static let flushTimeout: DispatchTimeInterval = .seconds(2)
-    /// How long a disconnect's flush may run in all, however steadily the
-    /// peer reads.
     static let maxFlushDuration: DispatchTimeInterval = .seconds(30)
     private static let readChunkBytes = 64 * 1024
 
@@ -444,24 +428,17 @@ actor SocketTransport: Transport {
 
     private enum Phase {
         case open
-        /// disconnect() ran with writes queued. Nothing more is read or
-        /// sent. The channel closes when the writes finish or the timer
-        /// fires, whichever comes first. Each write progress moves the
-        /// timer to `flushTimeout` from then, never past `ends`.
         case draining(any DispatchSourceTimer, ends: DispatchTime)
         case closed
     }
 
     private struct State {
         var framer = LineFramer()
-        /// Unread messages from `head` on. Popped slots are released and
-        /// compacted away once they are half the array.
         var inbox: [Data] = []
         var head = 0
-        /// The receiver waiting on an empty inbox.
         var waiter: CheckedContinuation<Data?, any Error>?
-        /// Set once no more messages will arrive.
         var ending: Ending?
+        var closing: [CheckedContinuation<Void, Never>] = []
         var started = false
         var reading = false
         var chunkBytes = 0
@@ -495,7 +472,6 @@ actor SocketTransport: Transport {
         channel.setLimit(lowWater: 1)
     }
 
-    /// Starts reading. A second call does nothing.
     func connect() async throws {
         let first = state.withLock { state in
             defer { state.started = true }
@@ -504,28 +480,37 @@ actor SocketTransport: Transport {
         if first { readNextChunk() }
     }
 
-    /// Ends the session from the server side. Reading stops at once.
-    /// Writes already queued keep going while the peer keeps reading; the
-    /// fd closes once they finish, once `flushTimeout` passes with no
-    /// progress, or after `maxFlushDuration`, whichever comes first. A peer
-    /// that is still reading, however slowly the machine runs, gets every
-    /// reply. DualEraStdio queues its last send before it disconnects. A
-    /// second call does nothing.
+    /// Queued writes keep going while the peer keeps reading, so a slow peer
+    /// still gets every reply. DualEraStdio queues its last send before it
+    /// disconnects. Returns once the flush is over, however many times it is
+    /// called.
     func disconnect() async {
         end(flushing: true)
+        await withCheckedContinuation { (closed: CheckedContinuation<Void, Never>) in
+            let already = state.withLock { state in
+                if case .closed = state.phase { return true }
+                state.closing.append(closed)
+                return false
+            }
+            if already { closed.resume() }
+        }
     }
 
-    /// Ends the connection now and drops queued writes and unread messages,
-    /// so the session ends and the bridge reads EOF. For listener shutdown
-    /// and peers that break a bound. Also cuts short a disconnect's flush.
+    /// Ends the session as the peer's own EOF would: messages already read
+    /// are still served, and replies still go out.
+    nonisolated func endInput() {
+        finishReading(.finished)
+    }
+
+    /// Drops queued writes and unread messages. Also cuts short a
+    /// disconnect's flush.
     nonisolated func abort() {
         end(flushing: false)
     }
 
-    /// Appends "\n" and queues the bytes; never raises SIGPIPE. Throws
-    /// ENOTCONN once disconnect or abort has run, and ENOBUFS when this
-    /// send would leave more than `maxUnsentBytes` unwritten, after
-    /// aborting the connection.
+    /// Throws ENOTCONN once disconnect or abort has run, and ENOBUFS, after
+    /// aborting the connection, when the peer leaves more than
+    /// `maxUnsentBytes` unread.
     nonisolated func send(_ data: Data, options: TransportSendOptions) async throws {
         var bytes = data
         bytes.append(0x0A)
@@ -580,9 +565,6 @@ actor SocketTransport: Transport {
         return message
     }
 
-    /// Issues the next read unless one is outstanding, the inbox is full,
-    /// or reading has ended. Every pop calls it, so a paused read resumes
-    /// once the session catches up.
     private nonisolated func readNextChunk() {
         let reads = state.withLock { state in
             guard state.started, !state.reading, state.ending == nil,
@@ -610,6 +592,8 @@ actor SocketTransport: Transport {
 
     private nonisolated func take(_ data: DispatchData) {
         let handoff: Result<(CheckedContinuation<Data?, any Error>, Data)?, LineFramer.Oversized> = state.withLock { state in
+            // The read outstanding when endInput() ran can still deliver.
+            guard state.ending == nil else { return .success(nil) }
             state.chunkBytes += data.count
             do throws(LineFramer.Oversized) {
                 state.inbox.append(contentsOf: try state.framer.append(data))
@@ -632,8 +616,6 @@ actor SocketTransport: Transport {
         }
     }
 
-    /// No more messages will arrive. The receiver gets what is queued, then
-    /// the ending.
     private nonisolated func finishReading(_ ending: Ending) {
         let waiter = state.withLock { state in
             if state.ending == nil { state.ending = ending }
@@ -643,11 +625,8 @@ actor SocketTransport: Transport {
         waiter?.resume(with: ending.result)
     }
 
-    /// Sets the ending in the same lock section that decides how to close,
-    /// so readNextChunk cannot start a read after it. Closes with .stop,
-    /// which cancels an outstanding read instead of waiting on the peer.
     private nonisolated func end(flushing: Bool) {
-        let (waiter, closesNow) = state.withLock { state in
+        let (waiter, closesNow) = state.withLock { state -> (CheckedContinuation<Data?, any Error>?, Bool) in
             if state.ending == nil { state.ending = .finished }
             defer { state.waiter = nil }
             if !flushing {
@@ -677,13 +656,21 @@ actor SocketTransport: Transport {
                 return (state.waiter, false)
             }
         }
-        // A waiter means the inbox was empty and no ending was set before.
         waiter?.resume(returning: nil)
-        if closesNow { channel.close(flags: .stop) }
+        if closesNow { closeChannel() }
     }
 
-    /// The peer took more bytes, so a disconnect's flush waits
-    /// `flushTimeout` from now, never past its overall end.
+    /// Call after `phase` became `.closed`. `.stop` cancels an outstanding
+    /// read instead of waiting on the peer.
+    private nonisolated func closeChannel() {
+        channel.close(flags: .stop)
+        let closing = state.withLock { state in
+            defer { state.closing = [] }
+            return state.closing
+        }
+        closing.forEach { $0.resume() }
+    }
+
     private nonisolated func extendDrain() {
         state.withLock { state in
             guard case .draining(let timer, let ends) = state.phase else { return }
@@ -691,7 +678,6 @@ actor SocketTransport: Transport {
         }
     }
 
-    /// Ends a disconnect's flush: its writes finished, or its time ran out.
     private nonisolated func closeIfDraining() {
         let timer: (any DispatchSourceTimer)? = state.withLock { state in
             guard case .draining(let timer, _) = state.phase else { return nil }
@@ -700,14 +686,19 @@ actor SocketTransport: Transport {
         }
         guard let timer else { return }
         timer.cancel()
-        channel.close(flags: .stop)
+        closeChannel()
     }
 }
 
 struct LineFramer: Sendable {
     struct Oversized: Error {}
 
+    private let maxLineBytes: Int
     private var pending = Data()
+
+    init(maxLineBytes: Int = JSONRPCMessage.maxRequestBytes) {
+        self.maxLineBytes = maxLineBytes
+    }
 
     mutating func append(_ bytes: some Sequence<UInt8>) throws(Oversized) -> [Data] {
         var scan = pending.count
@@ -715,7 +706,7 @@ struct LineFramer: Sendable {
         var lines: [Data] = []
         var start = 0
         while let newline = pending[scan...].firstIndex(of: 0x0A) {
-            guard newline - start <= JSONRPCMessage.maxRequestBytes else { throw Oversized() }
+            guard newline - start <= maxLineBytes else { throw Oversized() }
             if newline > start {
                 lines.append(pending.subdata(in: start..<newline))
             }
@@ -725,7 +716,7 @@ struct LineFramer: Sendable {
         if start > 0 {
             pending.removeSubrange(0..<start)
         }
-        guard pending.count <= JSONRPCMessage.maxRequestBytes else { throw Oversized() }
+        guard pending.count <= maxLineBytes else { throw Oversized() }
         return lines
     }
 }

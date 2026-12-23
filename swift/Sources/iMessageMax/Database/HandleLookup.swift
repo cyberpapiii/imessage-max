@@ -20,7 +20,7 @@ enum HandleLookup {
               AND EXISTS (
                   SELECT 1 FROM chat_handle_join chj
                   JOIN handle h ON chj.handle_id = h.ROWID
-                  WHERE chj.chat_id = c.ROWID AND h.id = ?
+                  WHERE chj.chat_id = c.ROWID AND \(matches([handle]))
               )
             ORDER BY \(SQLFragments.newestChatFirst())
             LIMIT 1
@@ -32,49 +32,50 @@ enum HandleLookup {
         return rows.first
     }
 
+    /// Whether `alias.id` is one of `handles`, which bind in order. Messages
+    /// can store an email in any case.
+    static func matches(_ handles: [String], alias: String = "h") -> String {
+        let collation = handles.contains { $0.contains("@") } ? " COLLATE NOCASE" : ""
+        return "\(alias).id\(collation) IN (\(SQLFragments.placeholders(handles.count)))"
+    }
+
     /// The chat.db handle id for a Contacts number or email, or nil when
     /// Messages has never seen it.
     static func messagesHandle(for contactHandle: String, db: Database) throws -> String? {
-        let sql = contactHandle.contains("@")
-            ? "SELECT id FROM handle WHERE LOWER(id) = LOWER(?) LIMIT 1"
-            : "SELECT id FROM handle WHERE id = ? LIMIT 1"
-        let ids: [String?] = try db.query(sql, params: [contactHandle]) { row in row.string(0) }
-        return ids.first ?? nil
+        try messagesHandles(for: [contactHandle], db: db)[key(contactHandle)]?.id
     }
 
     /// chat.db's handle row for each Contacts number or email that Messages
     /// has seen, keyed by the Contacts form (E.164, or a lowercased email),
-    /// with the date of the newest message from or to it.
+    /// with the date of the newest message from or to it. Of an email in two
+    /// spellings, the one with the newest message.
     static func messagesHandles(
         for handles: [String],
         db: Database
     ) throws -> [String: (id: String, lastDate: Int64?)] {
-        let emails = handles.filter { $0.contains("@") }
-        let numbers = handles.filter { !$0.contains("@") }
-        var clauses: [String] = []
-        if !numbers.isEmpty { clauses.append("h.id IN (\(SQLFragments.placeholders(numbers.count)))") }
-        if !emails.isEmpty { clauses.append("LOWER(h.id) IN (\(SQLFragments.placeholders(emails.count)))") }
-        guard !clauses.isEmpty else { return [:] }
-
+        guard !handles.isEmpty else { return [:] }
         let rows: [(id: String, lastDate: Int64?)] = try db.query(
             """
             SELECT h.id, MAX(m.date)
             FROM handle h
             LEFT JOIN message m ON m.handle_id = h.ROWID
-            WHERE \(clauses.joined(separator: " OR "))
+            WHERE \(matches(handles))
             GROUP BY h.id
             """,
-            params: numbers + emails
+            params: handles
         ) { row in
             (id: row.string(0) ?? "", lastDate: row.optionalInt(1))
         }
 
         var known: [String: (id: String, lastDate: Int64?)] = [:]
         for row in rows {
-            let key = row.id.contains("@") ? row.id.lowercased() : row.id
-            if let existing = known[key], (existing.lastDate ?? .min) >= (row.lastDate ?? .min) { continue }
-            known[key] = row
+            if let existing = known[key(row.id)], (existing.lastDate ?? .min) >= (row.lastDate ?? .min) { continue }
+            known[key(row.id)] = row
         }
         return known
+    }
+
+    private static func key(_ handle: String) -> String {
+        handle.contains("@") ? handle.lowercased() : handle
     }
 }

@@ -16,9 +16,6 @@ typealias SleepProbe = @Sendable () -> SleepSettings
 
 typealias KeepAwakeProbe = @Sendable () -> KeepAwake.State
 
-/// nil when the server has no account check to run.
-typealias IMessageAccountProbe = @Sendable () async -> IMessageAccountStatus?
-
 enum DiagnoseTool {
     static func definition(
         db: Database, resolver: ContactResolver, access: MessagesAccess, liveInbox: @escaping LiveInboxProbe,
@@ -59,7 +56,10 @@ enum DiagnoseTool {
                 name when talking to users.
                 """,
             inputSchema: inputSchema,
-            outputSchema: OutputSchema.diagnose,
+            outputSchema: OutputSchema.object([
+                "version": "string", "process_id": "integer", "status": "string",
+                "database": "object", "contacts": "object", "capabilities": "object",
+            ]),
             annotations: Tool.Annotations(
                 title: "Diagnose",
                 readOnlyHint: true,
@@ -80,191 +80,6 @@ enum DiagnoseTool {
                 keepAwakeProbe: { keepAwake?.refresh() ?? KeepAwake.State() }
             )
             return [.plainText(try FormatUtils.encodeJSON(result))]
-        }
-    }
-
-    /// Who holds this process's privacy grants. macOS charges a helper inside
-    /// an app bundle to that app, so its fixes name a permission in the app, not commands.
-    enum GrantHolder: Equatable {
-        case app(String)
-        case executable(String)
-
-        static var current: GrantHolder {
-            GrantHolder(executable: Bundle.main.executablePath ?? CommandLine.arguments.first ?? ServiceDefaults.executableName)
-        }
-
-        init(executable: String) {
-            let suffix = "/" + ServiceDefaults.helperBundlePath
-            let app = executable.dropLast(suffix.count)
-            if executable.hasSuffix(suffix), app.hasSuffix(".app") {
-                self = .app((String(app) as NSString).abbreviatingWithTildeInPath)
-            } else {
-                self = .executable((executable as NSString).abbreviatingWithTildeInPath)
-            }
-        }
-
-        var path: String {
-            switch self {
-            case .app(let path), .executable(let path): path
-            }
-        }
-    }
-
-    static func openStep(_ step: SetupStep) -> String {
-        "Open iMessage Max and turn on \(step.title)."
-    }
-
-    /// The grant reaches only a new helper process, and the app restarts the
-    /// helper itself when it opens again.
-    static let appRechecks = "Then open iMessage Max again: it restarts its helper and checks by itself."
-
-    static func fullDiskAccessFix(holder: GrantHolder = .current) -> String {
-        switch holder {
-        case .app(let app):
-            return openStep(.fullDiskAccess)
-                + " Then turn on iMessage Max (\(app)) in System Settings -> Privacy & Security -> "
-                + "Full Disk Access. If it is already on there, turn it off and on again: "
-                + "a grant made for an older copy of the app looks present but does not work. "
-                + appRechecks
-        case .executable(let executable):
-            return "Full Disk Access is missing for the process reading chat.db (\(executable)). "
-                + "1) System Settings -> Privacy & Security -> Full Disk Access -> add and turn on "
-                + "this executable, or the app that launches it. "
-                + "2) If it is already listed, toggle it off and on: a grant bound to an older "
-                + "code signature looks present but does not work. "
-                + "3) The grant applies only to newly launched processes; relaunch this server, "
-                + "or reconnect the MCP client for stdio."
-        }
-    }
-
-    static func missingUsageDescriptionFix(holder: GrantHolder) -> String {
-        switch holder {
-        case .app:
-            "This copy of iMessage Max has no Contacts usage description, so macOS cannot ask for "
-                + "or record a Contacts grant. Download iMessage Max again and replace this copy."
-        case .executable:
-            "This executable was built without its embedded Info.plist, so macOS cannot ask for "
-                + "or record a Contacts grant for it. Use the helper inside iMessage Max instead. "
-                + openStep(.contacts)
-        }
-    }
-
-    static func contactsNotRequestedFix(holder: GrantHolder) -> String {
-        switch holder {
-        case .app:
-            openStep(.contacts) + " The app asks macOS for Contacts on the helper's behalf, "
-                + "because macOS does not let the helper ask on its own."
-        case .executable(let executable):
-            "This process (\(executable)) runs headless, so it did not ask for Contacts "
-                + "access, and System Settings cannot add it to Contacts by hand. Use the helper "
-                + "inside iMessage Max instead. " + openStep(.contacts)
-        }
-    }
-
-    static func contactsDeniedFix(holder: GrantHolder) -> String {
-        switch holder {
-        case .app:
-            openStep(.contacts)
-                + " Then turn on iMessage Max in System Settings -> Privacy & Security -> Contacts. "
-                + appRechecks
-        case .executable(let executable):
-            "Grant Contacts access: System Settings -> Privacy & Security -> Contacts -> "
-                + "turn on imessage-max (\(executable)). If it is not listed, macOS never "
-                + "recorded a request from it. Use the helper inside iMessage Max instead. "
-                + openStep(.contacts)
-        }
-    }
-
-    static func automationFix(holder: GrantHolder) -> String {
-        switch holder {
-        case .app:
-            openStep(.automation)
-                + " Then turn on Messages under iMessage Max in System Settings -> "
-                + "Privacy & Security -> Automation."
-        case .executable(let executable):
-            "Grant Automation access: System Settings -> Privacy & Security -> Automation -> "
-                + "turn on Messages under the app that launches this server, or under "
-                + "imessage-max (\(executable)) when it runs on its own."
-        }
-    }
-
-    /// Automation was never asked for. The helper never asks during a send,
-    /// because nobody may be at the screen to answer, so the person sets it
-    /// up once in the app, which asks while they watch.
-    static func automationNotDeterminedFix(holder: GrantHolder) -> String {
-        switch holder {
-        case .app:
-            openStep(.automation)
-                + " macOS asks once, on this Mac's screen; click OK. Until then sends stop before "
-                + "reaching Messages."
-        case .executable(let executable):
-            "macOS has not asked about Automation for Messages yet, and this process "
-                + "(\(executable)) does not ask while nobody may be at the screen. Use the helper "
-                + "inside iMessage Max instead. " + openStep(.automation)
-        }
-    }
-
-    /// Messages runs hidden, so on a headless Mac someone has to look at it
-    /// over Screen Sharing.
-    static let iMessageSignInFix =
-        "Open Messages on this Mac (over Screen Sharing on a headless Mac), choose Messages -> "
-        + "Settings -> iMessage, sign in with the Apple Account the assistant should use, and turn on "
-        + "Enable this account."
-
-    static func accountCapability(_ status: IMessageAccountStatus) -> Capability {
-        switch status {
-        case .signedIn:
-            return Capability(state: .supported, detail: status.rawValue)
-        case .connecting:
-            return Capability(
-                state: .degraded,
-                note: "iMessage is still connecting. Sends may wait until it connects. Run diagnose again in a minute.",
-                detail: status.rawValue)
-        case .signedOut:
-            return Capability(
-                state: .degraded,
-                note: "Messages has an iMessage account turned on, but it is not connected: it is signed out, "
-                    + "or this Mac is offline. Messages does not deliver sends until it connects.",
-                fix: iMessageSignInFix, detail: status.rawValue)
-        case .disabled:
-            return Capability(
-                state: .degraded,
-                note: "The iMessage account is turned off in Messages. A send to someone new stops before reaching "
-                    + "Messages, and Messages cannot deliver to existing iMessage chats.",
-                fix: iMessageSignInFix, detail: status.rawValue)
-        case .noAccount:
-            return Capability(
-                state: .degraded,
-                note: "Messages has no iMessage account. A send to someone new stops before reaching Messages, "
-                    + "and Messages cannot deliver to existing iMessage chats.",
-                fix: iMessageSignInFix, detail: status.rawValue)
-        case .smsOnly:
-            return Capability(
-                state: .degraded,
-                note: "No iMessage account is turned on, but SMS through the paired iPhone is. Sends to phone "
-                    + "numbers and existing SMS chats go out as SMS. Email addresses and iMessage chats cannot be reached.",
-                fix: iMessageSignInFix, detail: status.rawValue)
-        case .messagesNotRunning:
-            return Capability(
-                state: .unverified,
-                note: "Messages is not running, so diagnose did not check the iMessage account. A send starts "
-                    + "Messages hidden; diagnose checks the account while Messages runs.",
-                detail: status.rawValue)
-        case .messagesNotResponding:
-            return Capability(
-                state: .unverified,
-                note: "Messages did not list its accounts within 2 s. It may still be starting. Run diagnose again in a moment.",
-                detail: status.rawValue)
-        case .notChecked:
-            return Capability(
-                state: .unverified,
-                note: "Diagnose reads the account through Automation for Messages, which is not available. See perm_automation.",
-                detail: status.rawValue)
-        default:
-            return Capability(
-                state: .unverified,
-                note: "The iMessage account check failed. The server log has the reason.",
-                detail: status.rawValue)
         }
     }
 
@@ -293,7 +108,7 @@ enum DiagnoseTool {
         var databaseFix: String? = nil
         if !dbOk {
             if dbStatus == .permissionDenied {
-                databaseFix = fullDiskAccessFix(holder: holder)
+                databaseFix = SetupFix.fullDiskAccess(holder: holder)
             } else if dbStatus == .databaseNotFound {
                 databaseFix = "iMessage database not found. Sign in to iMessage in Messages, then " +
                     "send or receive at least one message."
@@ -318,29 +133,24 @@ enum DiagnoseTool {
         } else {
             if authorizationStatus == .notDetermined, !usageDescriptionProbe() {
                 contactsStatus = .missingUsageDescription
-                contactsFix = missingUsageDescriptionFix(holder: holder)
+                contactsFix = SetupFix.missingUsageDescription(holder: holder)
             } else if authorizationStatus == .notDetermined, contacts.accessRequestSkippedHeadless {
                 contactsStatus = .notRequestedHeadless
-                contactsFix = contactsNotRequestedFix(holder: holder)
+                contactsFix = SetupFix.contactsNotRequested(holder: holder)
             } else {
-                contactsFix = contactsDeniedFix(holder: holder)
+                contactsFix = SetupFix.contactsDenied(holder: holder)
             }
         }
 
         let (automationOk, automationStatus) = await automationProbe()
 
-        // Only the database blocks every tool. Without Contacts names are
-        // missing and without Automation sends stop; each shows in its own
-        // capabilities, and a Mac that leaves Contacts off on purpose is ready.
         let overallStatus: DiagnoseStatus = dbOk ? .ready : .needsSetup
 
         let automation: Capability
         if automationOk {
             automation = Capability(state: .supported)
-        } else if automationStatus == .denied {
-            automation = Capability(state: .permissionGated, fix: automationFix(holder: holder))
-        } else if automationStatus == .notDetermined {
-            automation = Capability(state: .permissionGated, fix: automationNotDeterminedFix(holder: holder))
+        } else if let fix = SetupFix.automation(automationStatus, holder: holder) {
+            automation = Capability(state: .permissionGated, fix: fix)
         } else if automationStatus == .messagesNotResponding {
             automation = Capability(state: .unverified, note: messagesNotRespondingNote)
         } else {
@@ -349,11 +159,8 @@ enum DiagnoseTool {
         // The account is read through Automation, so without it the check
         // would stop on the same refusal, or wait on a prompt nobody sees.
         let accountStatus: IMessageAccountStatus = automationOk ? (await accountProbe() ?? .notChecked) : .notChecked
-        let account = accountCapability(accountStatus)
-        // Signed out, turned off or missing: Messages has nothing to send
-        // through, so the send capabilities say so in place of `supported`.
-        let sendBlockedByAccount = automationOk && account.state == .degraded
-            && accountStatus != .connecting && accountStatus != .smsOnly
+        let account = accountStatus.capability
+        let sendBlockedByAccount = automationOk && accountStatus.blocksSending
         let send = sendBlockedByAccount
             ? Capability(state: .degraded, note: account.note, fix: account.fix, detail: CapabilityKey.imessageAccount.rawValue)
             : automation
@@ -452,8 +259,6 @@ enum DiagnoseTool {
         "This connection never receives \(NewMessagesNotification.name). Call wait_for_messages to "
         + "block until a new message arrives, or poll get_messages_since with the next_rowid it returns."
 
-    /// Only `HTTPTransport.notifyNewMessages` sends notifications, and only to
-    /// legacy HTTP sessions, so the answer depends on who asks.
     static func liveInbox(lane: ToolCallDispatch.Lane?, watcherLive: Bool) -> Capability {
         let detail: LiveInboxDetail = watcherLive ? .pollOnly : .watcherNotRunning
         guard case .legacyHTTP = lane else {

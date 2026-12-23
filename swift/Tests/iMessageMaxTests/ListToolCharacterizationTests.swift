@@ -75,7 +75,7 @@ final class ListToolCharacterizationTests: XCTestCase {
             isGroup: nil,
             minParticipants: nil,
             maxParticipants: nil,
-            sort: "recent",
+            sort: .recent,
             db: fixture.database(),
             resolver: resolver
         )
@@ -108,7 +108,7 @@ final class ListToolCharacterizationTests: XCTestCase {
             isGroup: nil,
             minParticipants: nil,
             maxParticipants: nil,
-            sort: "recent",
+            sort: .recent,
             db: fixture.database(),
             resolver: resolver
         )
@@ -131,7 +131,7 @@ final class ListToolCharacterizationTests: XCTestCase {
             isGroup: nil,
             minParticipants: nil,
             maxParticipants: nil,
-            sort: "recent",
+            sort: .recent,
             db: fixture.database(),
             resolver: resolver
         )
@@ -289,7 +289,7 @@ final class ListToolCharacterizationTests: XCTestCase {
 
         let result = try await ListChatsTool.execute(
             limit: 10,
-            sort: "most_active",
+            sort: .mostActive,
             db: fixture.database(),
             resolver: makeSeededResolver()
         )
@@ -399,7 +399,7 @@ final class ListToolCharacterizationTests: XCTestCase {
             try await countQueries {
                 let response = try await ListChatsTool.execute(
                     limit: limit,
-                    sort: "recent",
+                    sort: .recent,
                     db: fixture.database(),
                     resolver: makeSeededResolver()
                 )

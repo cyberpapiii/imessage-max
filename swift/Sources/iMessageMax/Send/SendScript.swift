@@ -13,13 +13,10 @@ enum SendScript {
     private static let preDispatchPhase = "pre_dispatch"
     private static let dispatchStartedPhase = "dispatch_started"
 
-    /// Picks the account a participant send goes through, in this order: an
-    /// iMessage account that is turned on and connected, one that is turned
-    /// on, and, for a phone number only, an SMS account that is turned on and
-    /// connected (Text Message Forwarding). With none, the script stops before
-    /// anything reaches Messages with `ErrorNumber.noSendingAccount`. Before,
-    /// it took the first iMessage account even when it was turned off, and a
-    /// Mac with none reported the recipient as missing (-1728).
+    /// Messages also lists accounts that are turned off, and on a Mac with no
+    /// iMessage account it reports the recipient as missing (-1728), so the
+    /// script picks an account that can send. SMS (Text Message Forwarding)
+    /// is for phone numbers only.
     static let participantAccountLines = [
         "set haveService to false",
         "try",
@@ -145,8 +142,10 @@ enum SendScript {
     /// AppleScript error numbers. The message text is localized (and differs
     /// even between en_US and en_GB), so the number decides wherever it is known.
     enum ErrorNumber {
-        /// errAEEventNotPermitted, errAEEventWouldRequireUserConsent
-        static let permission: Set<Int> = [-1743, -1744]
+        /// errAEEventNotPermitted
+        static let denied = -1743
+        /// errAEEventWouldRequireUserConsent
+        static let notDetermined = -1744
         /// errAENoSuchObject ("Can't get …"), errAECoercionFail
         static let missingTarget: Set<Int> = [-1728, -1700]
         /// procNotFound, connectionInvalid
@@ -157,28 +156,28 @@ enum SendScript {
         /// iMessage account is turned on, and no SMS account fits. Positive,
         /// so it is outside the ranges Apple's errors use.
         static let noSendingAccount = 28_100
+
+        static func isAboutTheSend(_ number: Int) -> Bool {
+            number == noSendingAccount || fileNotFound.contains(number) || missingTarget.contains(number)
+        }
     }
 
-    /// Classifies a failed script by its AppleScript error number: the
-    /// marker's errno field, or the "(-1728)" osascript puts at the end of
-    /// an execution error. English text decides only when the number is
-    /// missing or not one of `ErrorNumber`'s. A bare "not permitted" is not
-    /// an Automation refusal: it is how a POSIX EPERM reads.
+    /// osascript puts the number, "(-1728)", at the end of an execution
+    /// error. A bare "not permitted" is not an Automation refusal: it is how
+    /// a POSIX EPERM reads.
     static func classifyStderr(
         _ rawStderr: String,
         errorNumber: Int? = nil,
         sentFileName: String,
         missingTargetError: SendError
     ) -> SendError {
+        let number = errorNumber ?? trailingErrorNumber(rawStderr)
+        if let error = accessError(rawStderr, number: number) { return error }
         let stderr = Osascript.normalizingApostrophes(rawStderr).lowercased()
 
-        switch errorNumber ?? trailingErrorNumber(rawStderr) {
+        switch number {
         case ErrorNumber.noSendingAccount?:
             return .noSendingAccount
-        case let number? where ErrorNumber.permission.contains(number):
-            return .automationPermissionRequired
-        case let number? where ErrorNumber.unavailable.contains(number):
-            return .messagesAppUnavailable
         case let number? where ErrorNumber.fileNotFound.contains(number):
             return .fileNotFound(sentFileName)
         case let number? where ErrorNumber.missingTarget.contains(number):
@@ -187,19 +186,6 @@ enum SendScript {
             return namesTheFile ? unclassified(rawStderr) : missingTargetError
         default:
             break
-        }
-
-        if stderr.contains("not allowed") ||
-            stderr.contains("not authorized") ||
-            stderr.contains("assistive access")
-        {
-            return .automationPermissionRequired
-        }
-
-        if stderr.contains("connection is invalid") ||
-            stderr.contains("application isn't running")
-        {
-            return .messagesAppUnavailable
         }
 
         if stderr.contains("no such file") ||
@@ -219,9 +205,44 @@ enum SendScript {
         return unclassified(rawStderr)
     }
 
-    private static func unclassified(_ rawStderr: String) -> SendError {
-        guard let line = Osascript.clientSafeFirstLine(rawStderr, logLabel: "osascript stderr (scrubbed for client)") else {
-            return .failed("Send failed. Check the server log for details.")
+    static func classifyQueryFailure(_ rawStderr: String) -> SendError {
+        accessError(rawStderr, number: trailingErrorNumber(rawStderr))
+            ?? unclassified(rawStderr, fallback: "Messages did not answer a status query.")
+    }
+
+    private static func accessError(_ rawStderr: String, number: Int?) -> SendError? {
+        switch number {
+        case ErrorNumber.denied?:
+            return .automationPermissionRequired(.denied)
+        case ErrorNumber.notDetermined?:
+            return .automationPermissionRequired(.notDetermined)
+        case let number? where ErrorNumber.unavailable.contains(number):
+            return .messagesAppUnavailable
+        case let number? where ErrorNumber.isAboutTheSend(number):
+            return nil
+        default:
+            break
+        }
+
+        let stderr = Osascript.normalizingApostrophes(rawStderr).lowercased()
+        if stderr.contains("not allowed") ||
+            stderr.contains("not authorized") ||
+            stderr.contains("assistive access")
+        {
+            return .automationPermissionRequired(.denied)
+        }
+        if stderr.contains("connection is invalid") ||
+            stderr.contains("application isn't running")
+        {
+            return .messagesAppUnavailable
+        }
+        return nil
+    }
+
+    private static func unclassified(_ rawStderr: String, fallback: String = "Send failed.") -> SendError {
+        guard let line = Osascript.clientSafeFirstLine(rawStderr, logLabel: "osascript stderr (scrubbed for client)"), !line.isEmpty
+        else {
+            return .failed("\(fallback) Check the server log for details.")
         }
         return .failed(line)
     }

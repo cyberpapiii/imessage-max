@@ -4,16 +4,12 @@ import IMessageMaxContract
 import IOKit.ps
 import IOKit.pwr_mgt
 
-/// The Keep this Mac awake setting, as the HTTP helper applies it. While the
-/// `keep-awake` file exists beside the token file, the helper holds a
-/// PreventUserIdleSystemSleep assertion, so the Mac does not sleep while
-/// idle. The display may still sleep. A Dispatch timer checks the file, so
-/// turning the setting on or off needs no restart.
+/// While the `keep-awake` file exists beside the token file, the helper holds
+/// a PreventUserIdleSystemSleep assertion, so the Mac does not sleep while
+/// idle. The display may still sleep.
 final class KeepAwake: @unchecked Sendable {
     struct State: Equatable, Sendable {
-        /// The setting is on.
         var requested = false
-        /// The helper holds its assertion now.
         var held = false
     }
 
@@ -79,8 +75,6 @@ final class KeepAwake: @unchecked Sendable {
         }
     }
 
-    /// Reads the file now, applies it, and returns the result, so diagnose
-    /// reports the setting as it is, not as of the last tick.
     @discardableResult
     func refresh() -> State {
         queue.sync {

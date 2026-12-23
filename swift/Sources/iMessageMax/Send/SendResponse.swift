@@ -32,8 +32,6 @@ enum SendStatus: String, CaseIterable, Encodable, Sendable {
     var dispatched: Bool { self != .failed && self != .ambiguous }
 }
 
-/// What chat.db showed for the text of a send whose files are still
-/// pending, so a pending attachment does not hide the text's result.
 enum TextVerification: Equatable {
     case confirmed(guid: String)
     case notFound
@@ -125,7 +123,6 @@ struct SendResponse: Encodable, Sendable {
         return copy
     }
 
-    /// Joins the sentences of a message, skipping the missing ones.
     private static func sentences(_ parts: String?...) -> String? {
         let present = parts.compactMap { $0 }.filter { !$0.isEmpty }
         return present.isEmpty ? nil : present.joined(separator: " ")
@@ -135,8 +132,6 @@ struct SendResponse: Encodable, Sendable {
         "Use get_messages on \(chat?.id ?? "the intended chat") to confirm."
     }
 
-    /// Said after a send that Messages did not acknowledge, where chat.db did
-    /// not show the message either.
     private static let mayHaveBeenSent =
         "The message may still have been sent, so do not resend it blindly."
 
@@ -215,8 +210,6 @@ struct SendResponse: Encodable, Sendable {
         )
     }
 
-    /// A file transfer is still pending. `text` is the verification of a text
-    /// sent after the files, which this result reports beside the file's state.
     static func pending(
         _ message: String, deliveredTo: [String], chat: ChatReference?,
         text: TextVerification? = nil, textTransportError: String? = nil

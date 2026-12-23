@@ -8,12 +8,11 @@ import ServiceManagement
 
 @MainActor @Observable
 final class AppModel {
-  /// The Settings window's page, with its back and forward history.
   var history = PageHistory()
   var menuOpen = false
   var windowOpen = false
   private(set) var service: ServiceState?
-  private(set) var problem: String?
+  private var failure: ActionFailure?
   private(set) var busy: Busy?
   private(set) var checking = false
   private(set) var lastCheck: Date?
@@ -21,18 +20,17 @@ final class AppModel {
   private(set) var notice: Notice?
   private(set) var celebration = 0
   private(set) var loginStatus = SMAppService.mainApp.status
-  /// Settings → General → Keep running. nil when this copy of the app has no
-  /// valid agent plist, so there is no helper to keep running.
+  var opensAtLogin: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
+  /// nil when this copy of the app has no valid agent plist, so there is no
+  /// helper to keep running.
   private(set) var keepRunning: Bool?
-  /// Settings → General → Keep this Mac awake, nil like `keepRunning`.
+  /// nil like `keepRunning`.
   private(set) var keepAwake: Bool?
   /// The clients found on this Mac, in table order. Empty until the first scan.
   private(set) var clients: [ClientRow] = []
   private(set) var clientsScanned = false
   private(set) var connectSettled: Bool
   private(set) var tried: Bool
-  /// An assistant just used iMessage Max for the first time. The status menu
-  /// and the sidebar say so until the user has seen it.
   private(set) var triedNews = false
   @ObservationIgnored private var timer: DispatchSourceTimer?
   @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -41,8 +39,6 @@ final class AppModel {
   @ObservationIgnored private var sleeping = false
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var noticeTimer: DispatchWorkItem?
-  /// When `periodicCheck` first saw the helper on an old binary, and when
-  /// it last restarted an outdated helper.
   @ObservationIgnored private var outdatedSince: ContinuousClock.Instant?
   @ObservationIgnored private var lastUpdateRestart: ContinuousClock.Instant?
   @ObservationIgnored private let updateGrace: Duration
@@ -52,12 +48,9 @@ final class AppModel {
   @ObservationIgnored private let milestones: Milestones
   /// nil leaves the client list empty, as in the design harness.
   @ObservationIgnored private let clientContext: ClientContext?
-  /// Bumped by every connect, so a scan that started before a write cannot
-  /// put back what the write replaced.
   @ObservationIgnored private var clientWrites = 0
-  /// How long a service change, or a permission request with its prompt, may
-  /// hold `busy`. Past it the panel shows an error and the buttons return,
-  /// because SMAppService and a prompt can fail to answer at all.
+  /// SMAppService and a permission prompt can fail to answer at all, so each
+  /// wait has a bound.
   @ObservationIgnored private let changeDeadline: Double
   @ObservationIgnored private let permissionDeadline: Double
   @ObservationIgnored private let log = Logger(
@@ -107,6 +100,18 @@ final class AppModel {
     PanelState(
       service: service, facts: facts, busy: busy, problem: problem, checked: lastCheck != nil)
   }
+  var problem: String? { failure?.message ?? serviceProblem }
+  private var serviceProblem: String? {
+    guard controller != nil else {
+      return lastCheck == nil ? nil : CoreError.invalidConfiguration.localizedDescription
+    }
+    return switch service {
+    case .portConflict: CoreError.conflict.localizedDescription
+    case .unresponsive:
+      "iMessage Max is running but not answering yet. Restart it if this lasts."
+    default: nil
+    }
+  }
   var diagnosis: DiagnoseResult? { service?.diagnosis }
   var stopped: Bool { service == .stopped }
   var endpoint: String {
@@ -114,8 +119,6 @@ final class AppModel {
       ?? "http://\(ServiceDefaults.host):\(ServiceDefaults.port)/"
   }
   var canControl: Bool { service?.isRegistered == true && busy == nil }
-  /// The status menu or the Settings window is on screen, so checks also
-  /// scan clients and the face may move.
   var awake: Bool { menuOpen || windowOpen }
 
   func startMonitoring() {
@@ -143,9 +146,8 @@ final class AppModel {
       })
     Task {
       await refresh()
-      // A step waiting on a launch-time grant restarts the helper anyway,
-      // which also replaces an outdated one. That restart is skipped for a
-      // helper that just started, which may still run under an old plist.
+      // `recheckIfStale` skips a helper that just started, which may still
+      // run under an old plist.
       if diagnosis?.grantNeedsRestartToCheck == true, controller?.definitionIsCurrent != false {
         await recheckIfStale()
       } else {
@@ -155,8 +157,7 @@ final class AppModel {
   }
 
   /// `--register-helper` from `make install`: the command is the consent to
-  /// replace an older install, and a running helper restarts on the new
-  /// binary. The restart registers again when the bundled plist changed.
+  /// replace an older install.
   func registerHelper() {
     change(.starting) { controller in
       switch await controller.inspect() {
@@ -167,7 +168,6 @@ final class AppModel {
     }
   }
 
-  /// `--unregister-helper`: removes the background item, then quits.
   func unregisterHelperAndQuit() {
     change(.stopping) { try await $0.unregister() }
     Task {
@@ -176,13 +176,9 @@ final class AppModel {
     }
   }
 
-  /// The minute timer's check. It also moves a helper an update left on the
-  /// old binary or plist to the new one, whether or not that helper answers,
-  /// so an update takes effect while the companion runs in the background
-  /// (088 #19). The helper restarts itself for a new binary once idle, so the
-  /// companion gives it `updateGrace` first; only the companion can load a
-  /// changed plist, so that restarts at once. At most one try per
-  /// `updateRetry`, so a restart that cannot fix it does not repeat each minute.
+  /// The helper restarts itself for a new binary once idle, so the companion
+  /// gives it `updateGrace` first. Only the companion can load a changed
+  /// plist, so that restarts at once (088 #19).
   func periodicCheck() async {
     await refresh()
     guard let controller, let service, busy == nil, !sleeping else { return }
@@ -203,8 +199,6 @@ final class AppModel {
     change(.starting) { try await $0.restartIfOutdated() }
   }
 
-  /// A caller that arrives during a check waits for that check, so it acts
-  /// on the state the check found.
   func refresh() async {
     if let inFlight = checkTask { return await inFlight.value }
     let task = Task { await check() }
@@ -216,7 +210,6 @@ final class AppModel {
   private func check() async {
     guard busy == nil, !sleeping else { return }
     guard let controller else {
-      problem = CoreError.invalidConfiguration.localizedDescription
       lastCheck = .now
       return
     }
@@ -232,11 +225,12 @@ final class AppModel {
     loginStatus = SMAppService.mainApp.status
     keepRunning = KeepRunningSetting(configuration: controller.configuration).isOn
     keepAwake = KeepAwakeSetting(configuration: controller.configuration).isOn
+    clearFailureIfResolved()
     if awake { await refreshClients() }
   }
 
-  /// What a client needs to reach the helper. nil until the helper has
-  /// written its token, which it does on first start.
+  /// nil until the helper has written its token, which it does on first
+  /// start.
   var clientAccess: ClientAccess? {
     guard let configuration = controller?.configuration,
       let token = ServiceClient.readToken(configuration.tokenFile)
@@ -244,9 +238,6 @@ final class AppModel {
     return ClientAccess(endpoint: configuration.endpoint, token: token)
   }
 
-  /// Finds the clients on this Mac and whether each reaches the helper. A
-  /// client the user is finishing in its own app keeps that note until it
-  /// shows as connected.
   func refreshClients() async {
     guard let context = clientContext else {
       clientsScanned = true
@@ -271,8 +262,6 @@ final class AppModel {
     settleConnectIfConnected()
   }
 
-  /// One click: writes the client's config, or opens the client's own
-  /// install step, then reads the config back to show the result.
   func connect(_ id: ClientID) {
     guard let context = clientContext, let access = clientAccess,
       let index = clients.firstIndex(where: { $0.id == id }),
@@ -307,7 +296,6 @@ final class AppModel {
     }
   }
 
-  /// A connected assistant retires the connect card for good.
   private func settleConnectIfConnected() {
     guard !connectSettled, clients.contains(where: { $0.link == .connected }) else { return }
     connectSettled = true
@@ -325,16 +313,13 @@ final class AppModel {
     }
   }
 
-  /// Opening the menu, or coming back to the Settings window, checks. A grant
-  /// that macOS gives only to a new helper gets one, so turning a switch in
-  /// System Settings and coming back is all a permission asks.
+  /// macOS gives some grants only to a new helper, so coming back from System
+  /// Settings starts one.
   func opened() async {
     await refresh()
     await recheckIfStale()
   }
 
-  /// Restarts a helper that lacks a launch-time grant, unless it started
-  /// moments ago. Check again restarts it either way.
   private func recheckIfStale() async {
     guard let controller, let diagnosis, diagnosis.grantNeedsRestartToCheck,
       await !controller.helperIsFresh(diagnosis.processID)
@@ -342,8 +327,6 @@ final class AppModel {
     recheck(announce: false)
   }
 
-  /// A permission's Check again. `announce` says so when the permission is
-  /// still missing afterwards.
   func recheck(announce: Bool = true) {
     guard diagnosis?.grantNeedsRestartToCheck == true else {
       Task { await refresh() }
@@ -355,7 +338,6 @@ final class AppModel {
     }
   }
 
-  /// Not now on the connect card. The Connections page still connects.
   func dismissConnect() {
     connectSettled = true
     milestones.mark(.skippedConnect)
@@ -373,19 +355,16 @@ final class AppModel {
     }
   }
 
-  /// The consent button for replacing an install from before 2.0.
   func migrate() {
     change(.starting) { try await $0.migrate() } then: { _ in self.announce(.connected) }
   }
 
   func request(_ permission: SetupPermission) {
     guard let controller, busy == nil else { return }
-    generation += 1
-    busy = .askingPermission
-    notice = nil
-    problem = nil
-    actionTask = Task {
-      var permissionProblem: String?
+    begin(.askingPermission) { [self] in
+      @MainActor func fail(_ message: String) {
+        failure = ActionFailure(message: message) { $0.diagnosis?.grants(permission) == true }
+      }
       do {
         let result = try await withDeadline(seconds: permissionDeadline) { @MainActor in
           // The Contacts prompt belongs to this app, so bring it forward.
@@ -393,36 +372,33 @@ final class AppModel {
           return try await controller.requestPermission(permission)
         }
         if !result.authorized {
-          permissionProblem =
+          fail(
             result.status == .denied
-            ? "Access is off. You can enable iMessage Max in Privacy & Security, then check again."
-            : (result.status == .messagesNotRunning
-              ? "Messages did not start. Check again."
-              : "macOS did not finish the permission request. Open Privacy & Security and check again.")
+              ? "Access is off. You can enable iMessage Max in Privacy & Security, then check again."
+              : (result.status == .messagesNotRunning
+                ? "Messages did not start. Check again."
+                : "macOS did not finish the permission request. Open Privacy & Security and check again."))
         }
-      } catch { permissionProblem = error.localizedDescription }
+      } catch { fail(error.localizedDescription) }
       show(await controller.inspect())
-      let confirmed = diagnosis?.grants(permission) == true
-      if confirmed { problem = nil } else if let permissionProblem { problem = permissionProblem }
-      if confirmed { announce(.granted(permission)) } else { note(.setupUnfinished) }
-      busy = nil
+      if diagnosis?.grants(permission) == true {
+        announce(.granted(permission))
+      } else {
+        note(.setupUnfinished)
+      }
       if diagnosis?.missingGrant == nil && !milestones.reached(.welcomedSetup) {
         celebration += 1
         milestones.mark(.welcomedSetup)
       }
-      actionTask = nil
     }
   }
 
-  /// Copies the app into Applications, opens the copy and quits. The copy
-  /// loses the quarantine flag so it is not translocated again.
+  /// The copy loses the quarantine flag so it is not translocated again.
   func moveToApplications() {
     guard busy == nil else { return }
-    busy = .moving
-    problem = nil
     let source = Bundle.main.bundleURL
     let destination = AppMover.destination(home: FileManager.default.homeDirectoryForCurrentUser)
-    actionTask = Task {
+    begin(.moving) { [self] in
       do {
         let target = try await Self.offMainActor {
           try AppMover.install(source, into: destination, beforeReplacing: Self.quitCopy(at:))
@@ -436,22 +412,20 @@ final class AppModel {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         _ = try await NSWorkspace.shared.openApplication(at: target, configuration: configuration)
+        busy = nil  // Quitting waits for a busy action, and this one is what quits.
         NSApp.terminate(nil)
       } catch let error as AppMover.Failure {
-        problem = error.localizedDescription
+        failure = ActionFailure(message: error.localizedDescription)
         log.error("Move to Applications refused: \(error.localizedDescription, privacy: .public)")
       } catch {
-        problem =
-          "iMessage Max could not move itself. Drag it into Applications, then open it from there."
+        failure = ActionFailure(
+          message:
+            "iMessage Max could not move itself. Drag it into Applications, then open it from there.")
         log.error("Move to Applications failed: \(error.localizedDescription, privacy: .public)")
       }
-      busy = nil
-      actionTask = nil
     }
   }
 
-  /// The copy in Applications may be running. Its files are about to be
-  /// replaced, so it quits first, within five seconds, or the move stops.
   nonisolated private static func quitCopy(at target: URL) throws {
     let target = target.standardizedFileURL
     let running = NSWorkspace.shared.runningApplications.filter {
@@ -466,8 +440,6 @@ final class AppModel {
     throw AppMover.Failure.copyStillRunning
   }
 
-  /// Runs file work on a Dispatch queue, so a large copy or the wait for a
-  /// running copy to quit never blocks the main thread.
   nonisolated private static func offMainActor<T: Sendable>(
     _ work: @escaping @Sendable () throws -> T
   ) async throws -> T {
@@ -479,6 +451,7 @@ final class AppModel {
   }
 
   func setLaunchAtLogin(_ enabled: Bool) {
+    failure = nil
     do {
       if enabled {
         try SMAppService.mainApp.register()
@@ -486,17 +459,22 @@ final class AppModel {
         try SMAppService.mainApp.unregister()
       }
       loginStatus = SMAppService.mainApp.status
-    } catch { problem = "Could not change launch at login. \(error.localizedDescription)" }
+    } catch {
+      failure = ActionFailure(
+        message: "Could not change launch at login. \(error.localizedDescription)"
+      ) { $0.opensAtLogin == enabled }
+    }
   }
 
   /// The helper reads the setting as it stops, so this needs no restart.
   func setKeepRunning(_ on: Bool) {
     guard let controller else { return }
     let setting = KeepRunningSetting(configuration: controller.configuration)
+    failure = nil
     do {
       try setting.set(on)
     } catch {
-      problem = error.localizedDescription
+      failure = ActionFailure(message: error.localizedDescription) { $0.keepRunning == on }
     }
     keepRunning = setting.isOn
   }
@@ -506,10 +484,11 @@ final class AppModel {
   func setKeepAwake(_ on: Bool) {
     guard let controller else { return }
     let setting = KeepAwakeSetting(configuration: controller.configuration)
+    failure = nil
     do {
       try setting.set(on)
     } catch {
-      problem = error.localizedDescription
+      failure = ActionFailure(message: error.localizedDescription) { $0.keepAwake == on }
     }
     keepAwake = setting.isOn
   }
@@ -530,10 +509,8 @@ final class AppModel {
 
   func show(_ page: SettingsPage) { history.go(page) }
 
-  /// The user saw the news in the menu or the sidebar.
   func newsSeen() { triedNews = false }
 
-  /// Shows a notice where its action was, for a few seconds, and reads it out.
   private func note(_ shown: Notice) {
     noticeTimer?.cancel()
     notice = shown
@@ -546,7 +523,6 @@ final class AppModel {
       deadline: .now() + 4 + 0.04 * Double(shown.text.count), execute: timer)
   }
 
-  /// Reads a notice out with VoiceOver. The screen already shows the change.
   private func announce(_ notice: Notice) {
     guard let app = NSApp as NSApplication? else { return }
     NSAccessibility.post(
@@ -588,32 +564,46 @@ final class AppModel {
     await actionTask?.value
   }
 
-  /// Runs one service change, then shows the state it settled on, or the
-  /// error and the state as it is now.
   private func change(
     _ kind: Busy, _ operation: @escaping @Sendable (ServiceController) async throws -> ServiceState,
     then: @escaping (ServiceState) -> Void = { _ in }
   ) {
     guard let controller, busy == nil else { return }
-    generation += 1
-    busy = kind
-    problem = nil
-    notice = nil
     let deadline = changeDeadline
-    actionTask = Task {
+    let previous = diagnosis?.processID
+    begin(kind) { [self] in
       do {
         let latest = try await withDeadline(seconds: deadline) { try await operation(controller) }
         show(latest)
         then(latest)
         log.info("Service change verified")
       } catch {
+        failure = ActionFailure(message: error.localizedDescription) { model in
+          guard let service = model.service else { return false }
+          if kind == .stopping { return !service.isRunning }
+          // The helper from before a failed restart still answers.
+          return service.diagnosis.map { $0.processID != previous } ?? false
+        }
         show(await controller.inspect())
-        problem = error.localizedDescription
         log.error("Service change failed")
       }
+    }
+  }
+
+  private func begin(_ kind: Busy, _ work: @escaping @MainActor () async -> Void) {
+    generation += 1
+    busy = kind
+    failure = nil
+    notice = nil
+    actionTask = Task {
+      await work()
       busy = nil
       actionTask = nil
     }
+  }
+
+  private func clearFailureIfResolved() {
+    if failure?.isResolved(self) == true { failure = nil }
   }
 
   private func show(_ latest: ServiceState) {
@@ -628,13 +618,7 @@ final class AppModel {
         triedNews = true
       }
     }
-    problem =
-      switch latest {
-      case .portConflict: CoreError.conflict.localizedDescription
-      case .unresponsive:
-        "iMessage Max is running but not answering yet. Restart it if this lasts."
-      default: nil
-      }
+    clearFailureIfResolved()
   }
 
   private func celebrateConnection(recovering: Bool) {
@@ -664,8 +648,12 @@ final class AppModel {
   }
 }
 
+private struct ActionFailure {
+  let message: String
+  var isResolved: @MainActor (AppModel) -> Bool = { _ in false }
+}
+
 extension ServiceState {
-  /// One word for the diagnostic report.
   var summary: String {
     switch self {
     case .misplaced(let translocated): translocated ? "translocated" : "outside Applications"

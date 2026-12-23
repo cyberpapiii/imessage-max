@@ -165,26 +165,6 @@ final class ModernHTTPIntegrationTests: XCTestCase {
             XCTAssertEqual(result["protocolVersion"] as? String, "2025-11-25", "the legacy SDK initialize result")
         }
     }
-
-    func testLegacySessionFlowStillWorksAlongsideModernRequests() async throws {
-        let app = await makeTestTransport().application()
-        try await app.test(TestingSetup.router) { client in
-            let discover = try await client.post(
-                modernBody(method: "server/discover"), headers: modernHeaders(method: "server/discover")
-            )
-            XCTAssertEqual(discover.head.status, .ok)
-
-            let sessionId = try await client.initializeSession(protocolVersion: "2025-11-25")
-            let tools = try await client.post(
-                #"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
-                headers: jsonHeaders(sessionId: sessionId, protocolVersion: "2025-11-25")
-            )
-            XCTAssertEqual(tools.head.status, .ok)
-            let result = try XCTUnwrap(try decodeJSON(from: tools.body)["result"] as? [String: Any])
-            let toolList = try XCTUnwrap(result["tools"] as? [[String: Any]])
-            XCTAssertEqual(toolList.count, makeTestCatalog().tools.count)
-        }
-    }
 }
 
 private func assertHeaderMismatch(

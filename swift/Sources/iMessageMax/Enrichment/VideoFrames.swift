@@ -3,7 +3,6 @@ import CoreGraphics
 import Foundation
 import MCP
 
-/// Still frames from a video attachment, spread across its length.
 enum VideoFrames {
     static let count = 4
 
@@ -70,8 +69,6 @@ enum VideoFrames {
         return (duration, frames)
     }
 
-    /// get_attachment's reply for a video: its frames as images, with the
-    /// duration and each frame's time in the metadata.
     static func content(of file: AttachmentFile, variant: ImageVariant, processor: ImageProcessor) async throws -> TypedAttachmentContent {
         let (duration, frames) = try await extract(path: file.path, maxDimension: frameDimension(variant))
         let encoded = frames.compactMap { frame in processor.jpeg(frame.image).map { (seconds: frame.seconds, image: $0) } }

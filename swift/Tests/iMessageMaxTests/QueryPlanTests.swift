@@ -57,6 +57,57 @@ final class QueryPlanTests: XCTestCase {
         )
     }
 
+    /// A sender filter reads by handle, so a rare sender does not cost
+    /// a walk over every message.
+    func testSenderFiltersReadMessagesByHandle() async throws {
+        let fixture = try indexedHiddenChatFixture()
+        try fixture.execute("CREATE UNIQUE INDEX handle_id_service ON handle(id, service);")
+        let db = fixture.database()
+        for (person, resolver) in [
+            ("+15550000001", ContactResolver(seedCache: [:])),
+            ("Spam@example.com", ContactResolver(seedCache: [:])),
+            ("Pat", ContactResolver(seedCache: ["+15550000001": "Pat Lee", "spam@example.com": "Pat Lee"])),
+        ] {
+            let filter = await SenderFilter.resolve(person, resolver: resolver)
+            let predicate = try XCTUnwrap(filter).predicate
+            let recorded = try await plans {
+                _ = try db.query(
+                    """
+                    SELECT m.ROWID FROM message m
+                    JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+                    LEFT JOIN \(MessageRecord.senderJoin)
+                    WHERE \(predicate.sql) ORDER BY m.date DESC, m.ROWID DESC LIMIT 20
+                    """, params: predicate.params) { $0.int(0) }
+            }
+            let steps = try XCTUnwrap(recorded.first).filter { $0.hasPrefix("S") }
+            XCTAssertTrue(steps.first?.contains("message_idx_handle (handle_id=?") == true, "\(person): \(steps)")
+        }
+    }
+
+    /// Reactions are read once for the page. Reading them in a subquery for
+    /// each message walks every message that often, and hung search on a
+    /// real chat.db.
+    func testReactionsAreNotReadPerMessage() async throws {
+        let fixture = try indexedHiddenChatFixture()
+        let db = fixture.database()
+        for (tool, arguments) in [
+            ("search", ["query": "zebra"]), ("search", ["query": "zebr", "fuzzy": true]),
+            ("get_context", ["message_id": "msg_1"]), ("get_context", ["chat_id": "chat1", "contains": "zebra"]),
+            ("get_messages", ["chat_id": "chat1"]), ("get_unread", ["format": "messages"]),
+        ] as [(String, [String: Value])] {
+            let recorded = try await plans {
+                let json = try await callTool(tool, arguments, database: db)
+                XCTAssertNil(json["error"], "\(tool): \(json)")
+            }
+            XCTAssertFalse(recorded.isEmpty, tool)
+            for plan in recorded {
+                for (step, next) in zip(plan, plan.dropFirst()) where step.hasPrefix("CORRELATED") {
+                    XCTAssertFalse(next.hasPrefix("SCAN"), "\(tool) \(arguments) walks a table for each row: \(plan)")
+                }
+            }
+        }
+    }
+
     private func plans(_ body: () async throws -> Void) async rethrows -> [[String]] {
         Database.queryPlansForTesting = []
         defer { Database.queryPlansForTesting = nil }

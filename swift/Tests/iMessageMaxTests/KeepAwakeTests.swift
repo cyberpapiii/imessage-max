@@ -4,7 +4,6 @@ import Synchronization
 import XCTest
 @testable import iMessageMax
 
-/// 088 finding #20: the opt-in Keep this Mac awake setting.
 final class KeepAwakeTests: XCTestCase {
     private final class FakeAssertions: Sendable {
         let held = Mutex<Set<IOPMAssertionID>>([])
@@ -54,8 +53,6 @@ final class KeepAwakeTests: XCTestCase {
         XCTAssertTrue(fake.held.withLock { $0.isEmpty })
     }
 
-    /// The timer applies a change with nobody calling diagnose, so toggling
-    /// the setting needs no restart.
     func testTheTimerAppliesAChangeWithoutARestart() async throws {
         let folder = try folder()
         let fake = FakeAssertions()
@@ -64,11 +61,8 @@ final class KeepAwakeTests: XCTestCase {
         defer { keeper.stop() }
 
         FileManager.default.createFile(atPath: marker(in: folder).path, contents: nil)
-        let deadline = ContinuousClock.now + .seconds(3)
-        while fake.held.withLock({ $0.isEmpty }), ContinuousClock.now < deadline {
-            await AsyncTimeout.sleep(.milliseconds(20))
-        }
-        XCTAssertEqual(fake.held.withLock { $0.count }, 1)
+        let held = await eventually { fake.held.withLock { $0.count } == 1 }
+        XCTAssertTrue(held)
     }
 
     func testStopReleasesTheAssertion() throws {
@@ -82,8 +76,6 @@ final class KeepAwakeTests: XCTestCase {
         XCTAssertTrue(fake.held.withLock { $0.isEmpty })
     }
 
-    /// A refused assertion is tried once per toggle, not every tick, and is
-    /// reported as requested but not held.
     func testARefusedAssertionIsReportedAndNotRetriedEveryTick() throws {
         let folder = try folder()
         FileManager.default.createFile(atPath: marker(in: folder).path, contents: nil)
@@ -127,8 +119,8 @@ final class KeepAwakeTests: XCTestCase {
         XCTAssertEqual(SleepSettings(activePreferences: nil, systemSettings: nil, powerSource: nil), SleepSettings())
     }
 
-    /// This Mac's own setting reads without crashing; pmset reads the same
-    /// functions, so a Mac with power management reports minutes.
+    /// pmset reads the same functions, so a Mac with power management reports
+    /// minutes.
     func testCurrentSleepSettingsRead() {
         XCTAssertNotNil(SleepSettings.current().sleepMinutes)
     }

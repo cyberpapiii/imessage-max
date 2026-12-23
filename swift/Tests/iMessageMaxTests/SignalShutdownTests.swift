@@ -44,26 +44,42 @@ final class SignalShutdownTests: XCTestCase {
         let server = try SpawnedServer(stayStopped: false)
         XCTAssertTrue(server.waitForStderr(containing: "Socket listening path="), server.stderr)
         let session = try initializeSession(port: server.port, authorization: server.authorization)
-        let stream = try connectLoopback(port: server.port)
+        let stream = try openSSEStream(port: server.port, session: session, authorization: server.authorization)
         defer { close(stream) }
-        setRecvTimeout(stream, seconds: 5)
-        try writeAll(stream, """
-            GET / HTTP/1.1\r\n\
-            Host: 127.0.0.1\r\n\
-            Authorization: \(server.authorization)\r\n\
-            Accept: text/event-stream\r\n\
-            Mcp-Session-Id: \(session)\r\n\
-            \r\n
-            """)
-        let head = try readUntilDoubleCRLF(stream)
-        XCTAssertTrue(head.hasPrefix("HTTP/1.1 200"), "SSE stream did not open: \(head)")
 
         try server.terminate(within: 5, expecting: 0, signal: GracefulStop.signal)
         var info = stat()
         XCTAssertEqual(lstat(server.socketPath, &info), -1, "the socket outlived a SIGUSR1 stop")
     }
 
-    /// The companion's toggle reaches a running helper, with no restart.
+    func testACallOverTheSocketIsAnsweredBeforeSIGTERMEndsTheServer() throws {
+        let home = try HomeWithLockableMessages()
+        for call in [
+            modernBody(id: 7, method: "tools/call", params: #""name":"list_chats","arguments":{}"#),
+            #"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_chats","arguments":{}}}"#,
+        ] {
+            let server = try SpawnedServer(home: home.path)
+            XCTAssertTrue(server.waitForStderr(containing: "Socket listening path="), server.stderr)
+            let caller = try connectClient(SocketPath.resolve(override: server.socketPath))
+            defer { close(caller) }
+            let idle = try connectClient(SocketPath.resolve(override: server.socketPath))
+            defer { close(idle) }
+
+            try home.lock()
+            writeLine(caller, call)
+            Thread.sleep(forTimeInterval: 0.2)
+            server.signal(SIGTERM)
+            XCTAssertNil(try LineReader(idle).nextLine(timeout: 5), "an idle connection closes at once")
+            Thread.sleep(forTimeInterval: 0.2)
+            try home.unlock()
+
+            let reply = try LineReader(caller).nextJSON()
+            XCTAssertEqual(reply["id"] as? Int, 7)
+            XCTAssertNotNil(reply["result"], "\(reply)")
+            XCTAssertEqual(try server.waitForExit(within: 5), 0, server.stderr)
+        }
+    }
+
     func testTheSettingIsReadWhenTheServerStops() throws {
         let turnedOff = try SpawnedServer(stayStopped: false)
         try turnedOff.setStayStopped(true)
@@ -77,19 +93,8 @@ final class SignalShutdownTests: XCTestCase {
     func testServerWithAnOpenSSEStreamExitsZeroOnSIGTERM() throws {
         let server = try SpawnedServer()
         let session = try initializeSession(port: server.port, authorization: server.authorization)
-        let stream = try connectLoopback(port: server.port)
+        let stream = try openSSEStream(port: server.port, session: session, authorization: server.authorization)
         defer { close(stream) }
-        setRecvTimeout(stream, seconds: 5)
-        try writeAll(stream, """
-            GET / HTTP/1.1\r\n\
-            Host: 127.0.0.1\r\n\
-            Authorization: \(server.authorization)\r\n\
-            Accept: text/event-stream\r\n\
-            Mcp-Session-Id: \(session)\r\n\
-            \r\n
-            """)
-        let head = try readUntilDoubleCRLF(stream)
-        XCTAssertTrue(head.hasPrefix("HTTP/1.1 200"), "SSE stream did not open: \(head)")
 
         try server.terminate(within: 5)
     }
@@ -170,7 +175,6 @@ final class PortInUseTests: XCTestCase {
         XCTAssertEqual(waiting["port"] as? Int, first.port)
         XCTAssertNotNil(waiting["fix"], "\(waiting)")
 
-        // Past the first retries: still up, and the line was logged once.
         Thread.sleep(forTimeInterval: 2.5)
         XCTAssertTrue(second.isRunning, second.stderr)
         XCTAssertEqual(second.stderr.components(separatedBy: inUse).count - 1, 1, second.stderr)
@@ -206,8 +210,6 @@ final class PortInUseTests: XCTestCase {
         XCTAssertTrue(reason.contains(folder), reason)
     }
 
-    /// diagnose's `http` field, asked over the helper's socket on the
-    /// stateless lane, as a stdio bridge would.
     private func diagnoseOverSocket(_ path: String) throws -> [String: Any] {
         let fd = try connectClient(SocketPath.resolve(override: path))
         defer { close(fd) }
@@ -229,18 +231,16 @@ final class UpdateRestartTests: XCTestCase {
         let folder = URL(fileURLWithPath: try makeShortTempFolder())
         defer { try? FileManager.default.removeItem(at: folder) }
         let executable = folder.appendingPathComponent("imessage-max")
-        try FileManager.default.copyItem(at: try SpawnedServer.binary(), to: executable)
-        // Keep running off: a quit would leave the helper down, an update must not.
+        try FileManager.default.copyItem(at: try helperBinary(), to: executable)
         let server = try SpawnedServer(stayStopped: true, executable: executable)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(server.isRunning, server.stderr)
 
         // As brew and ditto do: a new file, so a new inode, at the same path.
         let staged = folder.appendingPathComponent("imessage-max.new")
-        try FileManager.default.copyItem(at: try SpawnedServer.binary(), to: staged)
+        try FileManager.default.copyItem(at: try helperBinary(), to: staged)
         XCTAssertEqual(rename(staged.path, executable.path), 0)
 
-        // One read to see it, one to see the copy finished, then a drain.
         let status = try server.waitForExit(within: 30)
         XCTAssertEqual(status, KeepRunning.relaunchExitCode, server.stderr)
         XCTAssertTrue(server.stderr.contains("Executable replaced on disk"), server.stderr)
@@ -257,6 +257,29 @@ final class UpdateRestartTests: XCTestCase {
     }
 }
 
+/// A home folder with a fixture chat.db. While it is locked, a tool that
+/// reads it waits, for up to the server's one-second busy timeout.
+private final class HomeWithLockableMessages {
+    let path: String
+    private let messages: ToolTestDatabase
+
+    init() throws {
+        path = try makeShortTempFolder()
+        let folder = path + "/Library/Messages"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let fixture = try ToolTestDatabase(name: "shutdown")
+        try withExtendedLifetime(fixture) {
+            try FileManager.default.copyItem(atPath: fixture.path, toPath: folder + "/chat.db")
+        }
+        messages = try ToolTestDatabase(attachingTo: folder + "/chat.db")
+    }
+
+    deinit { try? FileManager.default.removeItem(atPath: path) }
+
+    func lock() throws { try messages.execute("BEGIN EXCLUSIVE") }
+    func unlock() throws { try messages.execute("COMMIT") }
+}
+
 private final class SpawnedServer {
     let port: Int
     let authorization: String
@@ -271,8 +294,9 @@ private final class SpawnedServer {
     /// writes the Keep running opt-out beside the token, so SIGTERM exits 0.
     /// `port` nil picks a free one. With `waitsForHTTP` false, init returns
     /// once the server logs its start, whether or not it holds the port.
+    /// `home` replaces the folder `~` names, so tools read a chat.db there.
     init(
-        stayStopped: Bool = true, port: Int? = nil, waitsForHTTP: Bool = true, executable: URL? = nil,
+        stayStopped: Bool = true, port: Int? = nil, waitsForHTTP: Bool = true, executable: URL? = nil, home: String? = nil,
         prepare: (String) throws -> Void = { _ in }
     ) throws {
         // Short, so the socket path fits sun_path.
@@ -285,13 +309,16 @@ private final class SpawnedServer {
         FileManager.default.createFile(atPath: stderrURL.path, contents: nil)
 
         self.port = try port ?? freeLoopbackPort()
-        process.executableURL = try executable ?? Self.binary()
+        process.executableURL = try executable ?? helperBinary()
         process.arguments = [
             "--http", "--port", String(self.port),
             "--token-file", tokenURL.path,
             "--socket-path", socketPath,
             "--contacts-policy", "skip",
         ]
+        if let home {
+            process.environment = ProcessInfo.processInfo.environment.merging(["CFFIXED_USER_HOME": home]) { $1 }
+        }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = try FileHandle(forWritingTo: stderrURL)
@@ -331,6 +358,8 @@ private final class SpawnedServer {
         }
     }
 
+    func signal(_ signal: Int32) { kill(process.processIdentifier, signal) }
+
     @discardableResult
     func terminate(
         within seconds: TimeInterval, expecting status: Int32 = 0, signal: Int32 = SIGTERM,
@@ -349,7 +378,6 @@ private final class SpawnedServer {
 
     var stderr: String { (try? String(contentsOf: stderrURL, encoding: .utf8)) ?? "" }
 
-    /// Waits for the server to exit on its own, and returns its exit status.
     func waitForExit(within seconds: TimeInterval) throws -> Int32 {
         guard exited.wait(timeout: .now() + seconds) == .success else {
             throw SpawnError("server still running after \(seconds) s: \(Self.tail(stderrURL))")
@@ -369,12 +397,11 @@ private final class SpawnedServer {
         return true
     }
 
-    /// Runs the server binary with `arguments` until it exits by itself.
     static func runToExit(_ arguments: [String], within seconds: TimeInterval = 10) throws -> (status: Int32, stderr: String) {
         let process = Process()
         let exited = DispatchSemaphore(value: 0)
         let errors = Pipe()
-        process.executableURL = try binary()
+        process.executableURL = try helperBinary()
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
@@ -387,19 +414,6 @@ private final class SpawnedServer {
         }
         let text = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         return (process.terminationStatus, text)
-    }
-
-    static func binary() throws -> URL {
-        if let path = ProcessInfo.processInfo.environment["IMESSAGE_MAX_BINARY"] {
-            return URL(fileURLWithPath: path)
-        }
-        let besideTests = Bundle(for: SpawnedServer.self).bundleURL
-            .deletingLastPathComponent()
-            .appendingPathComponent("imessage-max")
-        guard FileManager.default.isExecutableFile(atPath: besideTests.path) else {
-            throw SpawnError("no imessage-max binary at \(besideTests.path); set IMESSAGE_MAX_BINARY")
-        }
-        return besideTests
     }
 
     private static func tail(_ url: URL, lines: Int = 5) -> String {

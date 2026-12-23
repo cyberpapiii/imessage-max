@@ -3,8 +3,6 @@ import Foundation
 import IMessageMaxContract
 import ServiceManagement
 
-/// Every part of macOS the controller touches. Tests and the design harness
-/// replace it; the controller's rules stay the same.
 public protocol ServiceSystem: Sendable {
   func agentStatus(plistName: String) async -> AgentStatus
   /// nil when launchd has no job with this label.
@@ -47,9 +45,7 @@ public enum SystemCommand: Sendable, Equatable {
 public struct LiveServiceSystem: ServiceSystem {
   private let client: ServiceClient
 
-  public init(tokenFile: URL? = nil) {
-    client = tokenFile.map(ServiceClient.init(tokenFile:)) ?? ServiceClient()
-  }
+  public init(tokenFile: URL) { client = ServiceClient(tokenFile: tokenFile) }
 
   public func agentStatus(plistName: String) async -> AgentStatus {
     switch SMAppService.agent(plistName: plistName).status {
@@ -138,8 +134,8 @@ public struct LiveServiceSystem: ServiceSystem {
     }
   }
 
-  /// Reads only the log's last 64 KB: a failing helper logs a few lines a
-  /// launch, and the log can grow to megabytes.
+  /// A failing helper logs a few lines a launch, and the log can grow to
+  /// megabytes.
   public func startupFailure(log: URL) async -> String? {
     guard let handle = try? FileHandle(forReadingFrom: log) else { return nil }
     defer { try? handle.close() }

@@ -1,8 +1,8 @@
 import Foundation
 
-/// One `message` row as every tool reads it. `text` is already extracted,
-/// because Messages.app often leaves `message.text` empty and keeps the text
-/// only in the `attributedBody` typedstream.
+/// `text` is already extracted, because Messages.app often leaves
+/// `message.text` empty and keeps the text only in the `attributedBody`
+/// typedstream. It is nil once the message is unsent.
 struct MessageRecord {
     let id: Int64
     let guid: String
@@ -48,7 +48,7 @@ struct MessageRecord {
     init(_ row: SQLiteRow) {
         id = row.int(0)
         guid = row.string(1) ?? ""
-        text = MessageTextExtractor.extract(text: row.string(2), attributedBody: row.blob(3))
+        let body = MessageTextExtractor.extract(text: row.string(2), attributedBody: row.blob(3))
         date = row.optionalInt(4)
         isFromMe = row.int(5) != 0
         senderHandle = row.string(6)
@@ -61,12 +61,12 @@ struct MessageRecord {
             dateEdited: row.optionalInt(12) ?? 0,
             dateRetracted: row.optionalInt(13) ?? 0,
             summaryInfo: row.blob(14),
-            hasText: !(text ?? "").isEmpty
+            hasText: !(body ?? "").isEmpty
         )
+        text = edit == .unsent ? nil : body
     }
 }
 
-/// What the sender did to a message after sending it.
 enum MessageEdit: Equatable {
     case none
     case edited
@@ -77,8 +77,8 @@ enum MessageEdit: Equatable {
     /// of an unsent part, so a row with `rp` entries and no text left was
     /// unsent. This check comes before `date_edited`, which an unsent row
     /// may carry too.
-    init(dateEdited: Int64, dateRetracted: Int64, summaryInfo: Data?, hasText: Bool) {
-        if dateRetracted != 0 || (!hasText && Self.hasUnsentParts(summaryInfo)) {
+    init(dateEdited: Int64, dateRetracted: Int64, summaryInfo: Data?, hasText: @autoclosure () -> Bool) {
+        if dateRetracted != 0 || (Self.hasUnsentParts(summaryInfo) && !hasText()) {
             self = .unsent
         } else {
             self = dateEdited != 0 ? .edited : .none

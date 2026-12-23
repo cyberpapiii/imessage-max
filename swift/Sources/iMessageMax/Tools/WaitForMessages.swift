@@ -2,10 +2,10 @@ import Foundation
 import MCP
 
 struct WaitForMessagesResponse: Encodable {
-    enum Status: String, Encodable {
-        /// `messages` holds at least one new message that matches.
+    enum Status: String, CaseIterable, Encodable {
         case messages
-        /// Nothing matching arrived before the timeout.
+        /// Nothing matching arrived before the timeout, or `cursor_reset` is true
+        /// and the wait ended early.
         case timeout
         /// The server is stopping or restarting, for example for an update.
         case stopping
@@ -23,8 +23,6 @@ struct WaitForMessagesResponse: Encodable {
     }
 }
 
-/// Blocks until a new message that matches arrives, so an agent can wait for
-/// a reply in one call instead of polling get_messages_since.
 struct WaitForMessagesTool: Sendable {
     /// Codex stops a tool call after 60 s by default, and the HTTP
     /// listener closes a connection idle for 60 s, so a wait stays under both.
@@ -66,7 +64,10 @@ struct WaitForMessagesTool: Sendable {
                     "limit": .bounded(GetMessagesSinceTool.limit),
                 ]
             ),
-            outputSchema: OutputSchema.inbox(wait: true),
+            outputSchema: OutputSchema.object(
+                GetMessagesSinceTool.replyFields.merging(["status": "string"]) { _, new in new },
+                optional: GetMessagesSinceTool.optionalReplyFields,
+                choices: ["status": WaitForMessagesResponse.Status.allCases.map(\.rawValue)]),
             annotations: .init(
                 title: "Wait for Messages",
                 readOnlyHint: true,
@@ -87,14 +88,7 @@ struct WaitForMessagesTool: Sendable {
     private func executeImpl(args: [String: Value]) async throws -> WaitForMessagesResponse {
         let chat = try args["chat_id"]?.stringValue.map { try ChatIdentifier.resolve($0, db: db) }
         let sender = await SenderFilter.resolve(args["from_person"]?.stringValue, resolver: resolver)
-        // A message I send in a 1:1 chat carries the other person's handle,
-        // so from_person alone would count it as theirs.
-        let incomingOnly =
-            switch sender {
-            case .me: false
-            case .some: true
-            case nil: !(args["include_from_me"]?.boolValue ?? false)
-            }
+        let incomingOnly = sender == nil && !(args["include_from_me"]?.boolValue ?? false)
         let deadline = ContinuousClock.now + .seconds(Self.timeout.read(args))
         let generation = arrivals.generation
         let start: Int
@@ -145,8 +139,6 @@ struct WaitForMessagesTool: Sendable {
         }
     }
 
-    /// The page with `since_rowid` set to the cursor the call started from,
-    /// so a caller sees the whole range the wait covered.
     private static func response(_ status: WaitForMessagesResponse.Status, _ page: GetMessagesSinceResponse, since start: Int) -> WaitForMessagesResponse {
         var page = page
         page.sinceRowid = start

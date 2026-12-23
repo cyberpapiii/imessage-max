@@ -3,43 +3,13 @@ import XCTest
 @testable import iMessageMax
 
 final class GetUnreadToolTests: XCTestCase {
-    func testSummaryReportsMoreWhenTruncated() async throws {
-        let fixture = try ToolTestDatabase(name: "unread-more")
-        let base = AppleTime.fromDate(Date().addingTimeInterval(-3600))
-        let sec: Int64 = 1_000_000_000
-
-        for index in 1...6 {
-            try fixture.insertHandle(rowId: index, handle: "+1555000000\(index)")
-            try fixture.insertChat(rowId: index, guid: "unread-chat-\(index)", displayName: "Chat \(index)")
-            try fixture.joinChatHandle(chatId: index, handleId: index)
-            try fixture.insertMessage(
-                rowId: index,
-                guid: "unread-msg-\(index)",
-                text: "unread \(index)",
-                date: base + Int64(index) * sec,
-                isFromMe: false,
-                isRead: false,
-                handleId: index
-            )
-            try fixture.joinChatMessage(chatId: index, messageId: index)
-        }
-
-        let tool = GetUnread(database: fixture.database(), contactResolver: makeSeededResolver())
-        let responseAny = try await tool.execute(
-            params: GetUnread.Parameters(since: "all", format: .summary, limit: 5)
-        )
-        let response = try XCTUnwrap(responseAny as? UnreadSummaryResponse)
-        XCTAssertEqual(response.chats.count, 5)
-        XCTAssertTrue(response.more)
-    }
-
     func testChatNotFoundErrorIsValidJSON() async throws {
         let fixture = try ToolTestDatabase(name: "unread-badid")
         let tool = GetUnread(database: fixture.database(), contactResolver: makeSeededResolver())
         let hostile = "abc\"\\def"
         do {
             _ = try await tool.execute(
-                params: GetUnread.Parameters(chatId: hostile, since: "all", format: .summary, limit: 5)
+                params: GetUnread.Parameters(chatId: hostile, format: .summary, limit: 5)
             )
             XCTFail("expected ToolFailure")
         } catch let error as ToolFailure {
@@ -60,7 +30,7 @@ final class GetUnreadToolTests: XCTestCase {
         let tool = GetUnread(database: fixture.database(), contactResolver: makeSeededResolver())
 
         let summaryHiddenAny = try await tool.execute(
-            params: GetUnread.Parameters(since: "all", format: .summary, limit: 5)
+            params: GetUnread.Parameters(format: .summary, limit: 5)
         )
         let summaryHidden = try XCTUnwrap(summaryHiddenAny as? UnreadSummaryResponse)
         XCTAssertEqual(summaryHidden.chats.count, 1)
@@ -69,7 +39,7 @@ final class GetUnreadToolTests: XCTestCase {
         XCTAssertEqual(summaryHidden.filteredHidden, 2)
 
         let summaryShownAny = try await tool.execute(
-            params: GetUnread.Parameters(since: "all", format: .summary, limit: 5, includeFiltered: true)
+            params: GetUnread.Parameters(format: .summary, limit: 5, includeFiltered: true)
         )
         let summaryShown = try XCTUnwrap(summaryShownAny as? UnreadSummaryResponse)
         XCTAssertEqual(summaryShown.chats.count, 3)
@@ -77,7 +47,7 @@ final class GetUnreadToolTests: XCTestCase {
         XCTAssertNil(summaryShown.filteredHidden)
 
         let messagesHiddenAny = try await tool.execute(
-            params: GetUnread.Parameters(since: "all", format: .messages, limit: 5)
+            params: GetUnread.Parameters(format: .messages, limit: 5)
         )
         let messagesHidden = try XCTUnwrap(messagesHiddenAny as? UnreadMessagesResponse)
         XCTAssertEqual(messagesHidden.messages.count, 1)
@@ -86,7 +56,7 @@ final class GetUnreadToolTests: XCTestCase {
         XCTAssertEqual(messagesHidden.filteredHidden, 2)
 
         let messagesShownAny = try await tool.execute(
-            params: GetUnread.Parameters(since: "all", format: .messages, limit: 5, includeFiltered: true)
+            params: GetUnread.Parameters(format: .messages, limit: 5, includeFiltered: true)
         )
         let messagesShown = try XCTUnwrap(messagesShownAny as? UnreadMessagesResponse)
         XCTAssertEqual(messagesShown.messages.count, 3)
@@ -190,5 +160,18 @@ final class GetUnreadToolTests: XCTestCase {
         XCTAssertEqual(try decodeJSONArray(second["chats"]).first?["unread_count"] as? Int, 1)
         XCTAssertEqual(second["total_unread"] as? Int, 1)
         XCTAssertEqual(second["chats_with_unread"] as? Int, 1)
+    }
+
+    func testAPageEndingOnAnUndatedMessageHasACursor() async throws {
+        let fixture = try directChatFixture(name: "unread-null-date")
+        for row in 1...4 {
+            try fixture.insertMessage(rowId: row, guid: "N\(row)", text: "m\(row)", date: fixtureDay(row), isFromMe: false, handleId: 1)
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+        }
+        try fixture.execute("UPDATE message SET date = NULL WHERE ROWID IN (3, 4)")
+        let pages = try await collectPages(
+            "get_unread", ["format": "messages", "since": "all", "limit": 1], resultsKey: "messages", database: fixture.database()
+        )
+        XCTAssertEqual(pages.ids, ["msg_3", "msg_4", "msg_1", "msg_2"])
     }
 }

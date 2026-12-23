@@ -2,7 +2,7 @@ import Foundation
 import MCP
 
 /// Cursors name immutable snapshots. Reading the same cursor twice never
-/// consumes a change for another reader. No message body leaves the query.
+/// consumes a change for another reader. No message body is kept or returned.
 actor ChangeFeed {
     private struct State {
         let id: Int64
@@ -58,10 +58,8 @@ actor ChangeFeed {
                 "chat_id": .string(description: "Exact chat id"),
                 "cursor": .string(description: "Previous get_changes cursor for this chat")
             ], required: ["chat_id"]),
-            outputSchema: ["type": "object", "required": ["cursor", "changes", "gap"], "properties": [
-                "cursor": ["type": "string"], "changes": ["type": "array", "items": ["type": "object"]],
-                "gap": ["type": "boolean"]
-            ]],
+            outputSchema: OutputSchema.object(["cursor": "string", "changes": "array", "gap": "boolean"]),
+            gate: .history,
             annotations: .init(title: "Get Changes", readOnlyHint: true, destructiveHint: false,
                                idempotentHint: true, openWorldHint: false)
         ) { args in
@@ -76,7 +74,7 @@ actor ChangeFeed {
         let chat = try ChatIdentifier.resolve(raw, db: db)
         let cursor = args?["cursor"]?.stringValue
         if args?["cursor"] != nil && cursor.flatMap(UUID.init(uuidString:)) == nil {
-            throw ToolFailure("invalid_cursor", "Use the cursor returned by get_changes")
+            throw ToolFailure.invalidCursor(tool: "get_changes")
         }
         snapshots = snapshots.filter { ContinuousClock.now - $0.value.created < .seconds(900) }
         let previous = cursor.flatMap { snapshots[$0] }
@@ -132,7 +130,7 @@ actor ChangeFeed {
         let delivery = schema.has(.messageIsDelivered) ? "m.is_delivered" : "0"
         return try db.query("""
             SELECT m.ROWID, m.guid, \(schema.dateEditedSQL), \(schema.dateRetractedSQL),
-                   \(schema.summaryInfoSQL), length(m.text), m.associated_message_type,
+                   \(schema.summaryInfoSQL), CASE WHEN m.text IS NULL THEN m.attributedBody END, m.associated_message_type,
                    \(SQLFragments.associatedTargetGuid()), m.is_from_me, \(delivery), m.error, \(schema.associatedMessageEmojiSQL)
             FROM message m WHERE m.ROWID IN (
               SELECT DISTINCT message_id FROM chat_message_join WHERE chat_id = ?
@@ -141,7 +139,8 @@ actor ChangeFeed {
             """, params: [chat, window]) { row in
                 let edited = row.int(2)
                 let edit = MessageEdit(dateEdited: edited, dateRetracted: row.int(3),
-                                       summaryInfo: row.blob(4), hasText: row.int(5) > 0)
+                                       summaryInfo: row.blob(4),
+                                       hasText: MessageTextExtractor.extract(text: nil, attributedBody: row.blob(5))?.isEmpty == false)
                 let outbound = row.int(8) == 1
                 return State(id: row.int(0), guid: row.string(1) ?? "", edit: edit, editedAt: edited,
                              reaction: Int(row.int(6)), customEmoji: row.string(11), target: row.string(7),

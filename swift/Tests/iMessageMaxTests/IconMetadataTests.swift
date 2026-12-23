@@ -89,6 +89,12 @@ final class IconMetadataTests: XCTestCase {
             XCTAssertEqual(size.width, expectedDimension, path)
             XCTAssertEqual(size.height, expectedDimension, path)
         }
+        for size in [16, 32, 64, 128, 256, 512] {
+            XCTAssertEqual(
+                try Data(contentsOf: root.appendingPathComponent("mcpb/assets/icon-\(size).png")),
+                try Data(contentsOf: root.appendingPathComponent("assets/icons/icon-\(size).png")),
+                "the extension ships the source icon at \(size)")
+        }
     }
 
     func testCodexPluginManifestReferencesExistingPNGAssets() throws {

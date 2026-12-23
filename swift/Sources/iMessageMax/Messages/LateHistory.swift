@@ -11,51 +11,52 @@ import Foundation
 /// high-water date therefore arrived at least `threshold` after it was
 /// sent. Messages that queued while the Mac slept are dated after the last
 /// row seen before the sleep, so they are not late.
+///
+/// Every row before it counts, in any chat, because a sync can add thousands
+/// of old rows in a run. The date index answers that without reading the
+/// table: newest first, it skips only what arrived later. Dates in the future
+/// do not count, so one such row cannot mark everything after it late.
 enum LateHistory {
     static let threshold: TimeInterval = Seconds.hour
-    /// How many rows at or below the cursor set the starting high-water date.
-    static let baselineRows = 64
 
     static var thresholdNanoseconds: Int64 { Int64(threshold * 1_000_000_000) }
 
-    /// The high-water date of the rows at or below `rowid`, never later than
-    /// now, so one row with a future date cannot mark everything after it late.
-    static func baseline(db: Database, atOrBelow rowid: Int64, now: Date = Date()) throws -> Int64? {
-        let newest = try db.query(
-            """
-            SELECT MAX(date) FROM (
-                SELECT date FROM message WHERE ROWID <= ? ORDER BY ROWID DESC LIMIT \(baselineRows)
-            )
-            """,
-            params: [rowid]
+    static func highWater(db: Database, before rowid: Int64, now: Date = Date()) throws -> Int64? {
+        try db.query(
+            "SELECT date FROM message WHERE +ROWID < ? AND date <= ? ORDER BY date DESC LIMIT 1",
+            params: [rowid, AppleTime.fromDate(now)]
         ) { $0.optionalInt(0) }.first ?? nil
-        return newest.map { min($0, AppleTime.fromDate(now)) }
     }
 
-    /// Whether a row dated `date` is late against the high-water date of the
-    /// rows before it.
     static func isLate(_ date: Int64?, highWater: Int64?) -> Bool {
         guard let date, let highWater, date > 0 else { return false }
         return highWater - date > thresholdNanoseconds
     }
 
-    /// Tracks the high-water date while rows are read in ROWID order.
-    struct Tracker {
-        private(set) var highWater: Int64?
-        private let ceiling: Int64
-
-        init(baseline: Int64?, now: Date = Date()) {
-            highWater = baseline
-            ceiling = AppleTime.fromDate(now)
-        }
-
-        /// Returns whether the row is late, then counts its date.
-        mutating func observe(_ date: Int64?) -> Bool {
-            let late = LateHistory.isLate(date, highWater: highWater)
-            if let date, date > 0 {
-                highWater = min(max(highWater ?? date, date), ceiling)
+    /// The ids of the late rows among `rows`, which are in ROWID order.
+    static func late(among rows: [(id: Int64, date: Int64?)], db: Database, now: Date = Date()) throws -> Set<Int64> {
+        guard let first = rows.first, let last = rows.last else { return [] }
+        var highWater = try highWater(db: db, before: first.id, now: now)
+        // The newest date to arrive between each row and the one before it.
+        var newest = [Int64?](repeating: nil, count: rows.count)
+        try db.visit(
+            "SELECT ROWID, date FROM message WHERE +ROWID >= ? AND +ROWID < ? AND date > ? AND date <= ?",
+            params: [first.id, last.id, highWater ?? Int64.min, AppleTime.fromDate(now)]
+        ) { row in
+            let id = row.int(0)
+            var low = 0
+            var high = rows.count - 1
+            while low < high {
+                let middle = (low + high) / 2
+                if rows[middle].id > id { high = middle } else { low = middle + 1 }
             }
-            return late
+            newest[low] = max(newest[low] ?? .min, row.int(1))
         }
+        var late = Set<Int64>()
+        for (row, arrived) in zip(rows, newest) {
+            if let arrived { highWater = max(highWater ?? arrived, arrived) }
+            if isLate(row.date, highWater: highWater) { late.insert(row.id) }
+        }
+        return late
     }
 }

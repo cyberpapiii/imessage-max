@@ -9,8 +9,6 @@ struct ResolvedSendTarget {
     let target: SendTarget
     let deliveredTo: [String]
     let chat: ChatReference?
-    /// The recipient's handle for a `to:` send. Verification also looks for
-    /// the message in the handle's other chats, to catch a misrouted send.
     var recipientHandle: String? = nil
     /// chat.db has no handle row for `recipientHandle`: this send starts the
     /// first conversation with it.
@@ -24,7 +22,6 @@ enum SendResolution {
 }
 
 enum AmbiguityReason: Equatable {
-    /// More than one contact number or email matches the name.
     case multipleMatches
     /// The name is only part of the one matching contact's name, and Messages
     /// has never seen that contact's handle: "Sam" must not start a first
@@ -79,40 +76,41 @@ struct SendResolver: Sendable {
     }
 
     private func resolveRecipient(_ to: String) async -> SendResolution {
-        if to.hasPrefix("+") || PhoneUtils.isPhoneNumber(to) {
-            return await resolvePhoneNumber(to)
+        switch PersonReference(to, region: resolver.region) {
+        case .number(let number): return await resolveNumber(number, written: to)
+        case .unreadableNumber(let text): return await resolveUnreadableNumber(text)
+        case .email(let email): return await resolveEmail(email)
+        case .name(let name): return await resolveContactName(name)
         }
-
-        if PhoneUtils.isEmail(to) {
-            return await resolveEmail(to)
-        }
-
-        return await resolveContactName(to)
     }
 
     /// "+" and 7 digits, the shortest E.164 numbers in use. A shorter one
     /// is a short code, which only an existing conversation can reach.
     static let shortestNewNumber = 8
 
-    private func resolvePhoneNumber(_ phone: String) async -> SendResolution {
-        let raw = phone.trimmingCharacters(in: .whitespaces)
-        let normalized = PhoneUtils.normalizeToE164(raw, region: resolver.region)
-        if normalized == nil && raw.hasPrefix("+") {
-            return .failure("Invalid phone number format: \(phone)")
-        }
-
+    private func resolveNumber(_ number: String, written: String) async -> SendResolution {
         do {
-            var known = try HandleLookup.messagesHandle(for: normalized ?? raw, db: db)
-            if known == nil, let normalized, normalized != raw {
-                known = try HandleLookup.messagesHandle(for: raw, db: db)
+            let raw = written.trimmingCharacters(in: .whitespacesAndNewlines)
+            let known = try HandleLookup.messagesHandle(for: number, db: db)
+                ?? HandleLookup.messagesHandle(for: raw, db: db)
+            if known == nil, number.count < Self.shortestNewNumber {
+                return .failure("No conversation found with \(written)")
             }
-            if known == nil, let normalized, normalized.count < Self.shortestNewNumber {
-                return .failure("No conversation found with \(phone)")
+            return try await resolvedAddress(known ?? number, isNew: known == nil)
+        } catch {
+            return .failure(ClientErrorMessages.sanitized(error))
+        }
+    }
+
+    private func resolveUnreadableNumber(_ text: String) async -> SendResolution {
+        if text.hasPrefix("+") {
+            return .failure("Invalid phone number format: \(text)")
+        }
+        do {
+            guard let known = try HandleLookup.messagesHandle(for: text, db: db) else {
+                return await resolveContactName(text)
             }
-            guard let handle = known ?? normalized else {
-                return await resolveContactName(phone)
-            }
-            return try await resolvedAddress(handle, isNew: known == nil)
+            return try await resolvedAddress(known, isNew: false)
         } catch {
             return .failure(ClientErrorMessages.sanitized(error))
         }
@@ -121,8 +119,7 @@ struct SendResolver: Sendable {
     private func resolveEmail(_ email: String) async -> SendResolution {
         do {
             let known = try HandleLookup.messagesHandle(for: email, db: db)
-            let handle = known ?? email.trimmingCharacters(in: .whitespaces).lowercased()
-            return try await resolvedAddress(handle, isNew: known == nil)
+            return try await resolvedAddress(known ?? email, isNew: known == nil)
         } catch {
             return .failure(ClientErrorMessages.sanitized(error))
         }
@@ -146,9 +143,8 @@ struct SendResolver: Sendable {
         if matches.count == 1 {
             let match = matches[0]
             do {
-                // A number saved without a country
-                // code is read in the Mac's region, as Messages reads it, and
-                // one that cannot be read that way never reaches the cache.
+                // A number saved without a country code is read in the Mac's
+                // region, as Messages reads it.
                 let known = try HandleLookup.messagesHandle(for: match.handle, db: db)
                 if known == nil, !Self.isFullName(name, of: match.name) {
                     return .ambiguous(
@@ -191,25 +187,18 @@ struct SendResolver: Sendable {
         )
     }
 
-    /// Whether `query` names every word of `name`, ignoring case, so a
-    /// prefix ("Sam" for "Samira Khan") is not a full name.
     private static func isFullName(_ query: String, of name: String) -> Bool {
-        func words(_ text: String) -> [String] {
-            text.lowercased().split(whereSeparator: { $0.isWhitespace || $0 == "-" }).map(String.init)
-        }
-        return words(query) == words(name)
+        ContactResolver.nameWords(query) == ContactResolver.nameWords(name)
     }
 
-    /// A recipient goes through their existing 1:1 chat when there is one,
-    /// whatever its service, so the send lands where Messages would put it
-    /// and verification reads the chat that was used. A participant send
-    /// always goes over iMessage: with only an SMS or RCS DM it reached a
+    /// The existing 1:1 chat, whatever its service, is where Messages would
+    /// put the send. A participant send goes over iMessage whenever an
+    /// iMessage account is turned on: with only an SMS or RCS DM it reached a
     /// different chat, and the check of the DM reported a false mismatch.
-    /// Only a handle with no DM goes through the iMessage participant.
     private func participantTarget(handle: String, displayName: String, isNew: Bool) async throws -> ResolvedSendTarget {
         guard let direct = try HandleLookup.latestDirectChat(for: handle, db: db) else {
             return ResolvedSendTarget(
-                target: .participant(handle: handle, chatId: nil),
+                target: .participant(handle: handle),
                 deliveredTo: [displayName],
                 chat: nil,
                 recipientHandle: handle,

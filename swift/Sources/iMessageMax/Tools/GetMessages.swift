@@ -26,16 +26,19 @@ struct GetMessagesResponse: Encodable {
         let media: [MediaInfo]?
         let attachments: [MessageAttachmentSummary]?
         let links: [String]?
-        var sessionId: String?
-        var sessionStart: Bool?
-        var sessionGapHours: Double?
+        let sessionId: String?
+        let sessionStart: Bool?
+        let sessionGapHours: Double?
         let event: GroupEvent?
         let replyTo: String?
         let replyCount: Int?
         let edited: Bool?
         let unsent: Bool?
 
-        init(_ message: RenderedMessage, media: [MediaInfo]?, attachments: [MessageAttachmentSummary]?) {
+        init(
+            _ message: RenderedMessage, media: [MediaInfo]?, attachments: [MessageAttachmentSummary]?,
+            session: GetMessagesTool.SessionMark?
+        ) {
             id = message.id
             ts = message.ts
             text = message.text
@@ -44,6 +47,9 @@ struct GetMessagesResponse: Encodable {
             self.media = media
             self.attachments = attachments
             links = message.links
+            sessionId = session?.id
+            sessionStart = session?.starts == true ? true : nil
+            sessionGapHours = session?.gapHours
             event = message.event
             replyTo = message.replyTo
             replyCount = message.replyCount
@@ -128,11 +134,16 @@ struct GetMessagesTool: Sendable {
     let db: Database
     let resolver: ContactResolver
     private let allowedRoots: [String]
+    private let scanBudget: Duration
 
-    init(db: Database, resolver: ContactResolver, allowedRoots: [String] = AttachmentPathPolicy.defaultRoots) {
+    init(
+        db: Database, resolver: ContactResolver, allowedRoots: [String] = AttachmentPathPolicy.defaultRoots,
+        scanBudget: Duration = ScanBudget.perCall
+    ) {
         self.db = db
         self.resolver = resolver
         self.allowedRoots = allowedRoots
+        self.scanBudget = scanBudget
     }
 
     static func definition(db: Database, resolver: ContactResolver) -> ToolDefinition {
@@ -144,6 +155,8 @@ struct GetMessagesTool: Sendable {
                 Read one chat by chat_id or participants. Use names in summaries and ids for follow-up calls.
                 Standard groups messages after four-hour gaps and returns attachment metadata for get_attachment.
                 Minimal skips sessions, reactions, replies and attachments unless explicitly requested.
+                contains and unanswered check messages for up to \(ScanBudget.perCall.components.seconds) seconds per call, so a short page can still have more: true.
+                Continue with cursor while more is true.
                 """,
             inputSchema: InputSchema.object(
                 properties: [
@@ -159,17 +172,20 @@ struct GetMessagesTool: Sendable {
                     "contains": .string(description: "Text to search for within messages"),
                     "has": .string(
                         description: "Filter by content type",
-                        enumValues: ["links", "attachments", "images"]
+                        enumValues: ContentKind.pluralNames
                     ),
                     "detail": .detail,
                     "include_reactions": .boolean(description: "Include reaction data (default true)"),
                     "cursor": .string(description: "Pagination cursor from a previous get_messages response"),
                     "unanswered": .boolean(description: "Only return my messages that didn't receive a reply"),
                     "unanswered_hours": .integer(description: "Window in hours to check for replies (default \(IntArgument.unansweredHours.defaultValue))"),
-                    "session": .string(description: "Only messages in this session ID (e.g., 'session_1')")
+                    "session": .string(description: "Only messages in this session of the page. session_1 holds the oldest message on the page, so keep the other arguments the same.")
                 ]
             ),
-            outputSchema: OutputSchema.history,
+            outputSchema: OutputSchema.object(
+                ["chat": "object", "people": "object", "messages": "array", "sessions": "array", "more": "boolean"],
+                optional: ["cursor": "string"]),
+            gate: .history,
             annotations: .init(
                 title: "Get Messages",
                 readOnlyHint: true,
@@ -192,15 +208,15 @@ struct GetMessagesTool: Sendable {
 
         let chatId = args["chat_id"]?.stringValue
         let participants = args["participants"]?.arrayValue?.compactMap { $0.stringValue }
-        let since = try AppleTime.checkedBound(args["since"]?.stringValue, name: "since")
-        let before = try AppleTime.checkedBound(args["before"]?.stringValue, name: "before")
+        let since = try AppleTime.bound(args, "since")
+        let before = try AppleTime.bound(args, "before")
         let limit = Self.limit.read(args)
         let fromPerson = args["from_person"]?.stringValue
         let contains = args["contains"]?.stringValue
-        let has = args["has"]?.stringValue
+        let has = try ContentKind.read(args)
         let minimal = try ResponseDetail.read(args) == .minimal
         let includeReactions = args["include_reactions"]?.boolValue ?? !minimal
-        let cursor = args["cursor"]?.stringValue
+        let cursor = try CursorArgument.timeline(CursorArgument.text(args, tool: "get_messages"), tool: "get_messages")
         let unanswered = args["unanswered"]?.boolValue ?? false
         let unansweredHours = IntArgument.unansweredHours.read(args)
         let sessionFilter = args["session"]?.stringValue
@@ -222,37 +238,26 @@ struct GetMessagesTool: Sendable {
             people.add(handle: participant.handle, name: participant.name, position: position)
         }
 
-        let sinceApple = since.flatMap { AppleTime.parse($0) }
-        let beforeApple = before.flatMap { AppleTime.parse($0) }
-        let sender = unanswered ? .me : await SenderFilter.resolve(fromPerson, resolver: resolver)
-
-        let fetchLimit = unanswered ? limit * 3 : limit
-        var messageRows = try queryMessages(
-            chatId: chat.id,
-            sinceApple: sinceApple,
-            beforeApple: beforeApple,
-            cursor: cursor.flatMap(TimelineCursor.decode),
-            limit: fetchLimit,
-            sender: sender,
-            contains: contains,
-            has: has
+        let filters = SearchFilters(
+            words: SearchWords(phrase: contains),
+            sender: await SenderFilter.resolve(fromPerson, resolver: resolver),
+            has: has, since: since, before: before,
+            unansweredHours: unanswered ? unansweredHours : nil
         )
-
-        let fetchedRows = messageRows
-        if let contains {
-            messageRows = messageRows.filter { $0.text?.localizedCaseInsensitiveContains(contains) == true }
-        }
-
-        if unanswered {
-            messageRows = try UnansweredHeuristics.filterUnanswered(
-                db: db,
-                rows: messageRows,
-                hours: unansweredHours,
-                limit: limit,
-                text: \.text,
-                date: \.date,
-                chatId: { _ in chat.id }
-            )
+        let scan = SearchScan(db: db, schema: try db.schema(), filters: filters, sort: .recentFirst, pageSize: limit)
+        let page = try scan.results(
+            scope: ChatScope(named: chat.id, includeFiltered: true),
+            cursor: cursor,
+            budget: ScanBudget(deadline: ContinuousClock.now + scanBudget)
+        )
+        var messageRows = page.rows.map(\.message)
+        let split = minimal && sessionFilter == nil
+            ? (marks: [:], sessions: []) : splitIntoSessions(messageRows)
+        let sessionMarks = split.marks
+        var sessions = split.sessions
+        if let sessionFilter {
+            messageRows.removeAll { sessionMarks[$0.id]?.id != sessionFilter }
+            sessions.removeAll { $0.sessionId != sessionFilter }
         }
 
         var include: MessageAnnotations.Include = minimal ? [] : [.replies, .attachments]
@@ -270,22 +275,21 @@ struct GetMessagesTool: Sendable {
         )
 
         var messages: [GetMessagesResponse.MessageInfo] = []
-        var mediaTotals: [String: Int] = [:]
-        var mediaIncludedGlobal = 0
+        var mediaTotal = 0
+        var mediaIncluded = 0
 
         for row in messageRows {
             let rendered = renderer.render(row)
             var media: [GetMessagesResponse.MediaInfo] = []
             var attachments: [MessageAttachmentSummary] = []
-            var messageMediaTotal = 0
 
             for att in annotations.attachments[row.id] ?? [] {
                 if AttachmentType.from(mimeType: att.mimeType, uti: att.uti) == .image,
                    let path = att.filename,
                    let validatedPath = AttachmentPathPolicy.validatedPath(path, allowedRoots: allowedRoots),
                    let metadata = processor.getMetadata(at: validatedPath) {
-                    messageMediaTotal += 1
-                    if mediaIncludedGlobal < maxMedia {
+                    mediaTotal += 1
+                    if mediaIncluded < maxMedia {
                         media.append(GetMessagesResponse.MediaInfo(
                             type: "image",
                             id: AttachmentIdentifier.format(att.id),
@@ -294,40 +298,19 @@ struct GetMessagesTool: Sendable {
                             sizeHuman: FormatUtils.fileSize(metadata.sizeBytes),
                             dimensions: .init(width: metadata.width, height: metadata.height)
                         ))
-                        mediaIncludedGlobal += 1
+                        mediaIncluded += 1
                         continue
                     }
                 }
                 attachments.append(MessageAttachmentSummary(att))
             }
-            if messageMediaTotal > 0 {
-                mediaTotals[rendered.id] = messageMediaTotal
-            }
 
             messages.append(GetMessagesResponse.MessageInfo(
                 rendered,
                 media: media.isEmpty ? nil : media,
-                attachments: attachments.isEmpty ? nil : attachments
+                attachments: attachments.isEmpty ? nil : attachments,
+                session: sessionMarks[row.id]
             ))
-        }
-
-        let (messagesWithSessions, sessions) = minimal && sessionFilter == nil ? (messages, []) : assignSessions(
-            messages: messages,
-            messageRows: messageRows
-        )
-
-        var finalMessages = messagesWithSessions
-        var finalSessions = sessions
-        if let sessionFilter = sessionFilter {
-            finalMessages = finalMessages.filter { $0.sessionId == sessionFilter }
-            finalSessions = finalSessions.filter { $0.sessionId == sessionFilter }
-        }
-
-        var mediaTotal = 0
-        var mediaIncluded = 0
-        for message in finalMessages {
-            mediaIncluded += message.media?.count ?? 0
-            mediaTotal += mediaTotals[message.id] ?? 0
         }
 
         let identity = ChatIdentity.from(
@@ -338,23 +321,24 @@ struct GetMessagesTool: Sendable {
         )
 
         let mediaTruncated = mediaTotal > maxMedia
-        let nextCursor = TimelineCursor.next(
-            kept: messageRows, limit: limit, fetched: fetchedRows, fetchLimit: fetchLimit
-        )
 
         return GetMessagesResponse(
             chat: ChatReference(id: identity.mcpId, name: identity.displayName),
             people: Dictionary(uniqueKeysWithValues: people.people.map { person in
                 (person.key, person.name ?? person.handle.map(PhoneUtils.formatDisplay) ?? "")
             }),
-            messages: finalMessages,
-            sessions: finalSessions,
-            more: nextCursor != nil,
-            cursor: nextCursor,
+            messages: messages,
+            sessions: sessions,
+            more: page.cursor != nil,
+            cursor: page.cursor,
             mediaTruncated: mediaTruncated ? true : nil,
             mediaTotal: mediaTruncated ? mediaTotal : nil,
             mediaIncluded: mediaTruncated ? mediaIncluded : nil,
-            suggestions: messages.isEmpty ? ["Try different filters or a different time range"] : nil
+            suggestions: messages.isEmpty
+                ? [page.cursor == nil
+                    ? "Try different filters or a different time range"
+                    : "No match so far. Pass cursor to check older messages"]
+                : nil
         )
     }
 }

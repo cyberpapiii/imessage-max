@@ -1,41 +1,14 @@
 import Foundation
 import MCP
 
-typealias ToolHandler = @Sendable ([String: Value]?) async throws -> [Tool.Content]
-
-struct ToolDefinition: Sendable {
-    let tool: Tool
-    let handler: ToolHandler
-
-    init(
-        name: String,
-        description: String,
-        inputSchema: Value,
-        outputSchema: Value? = nil,
-        annotations: Tool.Annotations = .init(),
-        handler: @escaping ToolHandler
-    ) {
-        self.tool = Tool(
-            name: name,
-            description: description,
-            inputSchema: inputSchema,
-            title: annotations.title,
-            annotations: annotations,
-            outputSchema: outputSchema,
-            icons: IconMetadata.toolIcons
-        )
-        self.handler = handler
-    }
-}
-
 final class ToolCatalog: @unchecked Sendable {
     let tools: [Tool]
     let toolsJSON: [[String: Any]]
-    private let handlers: [String: ToolHandler]
+    private let definitions: [String: ToolDefinition]
 
     init(_ definitions: [ToolDefinition]) {
         tools = definitions.map(\.tool)
-        handlers = Dictionary(definitions.map { ($0.tool.name, $0.handler) }) { _, _ in
+        self.definitions = Dictionary(definitions.map { ($0.tool.name, $0) }) { _, _ in
             preconditionFailure("ToolCatalog: two tools share a name; tools/list would advertise both and only one would run")
         }
         if let json = JSONRPC.jsonValue(encoding: tools) as? [[String: Any]] {
@@ -77,7 +50,7 @@ final class ToolCatalog: @unchecked Sendable {
         ])
     }
 
-    func handler(named name: String) -> ToolHandler? {
-        handlers[name]
+    func definition(named name: String) -> ToolDefinition? {
+        definitions[name]
     }
 }

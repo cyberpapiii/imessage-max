@@ -14,7 +14,6 @@ final class CapabilityContractTests: XCTestCase {
 
     private static let probeAutomationGranted: AutomationProbe = { (true, "authorized") }
     private static let probeAutomationDenied: AutomationProbe = { (false, "denied") }
-    private static let probeAutomationNotDetermined: AutomationProbe = { (false, "not_determined") }
 
     private func run(
         dbOk: Bool = true,
@@ -95,8 +94,6 @@ final class CapabilityContractTests: XCTestCase {
         XCTAssertTrue(stopped?.note?.contains("get_messages_since") == true)
     }
 
-    /// The lane reaches diagnose through the dispatch task local, so the
-    /// same catalog answers differently per connection.
     func testDispatchHandsTheLaneToTheTool() async throws {
         let catalog = ToolCatalog([
             ToolDefinition(name: "lane", description: "", inputSchema: .object([:])) { _ in
@@ -121,7 +118,7 @@ final class CapabilityContractTests: XCTestCase {
 
     private func diagnosePower(
         _ sleep: SleepSettings, keepAwake: KeepAwake.State = .init(),
-        holder: DiagnoseTool.GrantHolder = .app("/Applications/iMessage Max.app")
+        holder: GrantHolder = .app("/Applications/iMessage Max.app")
     ) async throws -> DiagnoseResult.Power? {
         try await DiagnoseTool.execute(
             resolver: ContactResolver(seedCache: [:]),
@@ -188,20 +185,6 @@ final class CapabilityContractTests: XCTestCase {
 
         XCTAssertEqual(caps["perm_automation"]?.state, "permission-gated")
         XCTAssertNotNil(caps["perm_automation"]?.fix)
-    }
-
-    /// A send never asks for Automation (nobody may be at the screen), so
-    /// "not determined" blocks sends just like "denied", with its own fix.
-    func testAutomationNotDeterminedCapabilities() async throws {
-        let caps = try await run(automation: CapabilityContractTests.probeAutomationNotDetermined).capabilities
-
-        for key in ["send_text_dm", "send_text_group", "send_file_dm", "send_file_group", "perm_automation"] {
-            XCTAssertEqual(caps[key]?.state, "permission-gated", "\(key) should be permission-gated")
-            XCTAssertNotNil(caps[key]?.fix, "\(key) must include fix text")
-        }
-        XCTAssertEqual(caps["perm_automation"]?.detail, "not_determined")
-
-        XCTAssertEqual(caps["verified_send"]?.state, "degraded")
     }
 
     func testDBInaccessibleCapabilities() async throws {

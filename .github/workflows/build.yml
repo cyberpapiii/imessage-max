@@ -48,10 +48,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Show shellcheck version
+        run: shellcheck --version
+
       - name: Shellcheck
-        run: |
-          shellcheck --version
-          shellcheck scripts/*.sh script/*.sh
+        run: make -C swift shellcheck
 
   build:
     runs-on: macos-26
@@ -77,8 +78,7 @@ jobs:
 
       # Version check runs before the build on purpose (fail fast).
       - name: Check version consistency
-        working-directory: .
-        run: scripts/check-version.sh
+        run: make version
 
       # Holds the debug and release builds of the dependencies, so the
       # release build below compiles only this package. Saved only when the
@@ -106,17 +106,13 @@ jobs:
         # test. ContactResolver.initialize now skips loading when CI=true
         # (GitHub sets it). Serial stays until a workflow_dispatch run of
         # `--parallel` with the guard in place is green; see plan 066.
-        run: swift test --skip-build
+        run: make test
 
       - name: Check MCP 2025-11-25 and 2026-07-28
-        run: ../scripts/check-conformance.sh
+        run: make test-conformance
 
-      # The SIGTERM abort (#27) only happened in optimized builds, so the
-      # shutdown tests run again against the binary launchd runs.
       - name: Shutdown tests against the release binary
-        run: |
-          make build
-          IMESSAGE_MAX_BINARY=.build/release/imessage-max swift test --skip-build --filter SignalShutdownTests
+        run: make test-shutdown
 
   companion:
     runs-on: macos-26
@@ -139,9 +135,8 @@ jobs:
         run: swift build --build-tests
 
       - name: Run tests
-        run: swift test --skip-build
+        run: make -C ../swift test-companion
 
       # The wire contract both packages above build against.
       - name: Contract tests
-        working-directory: contract
-        run: swift test
+        run: make -C ../swift test-contract

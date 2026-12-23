@@ -47,16 +47,7 @@ private func model(
   _ system: any ServiceSystem, registered: Bool = true, updateGrace: Duration = .zero
 ) throws -> AppModel {
   let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  let plist = try PropertyListSerialization.data(
-    fromPropertyList: [
-      "Label": ServiceDefaults.launchdLabel, "BundleProgram": ServiceDefaults.helperBundlePath,
-      "AssociatedBundleIdentifiers": [ServiceDefaults.companionBundleID],
-      "ProgramArguments": [ServiceDefaults.executableName, "--http", "--port", "8080"],
-    ], format: .xml, options: 0)
-  let configuration = try ServiceConfiguration(
-    plist: plist, plistName: "\(ServiceDefaults.launchdLabel).plist",
-    bundleIdentifier: ServiceDefaults.companionBundleID,
-    bundleURL: URL(fileURLWithPath: "/Applications/iMessage Max.app"), home: home)
+  let configuration = try serviceConfiguration(home: home)
   if registered { try RegisteredAgent(configuration: configuration).save() }
   return AppModel(
     controller: ServiceController(configuration: configuration, system: system, home: home),

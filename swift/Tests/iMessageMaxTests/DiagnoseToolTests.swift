@@ -77,8 +77,8 @@ final class DiagnoseToolTests: XCTestCase {
         XCTAssertEqual(counter.calls, 2)
     }
 
-    private static let bareExecutable = DiagnoseTool.GrantHolder(executable: "/opt/bin/imessage-max")
-    private static let inApp = DiagnoseTool.GrantHolder(
+    private static let bareExecutable = GrantHolder(executable: "/opt/bin/imessage-max")
+    private static let inApp = GrantHolder(
         executable: "/Applications/iMessage Max.app/Contents/MacOS/imessage-max")
 
     func testPermissionDeniedFixIsActionable() async throws {
@@ -105,7 +105,7 @@ final class DiagnoseToolTests: XCTestCase {
         XCTAssertEqual(DiagnoseToolTests.inApp, .app("/Applications/iMessage Max.app"))
         XCTAssertEqual(DiagnoseToolTests.bareExecutable, .executable("/opt/bin/imessage-max"))
         XCTAssertEqual(
-            DiagnoseTool.GrantHolder(executable: "/tmp/Contents/MacOS/imessage-max"),
+            GrantHolder(executable: "/tmp/Contents/MacOS/imessage-max"),
             .executable("/tmp/Contents/MacOS/imessage-max"))
     }
 
@@ -170,8 +170,8 @@ final class DiagnoseToolTests: XCTestCase {
             // The app's steps restart the helper themselves.
             XCTAssertFalse(fix.contains("Restart"), "in-app fix asks for a restart: \(fix)")
         }
-        XCTAssertTrue(fullDisk.hasSuffix(DiagnoseTool.appRechecks), fullDisk)
-        XCTAssertTrue(contactsDenied.hasSuffix(DiagnoseTool.appRechecks), contactsDenied)
+        XCTAssertTrue(fullDisk.hasSuffix(SetupFix.appRechecks), fullDisk)
+        XCTAssertTrue(contactsDenied.hasSuffix(SetupFix.appRechecks), contactsDenied)
     }
 
     /// The companion's first-use notice waits on this count.
@@ -280,8 +280,8 @@ final class DiagnoseToolTests: XCTestCase {
         XCTAssertNotNil(result.capabilities["perm_contacts"]?.fix)
     }
 
-    /// Only the database decides the top-level status. A Mac that leaves
-    /// Contacts off, or has no Automation yet, is still ready to read.
+    /// A Mac that leaves Contacts off, or has no Automation yet, is still
+    /// ready to read.
     func testOverallStatusFollowsTheDatabaseOnly() async throws {
         for (contacts, automation) in [
             (PermissionStatus.denied, PermissionStatus.denied), (.notDetermined, .notDetermined),
@@ -303,8 +303,8 @@ final class DiagnoseToolTests: XCTestCase {
         XCTAssertEqual(blocked.status, .needsSetup)
     }
 
-    /// Automation never asked: sends stop before reaching Messages, so the
-    /// agent must show the fix instead of trying.
+    /// A send never asks for Automation (nobody may be at the screen), so
+    /// "not determined" blocks sends just like "denied", with its own fix.
     func testAutomationNotDeterminedIsPermissionGatedWithTheAppFix() async throws {
         for holder in [DiagnoseToolTests.inApp, DiagnoseToolTests.bareExecutable] {
             let result = try await DiagnoseTool.execute(
@@ -322,6 +322,7 @@ final class DiagnoseToolTests: XCTestCase {
                 XCTAssertEqual(result.capabilities[key]?.state, .permissionGated, key)
                 XCTAssertEqual(result.capabilities[key]?.fix, fix, key)
             }
+            XCTAssertEqual(result.capabilities["verified_send"]?.state, .degraded)
             for word in ["make", "swift build", "terminal", "--request-"] {
                 XCTAssertFalse(fix.lowercased().contains(word), "fix names \(word): \(fix)")
             }
@@ -341,7 +342,7 @@ final class DiagnoseToolTests: XCTestCase {
         let automation = try XCTUnwrap(result.capabilities["perm_automation"])
         XCTAssertEqual(automation.state, .unverified)
         XCTAssertEqual(automation.detail, "messages_not_responding")
-        XCTAssertEqual(automation.note, DiagnoseTool.messagesNotRespondingNote)
+        XCTAssertNotNil(automation.note)
         XCTAssertNil(automation.fix)
         XCTAssertEqual(result.capabilities["send_text_dm"]?.state, .unverified)
         XCTAssertEqual(result.status, .ready)

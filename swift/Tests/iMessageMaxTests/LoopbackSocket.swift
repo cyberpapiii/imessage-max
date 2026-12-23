@@ -43,6 +43,35 @@ func initializeSession(port: Int, authorization: String = testAuthorization) thr
     )
 }
 
+/// Opens a session's SSE stream and reads its response head, so what the
+/// socket holds next is stream content. The caller closes it.
+func openSSEStream(
+    port: Int, session: String, authorization: String = testAuthorization, recvTimeout: Int = 5
+) throws -> Int32 {
+    let fd = try connectLoopback(port: port)
+    do {
+        setRecvTimeout(fd, seconds: recvTimeout)
+        try writeAll(fd, """
+            GET / HTTP/1.1\r\n\
+            Host: 127.0.0.1\r\n\
+            Authorization: \(authorization)\r\n\
+            Accept: text/event-stream\r\n\
+            Mcp-Session-Id: \(session)\r\n\
+            \r\n
+            """)
+        let head = try readUntilDoubleCRLF(fd)
+        guard head.hasPrefix("HTTP/1.1 200") else { throw SSEStreamRefused(head: head) }
+        return fd
+    } catch {
+        close(fd)
+        throw error
+    }
+}
+
+struct SSEStreamRefused: Error {
+    let head: String
+}
+
 func connectLoopback(port: Int) throws -> Int32 {
     let fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
     guard fd >= 0 else { throw SocketError(errno) }

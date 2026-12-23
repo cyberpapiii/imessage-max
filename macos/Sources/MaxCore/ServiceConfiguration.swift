@@ -2,9 +2,8 @@ import CryptoKit
 import Foundation
 import IMessageMaxContract
 
-/// The helper as this app bundles it, read from the one agent plist in
-/// Contents/Library/LaunchAgents. A test build bundles another label and port,
-/// so nothing here comes from ServiceDefaults except the checks.
+/// A test build bundles another label and port, so they come from the bundled
+/// plist. ServiceDefaults fills in only what that plist leaves out.
 public struct ServiceConfiguration: Sendable, Equatable {
   public let label: String
   public let bundleURL: URL
@@ -12,8 +11,7 @@ public struct ServiceConfiguration: Sendable, Equatable {
   public let log: URL
   /// The bearer token file the helper reads at launch, from `--token-file`.
   public let tokenFile: URL
-  /// SHA-256 of the bundled plist's bytes, in hex. `RegisteredAgent`
-  /// compares it with the plist this app last registered.
+  /// SHA-256 of the bundled plist's bytes, in hex.
   public let plistDigest: String
   /// Only the released identity may touch an install of the old agent.
   public let isProduction: Bool

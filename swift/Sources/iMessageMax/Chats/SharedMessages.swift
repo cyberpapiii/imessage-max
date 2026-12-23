@@ -1,9 +1,12 @@
 import Foundation
 
-enum AttachmentSort: String {
+enum AttachmentSort: String, CaseIterable {
     case recentFirst = "recent_first"
     case oldestFirst = "oldest_first"
     case largestFirst = "largest_first"
+
+    /// Whether a cursor, which names a date, can continue this order.
+    var hasPages: Bool { self != .largestFirst }
 }
 
 enum SharedMessages {
@@ -12,30 +15,34 @@ enum SharedMessages {
         resolver: ContactResolver,
         chatId: Int64?,
         sender: SenderFilter?,
-        typeFilter: String?,
-        since: String?,
-        before: String?,
+        typeFilter: AttachmentType?,
+        since: Int64?,
+        before: Int64?,
         limit: Int,
         sort: AttachmentSort,
         cursor: TimelineCursor?
     ) async throws -> (messages: [SharedMessageItem], more: Bool, cursor: String?) {
-        let supportsCursor = sort != .largestFirst
-        let fetchLimit = supportsCursor ? limit + 1 : limit
-        let (sql, params) = try query(
-            db: db,
-            chatId: chatId,
-            sender: sender,
-            typeFilter: typeFilter,
-            since: since,
-            before: before,
-            limit: fetchLimit,
-            sort: sort,
-            cursor: supportsCursor ? cursor : nil
-        )
+        func rows(after cursor: TimelineCursor?, limit: Int) throws -> [MessageInChat] {
+            let (sql, params) = try query(
+                db: db,
+                chatId: chatId,
+                sender: sender,
+                typeFilter: typeFilter,
+                since: since,
+                before: before,
+                limit: limit,
+                sort: sort,
+                cursor: cursor
+            )
+            return try db.query(sql, params: params, map: MessageInChat.init)
+        }
 
-        let messageRows = try db.query(sql, params: params, map: MessageInChat.init)
+        var messageRows = try rows(after: cursor, limit: limit + 1)
+        if messageRows.count <= limit, sort == .recentFirst, let rest = cursor?.undatedRest(.recentFirst) {
+            messageRows += try rows(after: rest, limit: limit + 1 - messageRows.count)
+        }
 
-        let hasMore = supportsCursor && messageRows.count > limit
+        let hasMore = messageRows.count > limit
         let pageRows = Array(messageRows.prefix(limit))
 
         let attachmentsByMessage = try attachments(
@@ -75,34 +82,26 @@ enum SharedMessages {
             )
         }
 
-        let nextCursor = TimelineCursor.next(after: pageRows.last?.message, pageFull: hasMore)
+        let nextCursor = TimelineCursor.next(after: pageRows.last?.message, pageFull: hasMore && sort.hasPages)
 
-        return (results, nextCursor != nil, nextCursor)
+        return (results, hasMore, nextCursor)
     }
 
     private static func query(
         db: Database,
         chatId: Int64?,
         sender: SenderFilter?,
-        typeFilter: String?,
-        since: String?,
-        before: String?,
+        typeFilter: AttachmentType?,
+        since: Int64?,
+        before: Int64?,
         limit: Int,
         sort: AttachmentSort,
         cursor: TimelineCursor?
     ) throws -> (String, [Any]) {
         let schema = try db.schema()
-        let typeClause = AttachmentType.sqlPredicate(for: typeFilter, alias: "a")
-            .map { " AND (\($0))" } ?? ""
 
-        // The two sort families need different query shapes. largest_first
-        // must rank every attachment message before the query knows which
-        // page to return. It reads the attachment tables in one pass and uses
-        // GROUP BY m.ROWID to collapse the extra rows that the join produces.
         // The date sorts can walk message_idx_date and stop at LIMIT, but only
-        // if nothing forces a GROUP BY first. They resolve the chat and the
-        // attachments with subqueries, which keep the result at one row per
-        // message without a GROUP BY.
+        // if nothing forces a GROUP BY first.
         let ranksBySize = sort == .largestFirst
         let query = QueryBuilder()
         ChatScope(named: chatId, includeFiltered: false).read(query)
@@ -120,14 +119,8 @@ enum SharedMessages {
             }
             query.groupBy("m.ROWID")
         } else {
-            let sizeSelect = """
-                (SELECT MAX(COALESCE(a.total_bytes, 0))
-                 FROM message_attachment_join maj
-                 JOIN attachment a ON maj.attachment_id = a.ROWID
-                 WHERE maj.message_id = m.ROWID AND \(SQLFragments.shownAttachment("a"))\(typeClause)) as max_attachment_size
-                """
             query
-                .selectMessages(schema, MessageInChat.chatColumns, sizeSelect)
+                .selectMessages(schema, MessageInChat.chatColumns)
                 .joinMessageHandles()
                 .where(SQLFragments.notReaction())
                 .where(SQLFragments.hasAttachment(ofType: typeFilter))
@@ -137,7 +130,7 @@ enum SharedMessages {
             query.where(sender)
         }
 
-        query.dates(since: since.flatMap { AppleTime.parse($0) }, before: before.flatMap { AppleTime.parse($0) })
+        query.dates(since: since, before: before)
         switch sort {
         case .recentFirst:
             query.timeline(.recentFirst, after: cursor)
@@ -154,14 +147,13 @@ enum SharedMessages {
     private static func attachments(
         db: Database,
         messageIds: [Int64],
-        typeFilter: String?,
-        allowedRoots: [String] = AttachmentPathPolicy.defaultRoots
+        typeFilter: AttachmentType?
     ) throws -> [Int64: [SharedAttachmentSummary]] {
         try MessageAnnotations.attachmentsByMessage(db: db, messageIds: messageIds, ofType: typeFilter)
             .mapValues { attachments in
                 attachments.map { attachment in
                     let path = attachment.filename
-                    let validatedPath = path.flatMap { AttachmentPathPolicy.validatedPath($0, allowedRoots: allowedRoots) }
+                    let validatedPath = path.flatMap { AttachmentPathPolicy.validatedPath($0) }
                     return SharedAttachmentSummary(
                         id: AttachmentIdentifier.format(attachment.id),
                         type: AttachmentType.from(mimeType: attachment.mimeType, uti: attachment.uti),

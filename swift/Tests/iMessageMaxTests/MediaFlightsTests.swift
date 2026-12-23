@@ -9,7 +9,7 @@ final class MediaFlightsTests: XCTestCase {
         try Data([1]).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         let file = AttachmentFile(rowId: 1, path: url.path, type: .image, uti: nil,
-                                  mimeType: "image/png", totalBytes: 1, displayName: "test")
+                                  totalBytes: 1, displayName: "test")
         let key = try XCTUnwrap(MediaFlights.Key(file, .vision, TextRequest()))
         XCTAssertNotEqual(key, MediaFlights.Key(file, .thumb, TextRequest()))
         let flights = MediaFlights()

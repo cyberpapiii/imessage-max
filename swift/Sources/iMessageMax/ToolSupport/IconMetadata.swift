@@ -4,7 +4,6 @@ import MCP
 enum IconMetadata {
     static let mimeType = "image/png"
 
-    private static let serverInfoMarker = Data(#""serverInfo""#.utf8)
     private struct EmbeddedIcon {
         let size: String
         let base64: String
@@ -40,29 +39,5 @@ enum IconMetadata {
 
     static var toolIcons: [Icon]? {
         compactToolIcons.map(\.icon)
-    }
-
-    nonisolated(unsafe) static let serverIconsJSON: [[String: Any]] =
-        JSONRPC.jsonValue(encoding: icons) as? [[String: Any]] ?? []
-
-    /// Adds `serverInfo.icons` to the SDK's `initialize` result. The pinned
-    /// SDK's Server cannot carry icons, and only revisions from
-    /// `LegacyProtocol.serverIconsSince` on define the field.
-    static func injectServerIcons(into data: Data) -> Data {
-        guard data.contains(serverInfoMarker),
-              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              var result = object["result"] as? [String: Any],
-              let version = result["protocolVersion"] as? String,
-              LegacyProtocol.definesServerIcons(version),
-              var serverInfo = result["serverInfo"] as? [String: Any],
-              serverInfo["icons"] == nil else {
-            return data
-        }
-
-        serverInfo["icons"] = serverIconsJSON
-        result["serverInfo"] = serverInfo
-        object["result"] = result
-
-        return (try? JSONSerialization.data(withJSONObject: object)) ?? data
     }
 }

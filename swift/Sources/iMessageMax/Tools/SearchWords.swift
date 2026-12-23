@@ -1,6 +1,7 @@
 import Foundation
 
 struct SearchWords {
+    private let phrase: String
     private let terms: [String]
     private let matchAll: Bool
     private let fuzzy: Bool
@@ -11,14 +12,22 @@ struct SearchWords {
         guard let raw = query, !raw.isEmpty else { return nil }
         let query = raw.trimmingCharacters(in: .whitespaces).lowercased()
         let words = query.split(separator: " ").filter { $0.count >= 2 }.map(String.init)
+        phrase = query
         terms = words.isEmpty && !query.isEmpty ? [query] : words
         self.matchAll = matchAll
         self.fuzzy = fuzzy
     }
 
+    init?(phrase: String?) {
+        guard let phrase, !phrase.isEmpty else { return nil }
+        self.phrase = phrase
+        terms = [phrase]
+        matchAll = true
+        fuzzy = false
+    }
+
     private static let termLimit = 8
 
-    // Dropping an OR term or requiring an exact fuzzy match would lose candidates.
     var scansAllText: Bool { !hasTerms || fuzzy || (!matchAll && terms.count > Self.termLimit) }
 
     func prefilter(_ builder: QueryBuilder) {
@@ -32,20 +41,35 @@ struct SearchWords {
     }
 
     func matches(_ text: String?) -> Bool {
-        guard let text = text?.lowercased() else { return false }
-        let words = fuzzy ? text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init) : []
-        func matchesTerm(_ term: String) -> Bool {
-            if text.contains(term) { return true }
-            let distance = term.count <= 4 ? 1 : 2
-            return words.contains {
-                abs($0.count - term.count) <= distance && Self.within(distance, term, $0)
-            }
-        }
-        return matchAll ? terms.allSatisfy(matchesTerm) : terms.contains(where: matchesTerm)
+        guard let text else { return false }
+        let words = fuzzyWords(in: text)
+        func found(_ term: String) -> Bool { locate(term, in: text, words: words) != nil }
+        return matchAll ? terms.allSatisfy(found) : terms.contains(where: found)
+    }
+
+    func firstMatch(in text: String) -> Range<String.Index>? {
+        if let whole = locate(phrase, in: text, words: []) { return whole }
+        let words = fuzzyWords(in: text)
+        return terms.compactMap { locate($0, in: text, words: words) }.min { $0.lowerBound < $1.lowerBound }
+    }
+
+    private func fuzzyWords(in text: String) -> [(text: String, range: Range<String.Index>)] {
+        guard fuzzy else { return [] }
+        return text.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map { ($0.lowercased(), $0.startIndex..<$0.endIndex) }
+    }
+
+    private func locate(
+        _ term: String, in text: String, words: [(text: String, range: Range<String.Index>)]
+    ) -> Range<String.Index>? {
+        if let exact = text.range(of: term, options: .caseInsensitive) { return exact }
+        let distance = term.count <= 4 ? 1 : 2
+        return words.first {
+            abs($0.text.count - term.count) <= distance && Self.within(distance, term, $0.text)
+        }?.range
     }
 
     // Only cells within the edit budget of the diagonal can contribute.
-    // Keep two narrow bands even for very long words.
     static func within(_ limit: Int, _ term: String, _ word: String) -> Bool {
         let target = Array(word)
         let m = term.count, n = target.count

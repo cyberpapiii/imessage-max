@@ -81,12 +81,11 @@ final class SendPayloadTests: XCTestCase {
     }
 
     func testRecipientOrChatWithNULIsInvalid() {
-        XCTAssertNotNil(SendTarget.participant(handle: "a\u{0}@x.com", chatId: nil).validationError)
+        XCTAssertNotNil(SendTarget.participant(handle: "a\u{0}@x.com").validationError)
         XCTAssertNotNil(SendTarget.chat(guid: "iMessage;-;\u{0}", chatId: 1).validationError)
-        XCTAssertNil(SendTarget.participant(handle: "a@x.com", chatId: nil).validationError)
+        XCTAssertNil(SendTarget.participant(handle: "a@x.com").validationError)
     }
 
-    /// The backstop refuses before it starts osascript, so no process runs.
     func testOsascriptRefusesNULArguments() {
         guard case .failure(.invalidParams(let message)) = Osascript.run("return 1", arguments: ["a\u{0}b"]) else {
             return XCTFail("Expected osascript to refuse a NUL argument")

@@ -3,9 +3,7 @@ import Foundation
 import XCTest
 @testable import iMessageMax
 
-/// 088 #9 end to end: a real bridge process against a scratch helper
-/// process (its own port, token file and socket) that is killed and started
-/// again mid-session. The client never sends a second initialize.
+/// 088 #9 end to end.
 ///
 /// Set IMESSAGE_MAX_BINARY to run it against the release binary.
 final class BridgeRestartTests: XCTestCase {
@@ -31,7 +29,6 @@ final class BridgeRestartTests: XCTestCase {
 
         first.kill()
         XCTAssertTrue(bridge.waitForStderr(containing: "reconnecting for up to 15 s"), bridge.stderr)
-        // Sent while no helper is up, so it waits for the next one.
         bridge.send(#"{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}"#)
 
         let second = try ScratchProcess.helper(in: folder, socketPath: socketPath, log: "helper2.log")
@@ -54,8 +51,6 @@ final class BridgeRestartTests: XCTestCase {
     }
 }
 
-/// A spawned imessage-max: a scratch helper, or a bridge whose stdio the
-/// test drives.
 private final class ScratchProcess {
     private let process = Process()
     private let exited = DispatchSemaphore(value: 0)
@@ -81,7 +76,7 @@ private final class ScratchProcess {
     init(arguments: [String], stderrFile: String, pipesStdio: Bool) throws {
         stderrURL = URL(fileURLWithPath: stderrFile)
         FileManager.default.createFile(atPath: stderrFile, contents: nil)
-        process.executableURL = try Self.binary()
+        process.executableURL = try helperBinary()
         process.arguments = arguments
         process.standardError = try FileHandle(forWritingTo: stderrURL)
         if pipesStdio {
@@ -131,23 +126,10 @@ private final class ScratchProcess {
         return process.terminationStatus
     }
 
-    /// SIGKILL, the way a crash ends the helper. Waits for the exit.
+    /// SIGKILL, the way a crash ends the helper.
     func kill() {
         guard process.isRunning else { return }
         Darwin.kill(process.processIdentifier, SIGKILL)
         _ = waitForExit(within: 10)
-    }
-
-    private static func binary() throws -> URL {
-        if let path = ProcessInfo.processInfo.environment["IMESSAGE_MAX_BINARY"] {
-            return URL(fileURLWithPath: path)
-        }
-        let besideTests = Bundle(for: ScratchProcess.self).bundleURL
-            .deletingLastPathComponent()
-            .appendingPathComponent("imessage-max")
-        guard FileManager.default.isExecutableFile(atPath: besideTests.path) else {
-            throw POSIXError(.ENOENT)
-        }
-        return besideTests
     }
 }

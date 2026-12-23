@@ -1,21 +1,8 @@
 import Foundation
 import IMessageMaxContract
 import Testing
-import MaxTestSupport
 
 @testable import MaxCore
-
-@Test func readingDoesNotPromiseUnverifiedSending() throws {
-  #expect(try diagnosis(automation: "unverified").missingGrant == .automation)
-}
-
-@Test func missingMessagesTakesPriority() throws {
-  #expect(try diagnosis(database: false, contacts: false).missingGrant == .fullDiskAccess)
-}
-
-@Test func missingNamesIsNotFullyReady() throws {
-  #expect(try diagnosis(contacts: false).missingGrant == .contacts)
-}
 
 @Test func grantedContactsWithFailedLoadingAreNotReady() throws {
   let data = Data(

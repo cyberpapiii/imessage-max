@@ -1,6 +1,7 @@
 import Foundation
 import IMessageMaxContract
 import SQLite3
+import Synchronization
 import XCTest
 import MCP
 import CoreGraphics
@@ -224,6 +225,53 @@ final class ToolTestDatabase {
     }
 }
 
+func eventually(_ timeout: Duration = .seconds(5), _ condition: @Sendable () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
+        if condition() { return true }
+        await AsyncTimeout.sleep(.milliseconds(20))
+    }
+    return condition()
+}
+
+/// Holds a handler until the test opens it. The wait gives up after 10 s, so
+/// a failed test does not hang the suite.
+final class TestGate: Sendable {
+    private let opened = Mutex(false)
+
+    var isOpen: Bool { opened.withLock { $0 } }
+    func open() { opened.withLock { $0 = true } }
+
+    @discardableResult
+    func wait() async -> Bool { await eventually(.seconds(10)) { isOpen } }
+}
+
+/// A value that tasks share. Swift 6.3, which CI uses, rejects a local
+/// `Mutex` that a closure inside a `Task` captures.
+final class Box<Value: Sendable>: Sendable {
+    private let value: Mutex<Value>
+    init(_ value: Value) { self.value = Mutex(value) }
+    var current: Value { value.withLock { $0 } }
+    func update(_ change: (inout Value) -> Void) { value.withLock { change(&$0) } }
+}
+
+/// The server executable built beside the tests, or the one that
+/// IMESSAGE_MAX_BINARY names, such as the release binary.
+func helperBinary() throws -> URL {
+    if let path = ProcessInfo.processInfo.environment["IMESSAGE_MAX_BINARY"] {
+        return URL(fileURLWithPath: path)
+    }
+    let besideTests = Bundle(for: ToolTestDatabase.self).bundleURL
+        .deletingLastPathComponent()
+        .appendingPathComponent("imessage-max")
+    guard FileManager.default.isExecutableFile(atPath: besideTests.path) else {
+        throw CocoaError(.fileNoSuchFile, userInfo: [
+            NSLocalizedDescriptionKey: "no imessage-max binary at \(besideTests.path); set IMESSAGE_MAX_BINARY"
+        ])
+    }
+    return besideTests
+}
+
 func makeSeededResolver() -> ContactResolver {
     ContactResolver(seedCache: [
         "+15550000001": "Alice Smith",
@@ -304,19 +352,20 @@ func makeTestCatalog() -> ToolCatalog {
 
 /// Never reaches Messages: Automation reads as authorized and launching
 /// does nothing, so no test starts Messages or waits for it.
-func makeTestMessagesAccess() -> MessagesAccess {
+func makeTestMessagesAccess(
+    runScript: @escaping ScriptExecutor = { _, _ in .failure(.messagesAppUnavailable) }
+) -> MessagesAccess {
     MessagesAccess(
         memory: AutomationMemory(folder: nil),
         check: { _ in (true, .authorized) },
-        launch: { _ in false })
+        launch: { _ in false },
+        runScript: runScript)
 }
 
 func makeTestSetupPermissions() -> SetupPermissionService {
     SetupPermissionService(contactsRequest: { (true, "authorized") }, automationRequest: { (true, "authorized") })
 }
 
-/// get_attachment's reply as a client reads it: the metadata JSON, then the
-/// images and texts that follow it.
 struct AttachmentReply {
     let metadata: [String: Any]
     let images: [(data: Data, mimeType: String)]
@@ -390,7 +439,7 @@ func callTool(
     file: StaticString = #filePath, line: UInt = #line
 ) async throws -> [String: Any] {
     let catalog = ToolCatalog(database: database, resolver: resolver, access: makeTestMessagesAccess())
-    let handler = try XCTUnwrap(catalog.handler(named: name), "\(name) is not registered", file: file, line: line)
+    let handler = try XCTUnwrap(catalog.definition(named: name)?.handler, "\(name) is not registered", file: file, line: line)
     do {
         return try decodeJSONDictionary(from: try await handler(arguments), file: file, line: line)
     } catch let failure as ToolFailure {
@@ -427,7 +476,7 @@ func collectPages(
         var pageArguments = arguments
         if let cursor { pageArguments["cursor"] = .string(cursor) }
         let page = try await callTool(name, pageArguments, database: database, file: file, line: line)
-        ids += try decodeJSONArray(page[resultsKey], file: file, line: line).compactMap { $0["id"] as? String }
+        ids += try decodeJSONArray(page[resultsKey], file: file, line: line).compactMap { ($0["id"] ?? $0["message_id"]) as? String }
         cursor = page["cursor"] as? String
         XCTAssertEqual(page["more"] as? Bool, cursor != nil, "more must agree with the cursor", file: file, line: line)
         pages += 1
@@ -460,7 +509,7 @@ func filteredChatsFixture() throws -> ToolTestDatabase {
     return fixture
 }
 
-func blobTextFixture(fillerCount: Int) throws -> ToolTestDatabase {
+func blobTextFixture(fillerCount: Int, hit: String = "off to Lisbon") throws -> ToolTestDatabase {
     let fixture = try ToolTestDatabase(name: "blob-text")
     try fixture.insertHandle(rowId: 1, handle: "+15550000001")
     try fixture.insertChat(rowId: 1, guid: "iMessage;-;+15550000001")
@@ -469,7 +518,7 @@ func blobTextFixture(fillerCount: Int) throws -> ToolTestDatabase {
     try fixture.execute("BEGIN")
     try fixture.insertMessage(
         rowId: 1, guid: "HIT", date: base, isFromMe: false, handleId: 1,
-        attributedBody: typedstreamBlob(payload: Array("off to Lisbon".utf8))
+        attributedBody: typedstreamBlob(payload: Array(hit.utf8))
     )
     try fixture.joinChatMessage(chatId: 1, messageId: 1)
     for row in 2...(fillerCount + 1) {

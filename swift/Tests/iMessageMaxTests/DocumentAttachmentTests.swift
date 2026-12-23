@@ -16,7 +16,7 @@ final class DocumentAttachmentTests: XCTestCase {
         name: String,
         mimeType: String?,
         uti: String,
-        variant: String = "vision",
+        variant: ImageVariant = .vision,
         text: TextRequest = TextRequest()
     ) async throws -> AttachmentReply {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-\(name)")
@@ -48,7 +48,7 @@ final class DocumentAttachmentTests: XCTestCase {
 
     func testScannedPDFReturnsImagesOfItsFirstPages() async throws {
         let pdf = makePDF(pages: Array(repeating: nil, count: 5))
-        let reply = try await fetch(pdf, name: "scan.pdf", mimeType: "application/pdf", uti: "com.adobe.pdf", variant: "thumb")
+        let reply = try await fetch(pdf, name: "scan.pdf", mimeType: "application/pdf", uti: "com.adobe.pdf", variant: .thumb)
 
         XCTAssertEqual(reply.metadata["pages"] as? Int, 5)
         XCTAssertEqual(reply.metadata["chars"] as? Int, 0)
@@ -124,8 +124,7 @@ final class DocumentAttachmentTests: XCTestCase {
     }
 }
 
-/// A PDF whose pages hold one line of text each, or, for a nil page, only a
-/// filled rectangle, like a scan with no text layer.
+/// A nil page holds only a filled rectangle, like a scan with no text layer.
 private func makePDF(pages: [String?]) -> Data {
     let data = NSMutableData()
     var box = CGRect(x: 0, y: 0, width: 612, height: 792)

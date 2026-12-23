@@ -52,11 +52,53 @@ final class ServiceFilesContractTests: XCTestCase {
             "URL          := http://\(ServiceDefaults.host):$(PORT)\n",
             "TOKEN_FILE   := $(HOME)/\(ServiceDefaults.tokenPath)\n",
             "launchctl kickstart -k gui/$$(id -u)/$(LAUNCHD_LABEL)",
-            "--args --register-helper",
+            "open -n \"$(APP)\" --args \(CompanionOption.registerHelper.flag)",
             "tail -f \"$(LOG)\"\n",
         ] {
             XCTAssertTrue(makefile.contains(expected), "swift/Makefile lacks \(expected.debugDescription)")
         }
+    }
+
+    func testOperatorGuidesNameTheCompanionOptions() throws {
+        for (guide, option) in [
+            ("docs/headless.md", CompanionOption.registerHelper), ("docs/uninstall.md", .unregisterHelper),
+        ] {
+            let text = try String(contentsOf: root.appendingPathComponent(guide), encoding: .utf8)
+            XCTAssertTrue(
+                text.contains("\nopen -n \"/Applications/iMessage Max.app\" --args \(option.flag)\n"), guide)
+        }
+    }
+
+    /// `make release-check` is what passes before a tag, and the tag's
+    /// release run starts with this workflow, so neither may check more.
+    func testReleaseCheckRunsEveryCheckTheBuildWorkflowRuns() throws {
+        let makefile = try String(contentsOf: root.appendingPathComponent("swift/Makefile"), encoding: .utf8)
+        let rule = try XCTUnwrap(makefile.split(separator: "\n").first { $0.hasPrefix("release-check:") })
+        let local = Set(rule.prefix { $0 != "#" }.split(separator: " ").dropFirst().map(String.init))
+        let workflow = try String(contentsOf: root.appendingPathComponent(".github/workflows/build.yml"), encoding: .utf8)
+        let inCI = Set(workflow.matches(of: /run: make (?:-C \S+ )?([\w-]+)\n/).map { String($0.1) })
+        XCTAssertEqual(inCI, local)
+        let direct = workflow.matches(of: /swift test(?!-)|scripts?\/[\w.-]+\.sh/).map { String($0.0) }
+        XCTAssertEqual(direct, [], "run a check through its make target, so release-check has it too")
+    }
+
+    func testMinimumMacOSVersionIsTheSameEverywhere() throws {
+        let plist = try XCTUnwrap(
+            PropertyListSerialization.propertyList(
+                from: Data(contentsOf: root.appendingPathComponent("swift/Sources/Resources/Info.plist")),
+                format: nil) as? [String: Any])
+        let floor = try XCTUnwrap(plist["LSMinimumSystemVersion"] as? String)
+        let major = try XCTUnwrap(floor.split(separator: ".").first)
+        for package in ["swift", "macos", "contract"] {
+            let manifest = try String(contentsOf: root.appendingPathComponent("\(package)/Package.swift"), encoding: .utf8)
+            XCTAssertTrue(manifest.contains("platforms: [.macOS(.v\(major))]"), "\(package)/Package.swift")
+        }
+        let caskName = try XCTUnwrap(["15": "sequoia", "26": "tahoe"][major], "add Homebrew's name for macOS \(major)")
+        XCTAssertTrue(try generatedCask().contains("depends_on macos: :\(caskName)\n"))
+        let assembler = try String(contentsOf: root.appendingPathComponent("script/assemble_app.sh"), encoding: .utf8)
+        XCTAssertTrue(
+            assembler.contains("<key>LSMinimumSystemVersion</key><string>$MINIMUM_MACOS</string>"),
+            "the app takes its floor from the helper's Info.plist")
     }
 
     private func generatedCask() throws -> String {

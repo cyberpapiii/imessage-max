@@ -1,23 +1,18 @@
 import Foundation
 import Synchronization
 
-/// The `wait_for_messages` calls blocked until chat.db gains rows.
-/// MessageWatcher reports each new MAX(ROWID) through `rowsArrived`. A drain
-/// (SIGTERM, SIGUSR1, an installed update) ends every wait at once, and every
-/// later wait before it blocks, so no wait holds up a stop or an update.
+/// A drain (SIGTERM, SIGUSR1, an installed update) ends every wait at once,
+/// and every later wait before it blocks, so no wait holds up a stop or an
+/// update.
 ///
 /// Each wait sleeps on a continuation and a Dispatch timer, never a Swift
 /// task sleep (AGENTS.md), and holds no thread.
 final class MessageArrivals: Sendable {
-    /// Why a wait ended.
     enum Wake: Equatable, Sendable {
-        /// chat.db has rows above the waiter's cursor.
         case arrived
         case deadline
-        /// The helper is stopping or restarting.
         case draining
         case cancelled
-        /// `capacity` waits were already blocked, so this one never started.
         case full
     }
 
@@ -32,7 +27,6 @@ final class MessageArrivals: Sendable {
     }
 
     private struct State {
-        /// The highest MAX(ROWID) reported so far.
         var latest: Int64 = 0
         var generation: UInt64 = 0
         var stopping = false
@@ -74,14 +68,10 @@ final class MessageArrivals: Sendable {
         for waiter in woken { Self.resume(waiter, .arrived) }
     }
 
-    /// The helper is stopping: ends every wait with `.draining`, and every
-    /// later one before it blocks.
     func drain() {
         endAll { $0.stopping = true }
     }
 
-    /// An installed update waits for idle before the helper stops
-    /// (`UpdateWatcher`). While it is pending, waits end as on `drain`.
     /// false when the original executable came back and no stop follows.
     func updatePending(_ pending: Bool) {
         endAll { $0.updatePending = pending }
@@ -97,8 +87,6 @@ final class MessageArrivals: Sendable {
         for waiter in woken { Self.resume(waiter, .draining) }
     }
 
-    /// Blocks until chat.db reports a row above `rowid`, `timeout` passes,
-    /// the helper drains, or the calling task is cancelled.
     func wait(above rowid: Int64, timeout: Duration, generation: UInt64? = nil) async -> Wake {
         let id = state.withLock { state in
             state.nextID += 1

@@ -106,7 +106,7 @@ final class ArgumentClampTests: XCTestCase {
         )
 
         let json = try decodeJSONDictionary(from: contents)
-        XCTAssertNotNil(json["chats"], "find_chat should answer normally with a clamped limit: \(json)")
+        XCTAssertEqual(try decodeJSONArray(json["chats"]).count, 1, "two chats match, and a negative limit clamps to 1")
     }
 
     func testFindChatWithHugeLimitReturns() async throws {

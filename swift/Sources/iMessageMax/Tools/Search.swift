@@ -1,7 +1,7 @@
 import Foundation
 import MCP
 
-enum SearchFormat: String {
+enum SearchFormat: String, CaseIterable {
     case flat = "flat"
     case groupedByChat = "grouped_by_chat"
 }
@@ -61,13 +61,6 @@ struct SearchSampleMessage: Codable {
     let ts: String?
 }
 
-/// Where a search stopped when its time budget ran out before it filled
-/// the page. `searchedTo` is the timestamp of the last message it checked;
-/// the cursor goes on from there.
-struct SearchScanStop: Equatable {
-    let searchedTo: String?
-}
-
 struct SearchFlatResponse: Codable {
     let results: [SearchResult]
     let total: Int
@@ -109,9 +102,6 @@ struct SearchGroupedResponse: Codable {
 
 enum SearchTool {
     static let limit = IntArgument(name: "limit", defaultValue: 20, range: 1...100)
-    /// How long one call may keep paging through rows that fail the Swift
-    /// check before it answers with what it has and a cursor.
-    static let scanBudget: Duration = .seconds(3)
 
     static func definition(db: Database, resolver: ContactResolver) -> ToolDefinition {
         let inputSchema: Value = .object([
@@ -141,7 +131,7 @@ enum SearchTool {
                 "has": .object([
                     "type": "string",
                     "description": "Content type filter",
-                    "enum": ["link", "image", "video", "attachment"]
+                    "enum": ChoiceArgument.schema(ContentKind.self)
                 ]),
                 "since": .object([
                     "type": "string",
@@ -174,13 +164,13 @@ enum SearchTool {
                 "sort": .object([
                     "type": "string",
                     "description": "Sort order",
-                    "enum": ["recent_first", "oldest_first"],
+                    "enum": ChoiceArgument.schema(TimelineOrder.self),
                     "default": "recent_first"
                 ]),
                 "format": .object([
                     "type": "string",
                     "description": "Response format",
-                    "enum": ["flat", "grouped_by_chat"],
+                    "enum": ChoiceArgument.schema(SearchFormat.self),
                     "default": "flat"
                 ]),
                 "include_context": .object([
@@ -211,7 +201,11 @@ enum SearchTool {
                 If filtered_hidden_incomplete is true, the hidden count is unavailable or incomplete.
                 """,
             inputSchema: inputSchema,
-            outputSchema: OutputSchema.search,
+            outputSchema: OutputSchema.object(
+                ["total": "integer", "more": "boolean"],
+                optional: ["results": "array", "chats": "array", "cursor": "string",
+                           "partial": "boolean", "filtered_hidden_incomplete": "boolean"]),
+            gate: .searches,
             annotations: Tool.Annotations(
                 title: "Search Messages",
                 readOnlyHint: true,
@@ -226,13 +220,13 @@ enum SearchTool {
             let inChat = arguments?["in_chat"]?.stringValue
             let isGroup = arguments?["is_group"]?.boolValue
             let includeFiltered = arguments?["include_filtered"]?.boolValue ?? false
-            let has = arguments?["has"]?.stringValue
-            let since = try AppleTime.checkedBound(arguments?["since"]?.stringValue, name: "since")
-            let before = try AppleTime.checkedBound(arguments?["before"]?.stringValue, name: "before")
-            let cursor = arguments?["cursor"]?.stringValue
+            let has = try ContentKind.read(arguments)
+            let since = try AppleTime.bound(arguments, "since")
+            let before = try AppleTime.bound(arguments, "before")
+            let cursor = try CursorArgument.text(arguments, tool: "search")
             let limit = Self.limit.read(arguments)
-            let sort = arguments?["sort"]?.stringValue ?? "recent_first"
-            let format = arguments?["format"]?.stringValue ?? "flat"
+            let sort: TimelineOrder = try ChoiceArgument.read(arguments, "sort") ?? .recentFirst
+            let format: SearchFormat = try ChoiceArgument.read(arguments, "format") ?? .flat
             let includeContext = arguments?["include_context"]?.boolValue ?? false
             let unanswered = arguments?["unanswered"]?.boolValue ?? false
             let unansweredHours = IntArgument.unansweredHours.read(arguments)
@@ -271,13 +265,13 @@ enum SearchTool {
         fromPerson: String? = nil,
         inChat: String? = nil,
         isGroup: Bool? = nil,
-        has: String? = nil,
-        since: String? = nil,
-        before: String? = nil,
+        has: ContentKind? = nil,
+        since: Int64? = nil,
+        before: Int64? = nil,
         cursor: String? = nil,
         limit: Int = SearchTool.limit.defaultValue,
-        sort: String = "recent_first",
-        format: String = "flat",
+        sort: TimelineOrder = .recentFirst,
+        format: SearchFormat = .flat,
         includeContext: Bool = false,
         minimal: Bool = false,
         unanswered: Bool = false,
@@ -285,7 +279,7 @@ enum SearchTool {
         matchAll: Bool = false,
         fuzzy: Bool = false,
         includeFiltered: Bool = false,
-        scanBudget: Duration = SearchTool.scanBudget,
+        scanBudget: Duration = ScanBudget.perCall,
         db: Database,
         resolver: ContactResolver
     ) async throws -> String {
@@ -300,57 +294,51 @@ enum SearchTool {
 
         let clampedLimit = Self.limit.clamp(limit)
         let clampedUnansweredHours = IntArgument.unansweredHours.clamp(unansweredHours)
-        let sortOrder = TimelineOrder(rawValue: sort) ?? .recentFirst
-        let responseFormat = SearchFormat(rawValue: format) ?? .flat
+        let resumeAt = try CursorArgument.timeline(cursor, tool: "search")
 
         let senderFilter = await SenderFilter.resolve(fromPerson, resolver: resolver)
         let chatFilter = try inChat.map { try ChatIdentifier.resolve($0, db: db) }
 
         let filters = SearchFilters(
             words: words, sender: senderFilter, isGroup: isGroup, has: has,
-            since: since.flatMap { AppleTime.parse($0) }, before: before.flatMap { AppleTime.parse($0) },
+            since: since, before: before,
             unansweredHours: unanswered ? clampedUnansweredHours : nil
         )
         let scope = ChatScope(named: chatFilter, includeFiltered: includeFiltered)
-        let scan = SearchScan(db: db, schema: try db.schema(), filters: filters, sort: sortOrder, pageSize: clampedLimit)
+        let scan = SearchScan(db: db, schema: try db.schema(), filters: filters, sort: sort, pageSize: clampedLimit)
         let deadline = ContinuousClock.now + scanBudget
-        let (rows, nextCursor, stop) = try scan.results(
-            scope: scope, cursor: cursor.flatMap(TimelineCursor.decode), deadline: deadline
+        let page = try scan.results(
+            scope: scope, cursor: resumeAt, budget: ScanBudget(deadline: deadline)
         )
-        let filteredHidden: Int?
-        var countIncomplete = false
-        do {
-            filteredHidden = try scope.filteredHidden(firstPage: cursor == nil) {
-                try Database.$deadline.withValue(deadline) {
-                    try scan.hiddenChatCount(until: deadline)
-                }
-            }
-        } catch is Database.DeadlineExceeded {
-            filteredHidden = nil
-            countIncomplete = true
+        let countsHidden = scope.hidesChats && cursor == nil
+        let hiddenChats = countsHidden ? try scan.hiddenChats(until: deadline) : []
+        let filteredHidden = hiddenChats.flatMap { chats in
+            scope.filteredHidden(firstPage: cursor == nil) { chats.count }
         }
+        let countIncomplete = hiddenChats == nil
 
-        if responseFormat == .groupedByChat {
+        if format == .groupedByChat {
             return try await buildGroupedResponse(
                 db: db,
-                rows: rows,
+                rows: page.rows,
                 query: query,
-                nextCursor: nextCursor,
+                words: words,
+                nextCursor: page.cursor,
                 resolver: resolver,
                 filteredHidden: filteredHidden,
-                countIncomplete: countIncomplete, stop: stop
+                countIncomplete: countIncomplete, stop: page.stop
             )
         } else {
             return try await buildFlatResponse(
                 db: db,
-                rows: rows,
-                query: query,
-                nextCursor: nextCursor,
+                rows: page.rows,
+                words: words,
+                nextCursor: page.cursor,
                 includeContext: includeContext,
                 minimal: minimal,
                 resolver: resolver,
                 filteredHidden: filteredHidden,
-                countIncomplete: countIncomplete, stop: stop
+                countIncomplete: countIncomplete, stop: page.stop
             )
         }
     }

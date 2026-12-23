@@ -87,10 +87,12 @@ enum SQLFragments {
 
     static func hasLink(_ alias: String = "m") -> String {
         "(\(alias).text LIKE '%http://%' OR \(alias).text LIKE '%https://%'"
-            + " OR \(alias).balloon_bundle_id = '\(BalloonBundle.urlPreview)')"
+            + " OR \(alias).balloon_bundle_id = '\(BalloonBundle.urlPreview)'"
+            + " OR (COALESCE(\(alias).text, '') = '' AND (instr(lower(\(alias).attributedBody), 'http://') > 0"
+            + " OR instr(lower(\(alias).attributedBody), 'https://') > 0)))"
     }
 
-    static func hasAttachment(ofType type: String? = nil, _ alias: String = "m") -> String {
+    static func hasAttachment(ofType type: AttachmentType? = nil, _ alias: String = "m") -> String {
         let typeClause = AttachmentType.sqlPredicate(for: type, alias: "a").map { "\n  AND (\($0))" } ?? ""
         return """
             EXISTS (
@@ -102,26 +104,23 @@ enum SQLFragments {
             """
     }
 
-    static func has(_ value: String?, _ alias: String = "m") -> String? {
-        switch value {
-        case "link", "links": hasLink(alias)
-        case "attachment", "attachments": hasAttachment(ofType: nil, alias)
-        case "image", "images": hasAttachment(ofType: "image", alias)
-        case "video", "videos": hasAttachment(ofType: "video", alias)
-        default: nil
+    static func has(_ kind: ContentKind, _ alias: String = "m") -> String {
+        switch kind {
+        case .link: hasLink(alias)
+        case .attachment: hasAttachment(ofType: nil, alias)
+        case .image: hasAttachment(ofType: .image, alias)
+        case .video: hasAttachment(ofType: .video, alias)
         }
     }
 
-    /// Rows whose text might contain `term`, ignoring case. Recent macOS
-    /// stores most text only in the attributedBody typedstream, so this also
-    /// searches the blob, folded by SQLite's lower(). Like LIKE, lower() folds
-    /// only ASCII letters, so a term with other letters also tries its
-    /// capitalized and upper-case forms. The blob also holds class names, so
+    /// Recent macOS stores most text only in the attributedBody typedstream, so
+    /// this also searches the blob, folded by SQLite's lower(). Like LIKE,
+    /// lower() folds only ASCII letters, so a term with other letters also tries
+    /// its capitalized and upper-case forms. The blob also holds class names, so
     /// callers must confirm each match on the decoded text.
     ///
-    /// 088 #38: the blob search used to try three exact forms, so "iphone"
-    /// missed "iPhone". One lower() and one instr is also faster than three
-    /// instr calls: 0.21 s against 0.34 s over 500k synthetic rows.
+    /// One lower() and one instr is faster than an instr for each spelling of
+    /// the case: 0.21 s against 0.34 s for three over 500k synthetic rows.
     static func textMayContain(_ term: String, _ alias: String = "m") -> (sql: String, bindings: [Any]) {
         let lower = term.lowercased()
         var forms = [lower]

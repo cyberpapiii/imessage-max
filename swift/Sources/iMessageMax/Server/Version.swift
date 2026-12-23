@@ -26,7 +26,9 @@ enum Version {
             capabilities: serverCapabilities,
             configuration: .init(protocolVersions: MCP.Version.handshake)
         )
-        await server.registerToolHandlers(catalog)
+        // ToolCallDispatch answers tools/call on both transports. Here a
+        // call would be cancelled, unanswered, when the client's input ends.
+        await server.setHandler(for: ListTools.self) { _, _ in .init(tools: catalog.tools) }
         return server
     }
 

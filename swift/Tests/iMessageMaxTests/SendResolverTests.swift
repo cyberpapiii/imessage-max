@@ -103,22 +103,10 @@ final class SendResolverTests: XCTestCase {
         guard case .success(let resolved) = await resolver.resolve(.recipient("zed stranger")) else {
             return XCTFail("the full name of the one matching contact is an exact destination")
         }
-        XCTAssertEqual(resolved.target, .participant(handle: "+15555550199", chatId: nil))
+        XCTAssertEqual(resolved.target, .participant(handle: "+15555550199"))
         XCTAssertEqual(resolved.recipientHandle, "+15555550199")
         XCTAssertEqual(resolved.deliveredTo, ["Zed Stranger"])
         XCTAssertTrue(resolved.handleIsNew)
-    }
-
-    func testPartialNameNeverStartsAFirstConversation() async throws {
-        let fixture = try makeResolverFixture()
-
-        let contacts = ContactResolver(seedCache: ["+15555550199": "Zed Stranger"])
-        let resolver = SendResolver(db: fixture.database(), resolver: contacts)
-
-        guard case .ambiguous(let candidates, .partialNameNewHandle) = await resolver.resolve(.recipient("Zed")) else {
-            return XCTFail("a prefix of a never-messaged contact's name must not send")
-        }
-        XCTAssertEqual(candidates.map(\.handle), ["+15555550199"])
     }
 
     func testFullNameMatchIgnoresCaseSpacingAndHyphens() async throws {
@@ -167,7 +155,7 @@ final class SendResolverTests: XCTestCase {
                 XCTFail("\(destination) should resolve to a new conversation")
                 continue
             }
-            XCTAssertEqual(resolved.target, .participant(handle: handle, chatId: nil), destination)
+            XCTAssertEqual(resolved.target, .participant(handle: handle), destination)
             XCTAssertEqual(resolved.recipientHandle, handle, destination)
             XCTAssertTrue(resolved.handleIsNew, destination)
         }
@@ -208,7 +196,7 @@ final class SendResolverTests: XCTestCase {
         guard case .success(let resolved) = await resolver.resolve(.recipient("Priya")) else {
             return XCTFail("Priya's one number is an exact destination")
         }
-        XCTAssertEqual(resolved.target, .participant(handle: "+919876543210", chatId: nil),
+        XCTAssertEqual(resolved.target, .participant(handle: "+919876543210"),
                        "the send must start a conversation with Priya's real number, never use the +1 stranger's chat")
     }
 
@@ -435,8 +423,6 @@ final class SendResolverTests: XCTestCase {
         XCTAssertEqual(resolved.recipientHandle, "+15550000001")
     }
 
-    /// iMessage and SMS DMs with one person: the one with the newest message
-    /// wins, not the highest ROWID.
     func testDuplicateDMsPickTheOneWithTheNewestMessage() async throws {
         let fixture = try ToolTestDatabase(name: "send-duplicate-dm")
         try fixture.insertHandle(rowId: 1, handle: "+15550000001")
@@ -470,7 +456,7 @@ final class SendResolverTests: XCTestCase {
         guard case .success(let resolved) = await resolver.resolve(.recipient("+15550000001")) else {
             return XCTFail("should resolve")
         }
-        XCTAssertEqual(resolved.target, .participant(handle: "+15550000001", chatId: nil))
+        XCTAssertEqual(resolved.target, .participant(handle: "+15550000001"))
         XCTAssertNil(resolved.chat)
         XCTAssertEqual(resolved.recipientHandle, "+15550000001")
     }

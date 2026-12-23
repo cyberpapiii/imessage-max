@@ -3,22 +3,6 @@ import XCTest
 
 final class PhoneUtilsTests: XCTestCase {
 
-    func testTenDigitUSNumberGetsCountryCode() {
-        for input in ["5551234567", "(555) 123-4567"] {
-            XCTAssertEqual(PhoneUtils.normalizeToE164(input, region: "US"), "+15551234567", "input: \(input)")
-        }
-    }
-
-    func testElevenDigitWithLeadingOne() {
-        for input in ["15551234567", "+1 555 123 4567"] {
-            XCTAssertEqual(PhoneUtils.normalizeToE164(input, region: "US"), "+15551234567", "input: \(input)")
-        }
-    }
-
-    func testInternationalWithPlusIsPreserved() {
-        XCTAssertEqual(PhoneUtils.normalizeToE164("+447911123456", region: "US"), "+447911123456")
-    }
-
     func testShortInternationalWithPlusIsNotRewrittenToUS() {
         XCTAssertEqual(PhoneUtils.normalizeToE164("+4512345678", region: "US"), "+4512345678", "Denmark")
         XCTAssertEqual(PhoneUtils.normalizeToE164("+6591234567", region: "US"), "+6591234567", "Singapore")
@@ -43,24 +27,8 @@ final class PhoneUtilsTests: XCTestCase {
         XCTAssertEqual(PhoneUtils.formatDisplay("+447911123456"), "+447911123456")
     }
 
-    func testIsPhoneNumberBounds() {
-        XCTAssertTrue(PhoneUtils.isPhoneNumber(String(repeating: "5", count: 10)), "10 digits")
-        XCTAssertTrue(PhoneUtils.isPhoneNumber(String(repeating: "5", count: 15)), "15 digits")
-        XCTAssertFalse(PhoneUtils.isPhoneNumber(String(repeating: "5", count: 9)), "9 digits")
-        XCTAssertFalse(PhoneUtils.isPhoneNumber(String(repeating: "5", count: 16)), "16 digits")
-        XCTAssertFalse(PhoneUtils.isPhoneNumber("alice@example.com"), "email")
-    }
-
-    func testShortCodesArePhoneNumbersButDoNotNormalize() {
-        XCTAssertTrue(PhoneUtils.isPhoneNumber("55555"), "5-digit short code")
-        XCTAssertFalse(PhoneUtils.isPhoneNumber("+5555"), "short code with + is not a handle")
-        XCTAssertFalse(PhoneUtils.isPhoneNumber("5555"), "4 digits is too short")
-        XCTAssertNil(PhoneUtils.normalizeToE164("55555", region: "US"), "short codes have no E.164 form")
-    }
-
-    func testLettersAreNotPhoneNumbers() {
-        XCTAssertFalse(PhoneUtils.isPhoneNumber("call 5551234567 now"), "letters present")
-        XCTAssertTrue(PhoneUtils.isPhoneNumber("(555) 123-4567"), "punctuation only")
+    func testShortCodesHaveNoE164Form() {
+        XCTAssertNil(PhoneUtils.normalizeToE164("55555", region: "US"))
     }
 
     func testIsEmail() {
@@ -75,6 +43,8 @@ final class PhoneUtilsTests: XCTestCase {
     /// region is unknown.
     private static let regionTable: [(String?, String, String?)] = [
         // United States: +1 only here and in the rest of the NANP.
+        ("US", "5551234567", "+15551234567"),
+        ("US", "15551234567", "+15551234567"),
         ("US", "(555) 123-4567", "+15551234567"),
         ("US", "555.123.4567", "+15551234567"),
         ("US", "1-555-123-4567", "+15551234567"),
@@ -82,16 +52,15 @@ final class PhoneUtilsTests: XCTestCase {
         ("US", "555-123-4567 x89", "+15551234567"),
         ("US", "555-123-4567 ext. 89", "+15551234567"),
         ("US", "(555) 123-4567,,89", "+15551234567"),
+        ("US", "+447911123456", "+447911123456"),
         ("US", "+44 20 7946 0958", "+442079460958"),
         ("US", "011 44 20 7946 0958", "+442079460958"),
         ("US", "0044 20 7946 0958", "+442079460958"),
         ("US", "123-4567", nil),
         ("US", "55555", nil),
-        // Canada
         ("CA", "416 555 0199", "+14165550199"),
         ("CA", "1 (416) 555-0199", "+14165550199"),
         ("CA", "011 33 6 12 34 56 78", "+33612345678"),
-        // United Kingdom
         ("GB", "07911 123456", "+447911123456"),
         ("GB", "020 7946 0958", "+442079460958"),
         ("GB", "+44 (0)20 7946 0958", "+442079460958"),
@@ -104,14 +73,12 @@ final class PhoneUtilsTests: XCTestCase {
         ("GB", "5551234567", nil),
         ("GB", "15551234567", nil),
         ("GB", "7911 123456", nil),
-        // Germany
         ("DE", "030 12345678", "+493012345678"),
         ("DE", "0151 23456789", "+4915123456789"),
         ("DE", "030/1234567-89", "+4930123456789"),
         ("DE", "+49 (0)30 1234567", "+49301234567"),
         ("DE", "0049 30 1234567", "+49301234567"),
         ("DE", "5551234567", nil),
-        // France
         ("FR", "06 12 34 56 78", "+33612345678"),
         ("FR", "01.23.45.67.89", "+33123456789"),
         ("FR", "+33 (0)6 12 34 56 78", "+33612345678"),

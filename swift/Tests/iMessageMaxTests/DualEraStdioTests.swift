@@ -13,9 +13,6 @@ final class DualEraStdioTests: XCTestCase {
         let dual = DualEraStdio(base: base, catalog: catalog)
         try await dual.start()
 
-        let downstream = await dual.legacy.receive()
-        var iterator = downstream.makeAsyncIterator()
-
         let discover = Data(modernBody(method: "server/discover").utf8)
         await base.feed(discover)
 
@@ -29,7 +26,7 @@ final class DualEraStdioTests: XCTestCase {
         let legacy = Data(initializeBody(id: 2, protocolVersion: "2025-11-25").utf8)
         await base.feed(legacy)
 
-        let forwarded = try await iterator.next()
+        let forwarded = try await firstForwarded(by: dual)
         XCTAssertEqual(forwarded, legacy)
         let sentCount = await base.sentCount()
         XCTAssertEqual(sentCount, 1, "legacy message must not be answered by the dispatcher")
@@ -70,73 +67,10 @@ final class DualEraStdioTests: XCTestCase {
         await dual.stop()
     }
 
-    func testModernToolsListIsAnsweredDirectly() async throws {
-        let base = FakeBaseTransport()
-        let dual = DualEraStdio(base: base, catalog: catalog)
-        try await dual.start()
-
-        let downstream = await dual.legacy.receive()
-        var iterator = downstream.makeAsyncIterator()
-
-        let toolsList = Data(modernBody(method: "tools/list").utf8)
-        await base.feed(toolsList)
-
-        let responseData = try await base.waitForFirstSend()
-        let response = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: responseData) as? [String: Any]
-        )
-        let result = try XCTUnwrap(response["result"] as? [String: Any])
-        XCTAssertNotNil(result["tools"], "tools/list must answer with a catalog")
-
-        let legacy = Data(initializeBody(id: 2, protocolVersion: "2025-11-25").utf8)
-        await base.feed(legacy)
-        let forwarded = try await iterator.next()
-        XCTAssertEqual(forwarded, legacy)
-
-        let sentCount = await base.sentCount()
-        XCTAssertEqual(sentCount, 1, "only the tools/list response should have been sent")
-
-        await dual.stop()
-    }
-
-    func testModernToolCallIsAnsweredDirectly() async throws {
-        registerFakeTool(named: "stdio_echo")
-
-        let base = FakeBaseTransport()
-        let dual = DualEraStdio(base: base, catalog: catalog)
-        try await dual.start()
-
-        let downstream = await dual.legacy.receive()
-        var iterator = downstream.makeAsyncIterator()
-
-        let toolCall = Data(modernBody(method: "tools/call", params: #""name":"stdio_echo","arguments":{}"#).utf8)
-        await base.feed(toolCall)
-
-        let responseData = try await base.waitForFirstSend()
-        let response = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: responseData) as? [String: Any]
-        )
-        let result = try XCTUnwrap(response["result"] as? [String: Any])
-        XCTAssertEqual(result["resultType"] as? String, "complete")
-
-        let legacy = Data(initializeBody(id: 2, protocolVersion: "2025-11-25").utf8)
-        await base.feed(legacy)
-        let forwarded = try await iterator.next()
-        XCTAssertEqual(forwarded, legacy, "tools/call must never reach the legacy downstream stream")
-
-        let sentCount = await base.sentCount()
-        XCTAssertEqual(sentCount, 1, "only the tools/call response should have been sent")
-
-        await dual.stop()
-    }
-
     func testModernNotificationIsConsumedSilently() async throws {
         let base = FakeBaseTransport()
         let dual = DualEraStdio(base: base, catalog: catalog)
         try await dual.start()
-
-        let downstream = await dual.legacy.receive()
-        var iterator = downstream.makeAsyncIterator()
 
         let notification = Data(modernBody(id: nil, method: "notifications/cancelled", params: #""requestId":9"#).utf8)
         await base.feed(notification)
@@ -144,7 +78,7 @@ final class DualEraStdioTests: XCTestCase {
         let legacy = Data(initializeBody(id: 2, protocolVersion: "2025-11-25").utf8)
         await base.feed(legacy)
 
-        let forwarded = try await iterator.next()
+        let forwarded = try await firstForwarded(by: dual)
         XCTAssertEqual(forwarded, legacy, "the legacy message must be the first thing forwarded")
 
         let sentCount = await base.sentCount()
@@ -174,13 +108,10 @@ final class DualEraStdioTests: XCTestCase {
         let dual = DualEraStdio(base: base, catalog: catalog)
         try await dual.start()
 
-        let downstream = await dual.legacy.receive()
-        var iterator = downstream.makeAsyncIterator()
-
         let notJSON = Data("not json".utf8)
         await base.feed(notJSON)
 
-        let forwarded = try await iterator.next()
+        let forwarded = try await firstForwarded(by: dual)
         XCTAssertEqual(
             forwarded, notJSON,
             "unparseable input must pass through untouched; the SDK produces the legacy error shape"
@@ -204,16 +135,13 @@ final class DualEraStdioTests: XCTestCase {
         let dual = DualEraStdio(base: base, catalog: catalog)
         try await dual.start()
 
-        let downstream = await dual.legacy.receive()
-        var iterator = downstream.makeAsyncIterator()
-
         let slowCall = Data(modernBody(method: "tools/call", params: #""name":"slow_tool","arguments":{}"#).utf8)
         await base.feed(slowCall)
 
         let legacy = Data(initializeBody(id: 2, protocolVersion: "2025-11-25").utf8)
         await base.feed(legacy)
 
-        let forwarded = try await iterator.next()
+        let forwarded = try await firstForwarded(by: dual)
         XCTAssertEqual(forwarded, legacy)
 
         let sentCountWhileParked = await base.sentCount()
@@ -301,30 +229,131 @@ final class DualEraStdioTests: XCTestCase {
             _ = await iterator.next()
             await base.feed(Data(cancel.utf8))
 
-            let sent = try await base.waitForFirstSend()
-            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: sent) as? [String: Any])
+            await base.endInput()
+            await dual.drain()
             XCTAssertLessThan(clock.now - begin, .seconds(5), "the call ran on after \(cancel)")
-            XCTAssertEqual(reply["id"] as? Int, 5)
-            XCTAssertEqual((reply["result"] as? [String: Any])?["isError"] as? Bool, true, "\(reply)")
-            await dual.stop()
+            let sent = await base.sentCount()
+            XCTAssertEqual(sent, 0, "a request its client withdrew gets no reply")
         }
     }
 
-    func testModernReplyIsWrittenBeforeServeStdioReturnsAtEndOfInput() async throws {
+    func testAReplyIsWrittenBeforeServeStdioReturnsAtEndOfInput() async throws {
         let slow = fakeTool(named: "slow") { _ in
             await AsyncTimeout.sleep(.milliseconds(300))
             return [.plainText(#"{"done":true}"#)]
         }
+        let calls = [
+            modernBody(id: 9, method: "tools/call", params: #""name":"slow","arguments":{}"#),
+            legacyCall(id: 9, #""name":"slow","arguments":{}"#),
+        ]
+        for call in calls {
+            let replies = try await repliesUntilEndOfInput([call], catalog: ToolCatalog([slow]))
+            let reply = try XCTUnwrap(replies.first { $0["id"] as? Int == 9 }, "no reply to \(call): \(replies)")
+            let result = try XCTUnwrap(reply["result"] as? [String: Any], "\(reply)")
+            XCTAssertEqual((result["structuredContent"] as? [String: Any])?["done"] as? Bool, true)
+        }
+    }
+
+    /// `echo '<request>' | imessage-max` ends its input at once.
+    func testEveryRequestIsAnsweredWhenInputEndsRightAfterIt() async throws {
+        for _ in 1...20 {
+            let replies = try await repliesUntilEndOfInput([
+                initializeBody(id: 1, protocolVersion: "2025-11-25"),
+                #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                #"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+                #"{"jsonrpc":"2.0","id":3,"method":"no/such","params":{}}"#,
+                modernBody(id: 4, method: "server/discover"),
+            ], catalog: catalog)
+            XCTAssertEqual(Set(replies.compactMap { $0["id"] as? Int }), [1, 2, 3, 4], "\(replies)")
+        }
+    }
+
+    func testMalformedLegacyToolCallsAreRefusedAndLogged() async throws {
+        let log = Log.Capture()
+        let replies = try await Log.$capture.withValue(log) {
+            try await repliesUntilEndOfInput([
+                legacyCall(id: 1, #""name":"probe","arguments":[]"#),
+                legacyCall(id: 2, #""arguments":{}"#),
+            ], catalog: ToolCatalog([fakeTool(named: "probe")]))
+        }
+        XCTAssertEqual(Set(replies.compactMap { $0["id"] as? Int }), [1, 2], "\(replies)")
+        for reply in replies {
+            XCTAssertEqual((reply["error"] as? [String: Any])?["code"] as? Int, -32602, "\(reply)")
+        }
+        let calls = log.lines.filter { $0.hasPrefix("call ") }
+        XCTAssertEqual(calls.count, 2, "\(log.lines)")
+        XCTAssertTrue(calls.contains { $0.hasPrefix("call tool=probe lane=legacy-stdio outcome=invalid_params ms=") }, "\(calls)")
+    }
+
+    func testARequestReusingARunningCallsIdIsRefused() async throws {
+        let (started, startedSink) = AsyncStream<Void>.makeStream()
         let base = FakeBaseTransport()
-        await base.feed(Data(modernBody(id: 9, method: "tools/call", params: #""name":"slow","arguments":{}"#).utf8))
+        let catalog = ToolCatalog([waitForCancelTool(started: startedSink)])
+        let service = Task { try await ServerStartup.serveStdio(base: base, catalog: catalog) }
+        let call = legacyCall(id: 5, #""name":"wait_for_cancel","arguments":{}"#)
+        await base.feed(Data(call.utf8))
+        var iterator = started.makeAsyncIterator()
+        _ = await iterator.next()
+
+        await base.feed(Data(call.utf8))
+        await base.feed(Data(#"{"jsonrpc":"2.0","id":5,"method":"tools/list","params":{}}"#.utf8))
+        await base.feed(Data(modernBody(id: 5, method: "server/discover").utf8))
+        await base.waitForSent(3)
+        for data in await base.sentMessages() {
+            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(reply["id"] as? Int, 5)
+            let error = try XCTUnwrap(reply["error"] as? [String: Any], "\(reply)")
+            XCTAssertEqual(error["code"] as? Int, -32600)
+            XCTAssertEqual(
+                error["message"] as? String,
+                "Invalid Request: id is already in use by a request in flight on this session")
+        }
+
+        await base.feed(Data(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}"#.utf8))
+        await base.endInput()
+        try await service.value
+        let sent = await base.sentCount()
+        XCTAssertEqual(sent, 3, "a call its client withdrew gets no reply")
+    }
+
+    func testACallThatOutlastsTheEndOfInputBoundIsCancelledAndAnswered() async throws {
+        let (_, startedSink) = AsyncStream<Void>.makeStream()
+        let base = FakeBaseTransport()
+        let dual = DualEraStdio(base: base, catalog: ToolCatalog([waitForCancelTool(started: startedSink)]))
+        try await dual.start()
+        await base.feed(Data(legacyCall(id: 5, #""name":"wait_for_cancel","arguments":{}"#).utf8))
         await base.endInput()
 
-        try await ServerStartup.serveStdio(base: base, catalog: ToolCatalog([slow]))
+        let start = ContinuousClock.now
+        await dual.drain(within: .milliseconds(200))
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+        let sent = await base.sentMessages()
+        let reply = try XCTUnwrap(sent.first.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(reply["id"] as? Int, 5)
+        XCTAssertEqual((reply["result"] as? [String: Any])?["isError"] as? Bool, true, "\(reply)")
+    }
 
-        let replies = await base.sentMessages().compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        let reply = try XCTUnwrap(replies.first { $0["id"] as? Int == 9 }, "no reply written: \(replies)")
-        let result = try XCTUnwrap(reply["result"] as? [String: Any])
-        XCTAssertEqual((result["structuredContent"] as? [String: Any])?["done"] as? Bool, true)
+    /// nil when nothing reaches the legacy lane within 10 s.
+    private func firstForwarded(by dual: DualEraStdio) async throws -> Data? {
+        let watchdog = Task {
+            await AsyncTimeout.sleep(.seconds(10))
+            if !Task.isCancelled { await dual.stop() }
+        }
+        defer { watchdog.cancel() }
+        var iterator = await dual.legacy.receive().makeAsyncIterator()
+        return try await iterator.next()
+    }
+
+    private func legacyCall(id: Int, _ params: String) -> String {
+        #"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{\#(params)}}"#
+    }
+
+    private func repliesUntilEndOfInput(_ messages: [String], catalog: ToolCatalog) async throws -> [[String: Any]] {
+        let base = FakeBaseTransport()
+        for message in messages { await base.feed(Data(message.utf8)) }
+        await base.endInput()
+        try await ServerStartup.serveStdio(base: base, catalog: catalog)
+        return await base.sentMessages().compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
 
     private func registerFakeTool(
@@ -343,7 +372,6 @@ private actor FakeBaseTransport: Transport {
     private let suspendsMidWrite: Bool
     private var shouldFailNextSend = false
     private var sendAttempts = 0
-    private var waiters: [(ready: @Sendable (Int, Int) -> Bool, continuation: CheckedContinuation<Void, Never>)] = []
     private let stream: AsyncThrowingStream<Data, Error>
     private let continuation: AsyncThrowingStream<Data, Error>.Continuation
 
@@ -366,7 +394,6 @@ private actor FakeBaseTransport: Transport {
 
     func send(_ data: Data, options: TransportSendOptions) async throws {
         sendAttempts += 1
-        defer { wakeWaiters() }
         if shouldFailNextSend {
             shouldFailNextSend = false
             throw NSError(
@@ -415,27 +442,23 @@ private actor FakeBaseTransport: Transport {
     }
 
     func waitForAttempts(_ count: Int) async {
-        await wait { attempts, _ in attempts >= count }
+        await wait("\(count) write attempts") { sendAttempts >= count }
     }
 
     func waitForSent(_ count: Int) async {
-        await wait { _, sent in sent >= count }
+        await wait("\(count) replies") { sent.count >= count }
     }
 
     func waitForFirstSend() async throws -> Data {
         await waitForSent(1)
-        return sent[0]
+        return try XCTUnwrap(sent.first)
     }
 
-    private func wait(until ready: @escaping @Sendable (Int, Int) -> Bool) async {
-        if ready(sendAttempts, sent.count) { return }
-        await withCheckedContinuation { waiters.append((ready, $0)) }
-    }
-
-    private func wakeWaiters() {
-        let (attempts, sentCount) = (sendAttempts, sent.count)
-        let due = waiters.filter { $0.ready(attempts, sentCount) }
-        waiters.removeAll { $0.ready(attempts, sentCount) }
-        due.forEach { $0.continuation.resume() }
+    private func wait(_ what: String, until ready: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !ready() {
+            guard ContinuousClock.now < deadline else { return XCTFail("timed out waiting for \(what)") }
+            await AsyncTimeout.sleep(.milliseconds(5))
+        }
     }
 }

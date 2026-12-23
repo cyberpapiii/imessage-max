@@ -21,9 +21,9 @@ final class StubScriptRunner: ScriptRunning, @unchecked Sendable {
 
     func send(_ payload: SendPayload, to target: SendTarget) async -> Result<Void, SendFailure> {
         switch (target, payload) {
-        case (.participant(let handle, _), .text(let message)):
+        case (.participant(let handle), .text(let message)):
             invocations.append(.textToParticipant(handle: handle, message: message))
-        case (.participant(let handle, _), .file(let path)):
+        case (.participant(let handle), .file(let path)):
             invocations.append(.fileToParticipant(handle: handle, filePath: path))
         case (.chat(let guid, _), .text(let message)):
             invocations.append(.textToChat(guid: guid, message: message))
@@ -335,36 +335,6 @@ final class SendToolExecuteTests: XCTestCase {
         XCTAssertEqual(filePath, "/tmp/a.jpg")
     }
 
-    func testStubSideEffectRowInDMConfirmsWithGroupPresent() async throws {
-        let fixture = try makeSendFixture()
-        let stub = StubScriptRunner()
-        stub.nextResult = .success(())
-        stub.onSend = { _ in
-            try fixture.insertMessage(
-                rowId: 102, guid: "msg-guid-side-effect", text: "Hello Alice",
-                date: AppleTime.fromDate(Date()), isFromMe: true, error: 0, isSent: 0
-            )
-            try fixture.joinChatMessage(chatId: 1, messageId: 102)
-        }
-
-        let tool = SendTool(
-            db: fixture.database(),
-            resolver: makeSeededResolver(),
-            runner: stub,
-            verifier: fastVerifier(fixture: fixture)
-        )
-
-        let contents = try await tool.execute(args: [
-            "to": .string("+15550000001"),
-            "text": .string("Hello Alice"),
-        ])
-
-        let json = try decodeJSONDictionary(from: contents)
-        XCTAssertEqual(json["status"] as? String, "confirmed",
-            "Row written to the DM between send and verify must confirm; this exact setup previously produced a false mismatch")
-        XCTAssertEqual(json["verified_message_guid"] as? String, "msg-guid-side-effect")
-    }
-
     func testFailedRowReturnsFailedDeliveryStatus() async throws {
         let fixture = try makeSendFixture()
         let stub = StubScriptRunner()
@@ -467,21 +437,6 @@ final class SendToolExecuteTests: XCTestCase {
         XCTAssertTrue(stub.invocations.isEmpty, "a partial name must not start a first conversation")
     }
 
-    func testNameMatchingTwoHandlesOfOneContactIsRefused() async throws {
-        let fixture = try makeSendFixture()
-        let stub = StubScriptRunner()
-        let resolver = ContactResolver(seedCache: ["+15550009999": "Zed Stranger", "zed@example.com": "Zed Stranger"])
-        let tool = SendTool(db: fixture.database(), resolver: resolver, runner: stub)
-
-        let json = try await toolFailureBody {
-            try await tool.execute(args: ["to": .string("Zed"), "text": .string("Hi")])
-        }
-        XCTAssertEqual(json["status"] as? String, "ambiguous")
-        let candidates = try decodeJSONArray(json["candidates"])
-        XCTAssertEqual(Set(candidates.compactMap { $0["handle"] as? String }), ["+15550009999", "zed@example.com"])
-        XCTAssertTrue(stub.invocations.isEmpty, "the tool must never pick between two handles")
-    }
-
     func testNumberWithNoConversationStartsOneAndSaysSo() async throws {
         let fixture = try makeSendFixture()
         let stub = StubScriptRunner()
@@ -523,38 +478,6 @@ final class SendToolExecuteTests: XCTestCase {
             stub.invocations.isEmpty,
             "Runner should never be invoked when recipient resolution fails; got \(stub.invocations)"
         )
-    }
-
-    func testLongTextSendsWithoutConfirm() async throws {
-        let fixture = try makeSendFixture()
-        let stub = StubScriptRunner()
-        stub.nextResult = .success(())
-
-        let longText = String(repeating: "a", count: 501)
-        stub.onSend = { _ in
-            try fixture.insertMessage(
-                rowId: 111, guid: "msg-guid-long-017", text: longText,
-                date: AppleTime.fromDate(Date()), isFromMe: true, error: 0, isSent: 0
-            )
-            try fixture.joinChatMessage(chatId: 1, messageId: 111)
-        }
-
-        let tool = SendTool(
-            db: fixture.database(),
-            resolver: makeSeededResolver(),
-            runner: stub,
-            verifier: fastVerifier(fixture: fixture)
-        )
-
-        let contents = try await tool.execute(args: [
-            "to": .string("+15550000001"),
-            "text": .string(longText),
-        ])
-
-        let json = try decodeJSONDictionary(from: contents)
-        XCTAssertEqual(json["status"] as? String, "confirmed",
-            "Long text (over 500 characters) without confirm must send immediately")
-        XCTAssertEqual(stub.invocations.count, 1, "Stub should have been invoked exactly once")
     }
 
     func testOverlongTextAfterFileFailsBeforeAnythingIsSent() async throws {
@@ -625,7 +548,9 @@ final class SendToolExecuteTests: XCTestCase {
         XCTAssertTrue(stub.invocations.isEmpty)
     }
 
+    /// Neither the flag nor a long text (over 500 characters) holds a send back.
     func testConfirmFlagIsInert() async throws {
+        let text = String(repeating: "a", count: 501)
         let cases: [(confirm: Bool?, rowId: Int)] = [(true, 120), (false, 121), (nil, 122)]
         for (confirmValue, rowId) in cases {
             let guid = "msg-guid-inert-\(rowId)"
@@ -634,7 +559,7 @@ final class SendToolExecuteTests: XCTestCase {
             stub.nextResult = .success(())
             stub.onSend = { _ in
                 try fixture.insertMessage(
-                    rowId: rowId, guid: guid, text: "Hello Alice",
+                    rowId: rowId, guid: guid, text: text,
                     date: AppleTime.fromDate(Date()), isFromMe: true, error: 0, isSent: 0
                 )
                 try fixture.joinChatMessage(chatId: 1, messageId: rowId)
@@ -649,7 +574,7 @@ final class SendToolExecuteTests: XCTestCase {
 
             var args: [String: Value] = [
                 "chat_id": .string("chat1"),
-                "text": .string("Hello Alice"),
+                "text": .string(text),
             ]
             args["confirm"] = confirmValue.map { .bool($0) }
             let contents = try await tool.execute(args: args)

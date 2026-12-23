@@ -34,7 +34,7 @@ final class ListAttachments {
                 "type": .object([
                     "type": "string",
                     "description": "Filter by type",
-                    "enum": ["image", "video", "audio", "pdf", "document", "any"],
+                    "enum": ChoiceArgument.schema(AttachmentType.filterNames),
                 ]),
                 "since": .object([
                     "type": "string",
@@ -51,7 +51,7 @@ final class ListAttachments {
                 "sort": .object([
                     "type": "string",
                     "description": "Sort order",
-                    "enum": ["recent_first", "oldest_first", "largest_first"],
+                    "enum": ChoiceArgument.schema(AttachmentSort.self),
                 ]),
                 "cursor": .object([
                     "type": "string",
@@ -76,12 +76,12 @@ final class ListAttachments {
         ) { arguments in
             let chatId = arguments?["chat_id"]?.stringValue
             let fromPerson = arguments?["from_person"]?.stringValue
-            let type = arguments?["type"]?.stringValue
-            let since = try AppleTime.checkedBound(arguments?["since"]?.stringValue, name: "since")
-            let before = try AppleTime.checkedBound(arguments?["before"]?.stringValue, name: "before")
+            let type = try AttachmentType.readFilter(arguments)
+            let since = try AppleTime.bound(arguments, "since")
+            let before = try AppleTime.bound(arguments, "before")
             let limit = Self.limit.read(arguments)
-            let sort = arguments?["sort"]?.stringValue ?? "recent_first"
-            let cursor = arguments?["cursor"]?.stringValue
+            let sort: AttachmentSort = try ChoiceArgument.read(arguments, "sort") ?? .recentFirst
+            let cursor = try CursorArgument.text(arguments, tool: "list_attachments")
 
             let tool = ListAttachments(db: db, resolver: resolver)
             let result = try await tool.execute(
@@ -102,19 +102,21 @@ final class ListAttachments {
     func execute(
         chatId: String? = nil,
         fromPerson: String? = nil,
-        type: String? = nil,
-        since: String? = nil,
-        before: String? = nil,
+        type: AttachmentType? = nil,
+        since: Int64? = nil,
+        before: Int64? = nil,
         limit: Int = ListAttachments.limit.defaultValue,
-        sort: String = "recent_first",
+        sort: AttachmentSort = .recentFirst,
         cursor: String? = nil
     ) async throws -> ListAttachmentsResponse {
         let effectiveLimit = Self.limit.clamp(limit)
-        let effectiveSort = AttachmentSort(rawValue: sort) ?? .recentFirst
 
         let numericChatId = try chatId.map { try ChatIdentifier.resolve($0, db: db) }
 
-        let timelineCursor = cursor.flatMap(TimelineCursor.decode)
+        let timelineCursor = try CursorArgument.timeline(cursor, tool: "list_attachments")
+        guard timelineCursor == nil || sort.hasPages else {
+            throw ToolFailure("invalid_cursor", "\(sort.rawValue) returns one page. Raise limit, or narrow the filters.")
+        }
         let (sharedMessages, hasMore, nextCursor) = try await SharedMessages.page(
             db: db,
             resolver: resolver,
@@ -124,7 +126,7 @@ final class ListAttachments {
             since: since,
             before: before,
             limit: effectiveLimit,
-            sort: effectiveSort,
+            sort: sort,
             cursor: timelineCursor
         )
 

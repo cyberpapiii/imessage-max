@@ -37,7 +37,7 @@ final class SendVerifierTests: XCTestCase {
             expectedText: "Hello Alice"
         )
 
-        guard case .confirmed(let guid, _) = result else {
+        guard case .confirmed(let guid) = result else {
             return XCTFail("Expected .confirmed, got \(result)")
         }
         XCTAssertEqual(guid, "msg-guid-1")
@@ -119,7 +119,7 @@ final class SendVerifierTests: XCTestCase {
             expectedText: "Hello Alice"
         )
 
-        guard case .mismatch(let actualChatId, _) = result else {
+        guard case .mismatch(let actualChatId) = result else {
             return XCTFail("Expected .mismatch, got \(result)")
         }
         XCTAssertEqual(actualChatId, 2, "Mismatch should report chat 2 as the actual destination")
@@ -195,7 +195,7 @@ final class SendVerifierTests: XCTestCase {
             expectedText: "Hello Alice"
         )
 
-        guard case .confirmed(let guid, _) = result else {
+        guard case .confirmed(let guid) = result else {
             return XCTFail("Expected .confirmed (clean row wins over failed row), got \(result)")
         }
         XCTAssertEqual(guid, "msg-guid-clean-retry",
@@ -255,14 +255,14 @@ final class SendVerifierTests: XCTestCase {
 
         let first = try await verifier.verify(intendedChatId: 1, handle: nil, afterRowId: baseline, expectedText: "Same text")
         let second = try await verifier.verify(intendedChatId: 1, handle: nil, afterRowId: baseline, expectedText: "Same text")
-        guard case .confirmed(let firstGuid, _) = first else { return XCTFail("expected confirmed, got \(first)") }
+        guard case .confirmed(let firstGuid) = first else { return XCTFail("expected confirmed, got \(first)") }
         XCTAssertEqual(firstGuid, "same-70")
         XCTAssertEqual(second, .notFound, "the row is already claimed by the first send")
 
         try fixture.insertMessage(rowId: 71, guid: "same-71", text: "Same text", date: nowNs(), isFromMe: true)
         try fixture.joinChatMessage(chatId: 1, messageId: 71)
         let third = try await verifier.verify(intendedChatId: 1, handle: nil, afterRowId: baseline, expectedText: "Same text")
-        guard case .confirmed(let thirdGuid, _) = third else { return XCTFail("expected confirmed, got \(third)") }
+        guard case .confirmed(let thirdGuid) = third else { return XCTFail("expected confirmed, got \(third)") }
         XCTAssertEqual(thirdGuid, "same-71", "the second send confirms its own row")
     }
 

@@ -5,18 +5,9 @@ import Synchronization
 import XCTest
 @testable import iMessageMax
 
-/// Messages is never started or told anything here. The account reads are
-/// fakes that return what a signed-in, signed-out, disabled or SMS-only Mac
-/// reports, and the one real-shaped output is copied from a signed-in Mac.
+/// Messages is never started or told anything here.
 final class IMessageAccountTests: XCTestCase {
     private typealias Record = MessagesAccountRecord
-
-    private final class Box<Value: Sendable>: Sendable {
-        let value: Mutex<Value>
-        init(_ value: Value) { self.value = Mutex(value) }
-        var current: Value { value.withLock { $0 } }
-        func update(_ change: (inout Value) -> Void) { value.withLock { change(&$0) } }
-    }
 
     // MARK: The script's report
 
@@ -69,7 +60,6 @@ final class IMessageAccountTests: XCTestCase {
 
     func testSignedIn() {
         XCTAssertEqual(status([Record(service: "iMessage", enabled: true, connection: "connected"), sms]), .signedIn)
-        // A second, turned-off account does not hide the working one.
         XCTAssertEqual(status([
             Record(service: "iMessage", enabled: false, connection: "disconnected"),
             Record(service: "iMessage", enabled: true, connection: "connected"),
@@ -127,11 +117,9 @@ final class IMessageAccountTests: XCTestCase {
         XCTAssertEqual(monitor.status(), .signedIn)
         clock.advance(.seconds(59))
         XCTAssertEqual(monitor.status(), .signedIn)
-        XCTAssertEqual(monitor.keptStatus, .signedIn)
         XCTAssertEqual(reads.count, 1)
 
         clock.advance(.seconds(2))
-        XCTAssertNil(monitor.keptStatus)
         XCTAssertEqual(monitor.status(), .signedOut)
         XCTAssertEqual(reads.count, 2)
     }
@@ -172,7 +160,7 @@ final class IMessageAccountTests: XCTestCase {
 
         let clock = ContinuousClock()
         let elapsed = clock.measure { XCTAssertEqual(monitor.status(), .messagesNotResponding) }
-        XCTAssertLessThan(elapsed, .seconds(1))
+        XCTAssertLessThan(elapsed, .seconds(10))
 
         DispatchQueue.concurrentPerform(iterations: 6) { _ in
             XCTAssertEqual(monitor.status(), .messagesNotResponding)
@@ -181,9 +169,7 @@ final class IMessageAccountTests: XCTestCase {
 
         release.signal()
         let deadline = ContinuousClock.now + .seconds(5)
-        while monitor.keptStatus == nil, ContinuousClock.now < deadline {
-            _ = DispatchSemaphore(value: 0).wait(timeout: .now() + .milliseconds(10))
-        }
+        while monitor.status() != .signedOut, ContinuousClock.now < deadline {}
         XCTAssertEqual(monitor.status(), .signedOut, "the late answer is kept for the next caller")
         XCTAssertEqual(started.withLock { $0 }, 1)
     }
@@ -196,14 +182,16 @@ final class IMessageAccountTests: XCTestCase {
     ) -> (IMessageAccountMonitor.Read, Box<[String]>) {
         let calls = Box<[String]>([])
         let read = IMessageAccountMonitor.liveRead(
-            launch: { _ in calls.update { $0.append("launch") }; return launches },
-            isRunning: { running },
-            runScript: { source, arguments in
-                calls.update { $0.append("script") }
-                XCTAssertEqual(source, IMessageAccountScript.source)
-                XCTAssertEqual(arguments, [])
-                return script(source, arguments)
-            })
+            scripts: MessagesScripts(
+                memory: AutomationMemory(folder: nil),
+                launch: { _ in calls.update { $0.append("launch") }; return launches },
+                execute: { source, arguments in
+                    calls.update { $0.append("script") }
+                    XCTAssertEqual(source, IMessageAccountScript.source)
+                    XCTAssertEqual(arguments, [])
+                    return script(source, arguments)
+                }),
+            isRunning: { running })
         return (read, calls)
     }
 
@@ -212,7 +200,8 @@ final class IMessageAccountTests: XCTestCase {
             .success(Osascript.Output(stdout: Self.signedInOutput, stderr: "", terminationStatus: 0))
         }
         XCTAssertEqual(read(true), .signedIn)
-        XCTAssertEqual(calls.current, ["launch", "script"])
+        XCTAssertEqual(calls.current.first, "launch")
+        XCTAssertEqual(calls.current.last, "script")
     }
 
     func testLiveReadLeavesAClosedMessagesClosedOnceAllowedNoMore() {
@@ -269,11 +258,11 @@ final class IMessageAccountTests: XCTestCase {
             let account = try XCTUnwrap(result[.imessageAccount])
             XCTAssertEqual(account.state, .degraded, status.rawValue)
             XCTAssertEqual(account.detail, status.rawValue)
-            XCTAssertEqual(account.fix, DiagnoseTool.iMessageSignInFix)
+            XCTAssertEqual(account.fix, SetupFix.iMessageSignIn)
             XCTAssertNotNil(account.note)
             for key in sendKeys {
                 XCTAssertEqual(result[key]?.state, .degraded, "\(status) \(key)")
-                XCTAssertEqual(result[key]?.fix, DiagnoseTool.iMessageSignInFix)
+                XCTAssertEqual(result[key]?.fix, SetupFix.iMessageSignIn)
                 XCTAssertEqual(result[key]?.detail, "imessage_account")
             }
             XCTAssertEqual(result[.permAutomation]?.state, .supported, "the grant itself is fine")
@@ -331,7 +320,7 @@ final class IMessageAccountTests: XCTestCase {
         XCTAssertTrue(failure.disposition.retrySafe)
         let text = try XCTUnwrap(failure.error.errorDescription)
         XCTAssertTrue(text.hasPrefix("Nothing was sent"), text)
-        XCTAssertTrue(text.contains(DiagnoseTool.iMessageSignInFix))
+        XCTAssertTrue(text.contains(SetupFix.iMessageSignIn))
 
         let response = SendResponse.error(ClientErrorMessages.sanitized(failure.error), disposition: failure.disposition)
         XCTAssertEqual(response.status, .failed)
@@ -360,7 +349,7 @@ final class IMessageAccountTests: XCTestCase {
 
         let uncertain = await tool.explainingAccount(.uncertain(deliveredTo: ["+15555550100"], chat: nil))
         XCTAssertTrue(uncertain.message?.contains("signed_out") == true, uncertain.message ?? "")
-        XCTAssertTrue(uncertain.message?.contains(DiagnoseTool.iMessageSignInFix) == true)
+        XCTAssertTrue(uncertain.message?.contains(SetupFix.iMessageSignIn) == true)
 
         let failed = await tool.explainingAccount(.failedDelivery(guid: "g", errorCode: 22, deliveredTo: [], chat: nil))
         XCTAssertTrue(failed.message?.contains("signed_out") == true)

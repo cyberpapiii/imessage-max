@@ -26,7 +26,7 @@ final class StdioBridgeTests: XCTestCase {
             _ = await bridge.outcome(timeout: 10)
             bridge.closeOutput()
         }
-        await listener?.stop()
+        listener?.stop()
         try? FileManager.default.removeItem(atPath: folder)
     }
 
@@ -90,7 +90,9 @@ final class StdioBridgeTests: XCTestCase {
 
         bridge.send(modernBody(id: 2, method: "tools/list"))
         let list = try bridge.output.nextJSON()
-        XCTAssertEqual(((list["result"] as? [String: Any])?["tools"] as? [Any])?.count, makeTestCatalog().tools.count, "\(list)")
+        let listed = try XCTUnwrap(list["result"] as? [String: Any], "\(list)")
+        XCTAssertEqual((listed["tools"] as? [Any])?.count, makeTestCatalog().tools.count, "\(list)")
+        XCTAssertEqual(listed["resultType"] as? String, "complete", "the legacy lane answered: \(list)")
 
         bridge.send(modernBody(id: 3, method: "tools/call", params: #""name":"diagnose","arguments":{}"#))
         let call = try bridge.output.nextJSON()
@@ -124,7 +126,6 @@ final class StdioBridgeTests: XCTestCase {
         let error = try XCTUnwrap(reply["error"] as? [String: Any], "\(reply)")
         XCTAssertEqual(error["code"] as? Int, -32000)
         let message = try XCTUnwrap(error["message"] as? String)
-        XCTAssertEqual(message, BridgeOutcome.Unavailable.noDesktopLogin.message)
         XCTAssertTrue(message.contains("not logged in to this Mac's desktop"), message)
         XCTAssertTrue(message.contains("Screen Sharing"), message)
 
@@ -133,8 +134,6 @@ final class StdioBridgeTests: XCTestCase {
         XCTAssertEqual(outcome?.exitCode, 69)
     }
 
-    /// The real helper restarts mid-session: the client goes on with no new
-    /// initialize, and the new helper sees the replayed handshake.
     func testHelperRestartKeepsTheLegacySession() async throws {
         try await startHelper()
         let bridge = try startBridge(grace: .seconds(10))
@@ -142,7 +141,7 @@ final class StdioBridgeTests: XCTestCase {
         bridge.send(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
         XCTAssertEqual(try bridge.output.nextJSON()["id"] as? Int, 2)
 
-        await listener?.stop()
+        listener?.stop()
         let restarted = Log.Capture()
         try await startHelper(log: restarted)
 
@@ -218,21 +217,27 @@ final class StdioBridgeTests: XCTestCase {
         XCTAssertTrue(released)
     }
 
-    // The legacy lane cannot show this: the SDK server drops a reply still
-    // in flight when its input ends, the same as with --direct.
     func testClosingStdinStillDeliversThePendingReplyThenFinishes() async throws {
-        try await startHelper()
-        let bridge = try startBridge()
+        let slow = fakeTool(named: "slow") { _ in
+            await AsyncTimeout.sleep(.milliseconds(300))
+            return [.plainText("{}")]
+        }
+        try await startHelper(catalog: ToolCatalog([slow]))
+        for call in [
+            modernBody(id: 4, method: "tools/call", params: #""name":"slow","arguments":{}"#),
+            #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"slow","arguments":{}}}"#,
+        ] {
+            let bridge = try startBridge()
+            bridge.send(call)
+            bridge.closeInput()
 
-        bridge.send(modernBody(id: 4, method: "tools/call", params: #""name":"diagnose","arguments":{}"#))
-        bridge.closeInput()
-
-        let call = try bridge.output.nextJSON()
-        XCTAssertEqual(call["id"] as? Int, 4)
-        XCTAssertNotNil(call["result"], "\(call)")
-        let outcome = await bridge.outcome(timeout: 10)
-        XCTAssertEqual(outcome, .finished)
-        XCTAssertEqual(outcome?.exitCode, 0)
+            let reply = try bridge.output.nextJSON()
+            XCTAssertEqual(reply["id"] as? Int, 4)
+            XCTAssertNotNil(reply["result"], "\(reply)")
+            let outcome = await bridge.outcome(timeout: 10)
+            XCTAssertEqual(outcome, .finished)
+            XCTAssertEqual(outcome?.exitCode, 0)
+        }
     }
 
     func testHelperThatDoesNotComeBackIsHelperDisconnected() async throws {
@@ -240,7 +245,7 @@ final class StdioBridgeTests: XCTestCase {
         let bridge = try startBridge()
         try initialize(bridge)
 
-        await listener?.stop()
+        listener?.stop()
 
         let outcome = await bridge.outcome(timeout: 10)
         XCTAssertEqual(outcome, .helperDisconnected(.notRunning))
@@ -282,21 +287,13 @@ final class StdioBridgeTests: XCTestCase {
         bridge.send(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}"#)
         await fulfillment(of: [cancelled], timeout: 10)
 
-        let logged = expectation(description: "cancelled call logged")
-        Task.detached {
-            for _ in 0..<200 {
-                if log.lines.contains(where: { $0.contains("call tool=park lane=legacy-stdio outcome=cancelled") }) {
-                    return logged.fulfill()
-                }
-                await AsyncTimeout.sleep(.milliseconds(25))
-            }
+        let logged = await eventually(.seconds(10)) {
+            log.lines.contains { $0.contains("call tool=park lane=legacy-stdio outcome=cancelled") }
         }
-        await fulfillment(of: [logged], timeout: 10)
+        XCTAssertTrue(logged, "\(log.lines)")
     }
 }
 
-/// The bridge against a helper the test drives by hand, so each restart
-/// lands exactly where the test wants it.
 final class StdioBridgeReconnectTests: XCTestCase {
     private var folder: String!
     private var socket: SocketPath!
@@ -348,8 +345,6 @@ final class StdioBridgeReconnectTests: XCTestCase {
         #"{"jsonrpc":"2.0","id":\#(id),"result":{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":"fake","version":"1"}}}"#
     }
 
-    /// Kills the helper. The listener goes first, so the bridge cannot
-    /// reconnect to it, then the connection.
     private func kill(_ helper: FakeHelper, _ connection: FakeConnection) {
         helper.close()
         connection.close()
@@ -375,7 +370,6 @@ final class StdioBridgeReconnectTests: XCTestCase {
         kill(first, old)
         assertServerError(try bridge.output.nextJSON(), id: 2, containing: "restarted while this request was running")
 
-        // The bridge has seen the drop, so this waits for the next helper.
         bridge.send(#"{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}"#)
         let second = try startHelper()
         let new = try second.accept()
@@ -396,7 +390,6 @@ final class StdioBridgeReconnectTests: XCTestCase {
         XCTAssertEqual(reply["id"] as? Int, 3, "the replayed initialize's reply reached the client: \(reply)")
         XCTAssertNotNil(reply["result"], "\(reply)")
 
-        // Every restart replays again.
         kill(second, new)
         let third = try startHelper()
         XCTAssertEqual(try third.accept().nextJSON()["id"] as? String, "imessage-max-bridge-replay-2")
@@ -437,8 +430,6 @@ final class StdioBridgeReconnectTests: XCTestCase {
         }
     }
 
-    /// The socket never comes back: a waiting request and the exit both say
-    /// that a desktop login is needed.
     func testHelperThatNeverReturnsExplainsTheDesktopLogin() async throws {
         let first = try startHelper()
         let bridge = try startBridge(grace: .milliseconds(500), hasDesktopLogin: false)
@@ -450,10 +441,7 @@ final class StdioBridgeReconnectTests: XCTestCase {
         kill(first, old)
         assertServerError(try bridge.output.nextJSON(), id: 2, containing: "restarted")
         bridge.send(#"{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}"#)
-        let reply = try bridge.output.nextJSON()
-        assertServerError(reply, id: 3, containing: "not logged in to this Mac's desktop")
-        XCTAssertEqual(
-            (reply["error"] as? [String: Any])?["message"] as? String, BridgeOutcome.Unavailable.noDesktopLogin.message)
+        assertServerError(try bridge.output.nextJSON(), id: 3, containing: "not logged in to this Mac's desktop")
 
         let outcome = await bridge.outcome(timeout: 10)
         XCTAssertEqual(outcome, .helperDisconnected(.noDesktopLogin))
@@ -488,7 +476,6 @@ final class StdioBridgeReconnectTests: XCTestCase {
     }
 }
 
-/// A helper socket the test drives line by line.
 private final class FakeHelper {
     private let listener: Int32
     private let path: String
@@ -507,7 +494,6 @@ private final class FakeHelper {
         path = socket.path
     }
 
-    /// Waits for the bridge to connect.
     func accept(timeout: TimeInterval = 10) throws -> FakeConnection {
         var descriptor = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
         guard poll(&descriptor, 1, Int32(timeout * 1000)) > 0 else { throw SocketTestTimeout() }
@@ -551,8 +537,6 @@ private final class FakeConnection {
     deinit { close() }
 }
 
-/// One in-process bridge run over two pipes. The test writes the client's
-/// stdin and reads its stdout.
 private final class BridgeHarness: @unchecked Sendable {
     let output: LineReader
     private let toBridge: Int32

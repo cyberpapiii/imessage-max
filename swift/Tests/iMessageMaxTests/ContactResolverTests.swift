@@ -12,7 +12,6 @@ final class ContactResolverTests: XCTestCase {
         var names: [String: String] = [:]
         var failNext = false
         var clock: TimeInterval = 0
-        /// When set, a load waits for it, standing in for a slow Contacts read.
         var gate: DispatchSemaphore?
         let loadStarted = DispatchSemaphore(value: 0)
     }
@@ -183,8 +182,7 @@ final class ContactResolverTests: XCTestCase {
     }
 
     /// 088 #26: a reload held the actor, so every request waited for the
-    /// whole Contacts read every 30 s. Requests now answer from the last
-    /// good names while the reload is still blocked.
+    /// whole Contacts read every 30 s.
     func testRequestsDuringASlowReloadUseTheLastGoodNames() async {
         let (resolver, box) = makeInjected()
         box.names = ["+15550000001": "Old"]

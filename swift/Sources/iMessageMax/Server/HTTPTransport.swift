@@ -19,7 +19,6 @@ actor HTTPTransport {
         var cleanupInterval: Duration = .seconds(300)
         var sessionTimeout: TimeInterval = 3600
         var sseKeepAliveInterval: Duration = .seconds(30)
-        /// The waits between bind attempts while another process holds the port.
         var bindRetry = BindRetry()
         var makeServer: @Sendable (ToolCatalog) async -> Server = { await Version.makeServer(catalog: $0) }
     }
@@ -39,8 +38,6 @@ actor HTTPTransport {
     private var serverTask: Task<Void, Error>?
     private var serviceGroup: ServiceGroup?
     private var shutdownDeadline: DispatchSourceTimer?
-    /// Resumed with the first bind attempt's outcome, so connect() returns
-    /// only once the port listens or is known to be taken.
     private var firstBind: CheckedContinuation<BindOutcome, Error>?
     nonisolated let listenerState: HTTPListenerState
     /// Runs when a drain starts, on every stop path (SIGTERM, SIGUSR1, an
@@ -78,11 +75,9 @@ actor HTTPTransport {
         self.sseManager = SSEConnectionManager(keepAliveInterval: configuration.sseKeepAliveInterval)
     }
 
-    /// Starts serving, and returns once the first bind attempt has an
-    /// outcome: `.listening`, or `.portInUse` when another process holds the
-    /// port. Then the service keeps retrying the bind, with backoff, until
-    /// it binds or stops, and the caller keeps the stdio socket serving.
-    /// Any other bind failure throws.
+    /// Returns once the first bind attempt has an outcome. After `.portInUse`
+    /// the service keeps retrying the bind until it succeeds or the service
+    /// stops. Any other bind failure throws.
     @discardableResult
     func connect(gracefulShutdownSignals: [UnixSignal] = [.sigterm, .sigint]) async throws -> BindOutcome {
         guard !isConnected else { return listenerState.isListening ? .listening : .portInUse }
@@ -214,15 +209,9 @@ actor HTTPTransport {
         await sseManager.closeAll()
     }
 
-    /// Cancels the service group if the drain outlasts
-    /// `maximumGracefulShutdownDuration`, as ServiceGroup's own bound would.
     private func armShutdownDeadline() {
         guard shutdownDeadline == nil, let serverTask else { return }
-        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.setEventHandler { serverTask.cancel() }
-        timer.schedule(deadline: .now() + AsyncTimeout.dispatchInterval(for: Self.maximumGracefulShutdownDuration))
-        timer.resume()
-        shutdownDeadline = timer
+        shutdownDeadline = DispatchDeadline.arm(Self.maximumGracefulShutdownDuration) { serverTask.cancel() }
     }
 
     private func disarmShutdownDeadline() {
@@ -328,8 +317,8 @@ actor HTTPTransport {
                 return errorResponse(.badRequest, "Invalid Request: id must be a string, a number, or null")
             }
             let key = PendingRequestRegistry.Key(sessionId: sessionId, requestId: requestId)
-            if message.method == "tools/call", let toolName = message.toolName, !message.hasMalformedToolArguments {
-                return await legacyToolCallResponse(message: message, name: toolName, key: key, headers: responseHeaders)
+            if message.method == "tools/call" {
+                return await legacyToolCallResponse(message, key: key, headers: responseHeaders)
             }
             return await forwardRequest(message.legacyPayload(requestData), message: message, key: key, headers: responseHeaders)
         case .notification, .response:
@@ -344,10 +333,10 @@ actor HTTPTransport {
     }
 
     private func idInUseResponse(_ message: JSONRPCMessage) -> Response {
-        errorResponse(
-            .badRequest,
-            "Invalid Request: id is already in use by a request in flight on this session",
-            id: JSONRPC.fallbackId(for: message.id)
+        Response(
+            status: .badRequest,
+            headers: [.contentType: "application/json"],
+            body: .init(byteBuffer: ByteBuffer(data: JSONRPC.idInUse(message.id)))
         )
     }
 
@@ -368,29 +357,13 @@ actor HTTPTransport {
     }
 
     private func legacyToolCallResponse(
-        message: JSONRPCMessage, name: String, key: PendingRequestRegistry.Key, headers: HTTPFields
+        _ message: JSONRPCMessage, key: PendingRequestRegistry.Key, headers: HTTPFields
     ) async -> Response {
-        let id = message.id ?? NSNull()
-        let arguments = message.toolArguments
         let catalog = self.catalog
-        let sessionId = key.sessionId
-        guard let execution = await pendingRequests.runTool(key, operation: {
-            await ToolCallDispatch.execute(name: name, arguments: arguments, lane: .legacyHTTP(session: sessionId), catalog: catalog)
+        guard let body = await pendingRequests.runTool(key, operation: {
+            await ToolCallDispatch.legacyReply(to: message, lane: .legacyHTTP(session: key.sessionId), catalog: catalog)
         }) else {
             return idInUseResponse(message)
-        }
-
-        let body: Data
-        switch execution {
-        case .unknownTool:
-            body = JSONRPC.error(id: id, ToolCallDispatch.unknownToolError(name))
-        case .completed(let content, let isError):
-            do {
-                body = try JSONRPC.success(id: id, result: ToolCallDispatch.resultJSON(content: content, isError: isError))
-            } catch {
-                Log.error("legacy tools/call serialization failed for \(name)")
-                return errorResponse(.internalServerError, ClientErrorMessages.internalError)
-            }
         }
         return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(data: body)))
     }
@@ -469,7 +442,7 @@ actor HTTPTransport {
         guard let sessionId = request.headers[.mcpSessionId] else {
             return errorResponse(.badRequest, "Missing Mcp-Session-Id header")
         }
-        guard await sessionManager.validate(sessionId: sessionId) else {
+        guard let lease = await SSELease.take(sessionId: sessionId, streams: sseManager, sessions: sessionManager) else {
             return errorResponse(.notFound, "Invalid or expired session. Please re-initialize.")
         }
 
@@ -479,31 +452,19 @@ actor HTTPTransport {
         responseHeaders[.connection] = "keep-alive"
         responseHeaders[.mcpSessionId] = sessionId
 
-        let connectionInfo = SSEConnectionInfo(sessionId: sessionId)
-        let channel = await sseManager.register(info: connectionInfo)
-        let connectionId = connectionInfo.id
-        let sseManager = self.sseManager
-        let sessionManager = self.sessionManager
-        guard await sessionManager.validate(sessionId: sessionId, acquire: true) else {
-            await sseManager.unregister(connectionId: connectionId)
-            return errorResponse(.notFound, "Invalid or expired session. Please re-initialize.")
-        }
-
         return Response(
             status: .ok,
             headers: responseHeaders,
             body: .init { writer in
                 do {
-                    for await event in channel.stream {
+                    for await event in lease.events {
                         try await writer.write(ByteBuffer(string: event))
-                        await sessionManager.touch(sessionId: sessionId)
+                        await lease.touch()
                     }
                     // Hummingbird ends the response only on finish. Without
                     // this call, a server-side close left the client's stream open.
                     try await writer.finish(nil)
                 } catch {}
-                await sseManager.unregister(connectionId: connectionId)
-                await sessionManager.release(sessionId)
             }
         )
     }
@@ -619,15 +580,58 @@ actor HTTPTransport {
 
     private nonisolated func errorResponse(
         _ status: HTTPResponse.Status,
-        _ message: String,
-        code: JSONRPCErrorCode = .invalidRequest,
-        id: Any? = nil
+        _ message: String
     ) -> Response {
         Response(
             status: status,
             headers: [.contentType: "application/json"],
-            body: .init(byteBuffer: ByteBuffer(data: JSONRPC.error(id: id, code: code, message: message)))
+            body: .init(byteBuffer: ByteBuffer(data: JSONRPC.error(id: nil, code: .invalidRequest, message: message)))
         )
+    }
+}
+
+/// One SSE stream's registration and its hold on the session. Only the
+/// response body holds it, and its deinit gives both back, because
+/// Hummingbird drops the body without running it when the client left before
+/// the head was written.
+private final class SSELease: Sendable {
+    let events: AsyncStream<String>
+    private let connection: SSEConnectionInfo
+    private let streams: SSEConnectionManager
+    private let sessions: SessionManager
+
+    private init(
+        events: AsyncStream<String>, connection: SSEConnectionInfo,
+        streams: SSEConnectionManager, sessions: SessionManager
+    ) {
+        self.events = events
+        self.connection = connection
+        self.streams = streams
+        self.sessions = sessions
+    }
+
+    /// nil when the session is unknown or has expired.
+    static func take(
+        sessionId: String, streams: SSEConnectionManager, sessions: SessionManager
+    ) async -> SSELease? {
+        let connection = SSEConnectionInfo(sessionId: sessionId)
+        let channel = await streams.register(info: connection)
+        guard await sessions.validate(sessionId: sessionId, acquire: true) else {
+            await streams.unregister(connectionId: connection.id)
+            return nil
+        }
+        return SSELease(events: channel.stream, connection: connection, streams: streams, sessions: sessions)
+    }
+
+    func touch() async {
+        await sessions.touch(sessionId: connection.sessionId)
+    }
+
+    deinit {
+        Task { [connection, streams, sessions] in
+            await streams.unregister(connectionId: connection.id)
+            await sessions.release(connection.sessionId)
+        }
     }
 }
 
@@ -650,8 +654,6 @@ struct BindRetry: Sendable {
     }
 }
 
-/// Whether the HTTP listener holds its port, for diagnose. Made before the
-/// transport, because the tool catalog that reads it is.
 final class HTTPListenerState: Sendable {
     enum Phase: Sendable, Equatable { case starting, listening, portInUse }
 
@@ -669,7 +671,6 @@ final class HTTPListenerState: Sendable {
         }
     }
 
-    /// The `http` field of the diagnose reply.
     func diagnosis(port: Int) -> DiagnoseResult.HTTPEndpoint {
         switch current {
         case .starting: .init(port: port, state: .starting)
@@ -681,14 +682,13 @@ final class HTTPListenerState: Sendable {
     static func portInUseFix(port: Int) -> String {
         "Another process holds port \(port), perhaps iMessage Max for another user on this Mac. "
             + "HTTP clients such as plug cannot connect until it is free; stdio connections still work. "
-            + "Quit that process or log the other user out. iMessage Max binds the port within 30 seconds of it freeing."
+            + "Quit that process or log the other user out. iMessage Max binds the port within \(BindRetry().maximum.components.seconds) seconds of it freeing."
     }
 }
 
-/// Runs the Hummingbird application. While another process holds the port
-/// it waits on a Dispatch timer and tries again. A bind-only probe comes
-/// first on every attempt, so a taken port never starts the application,
-/// and its date-cache timer, only for it to fail.
+/// A bind-only probe comes first on every attempt, so a taken port never
+/// starts the Hummingbird application, and its date-cache timer, only for it
+/// to fail.
 private struct HTTPListenerService: Service {
     let transport: HTTPTransport
     let retry: BindRetry

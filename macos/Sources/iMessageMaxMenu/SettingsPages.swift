@@ -3,7 +3,6 @@ import MaxCore
 import ServiceManagement
 import SwiftUI
 
-/// A grouped-form row: a title, a line under it, and a control at the end.
 struct DetailRow<Trailing: View>: View {
   let title: String
   var detail: String?
@@ -25,8 +24,6 @@ struct DetailRow<Trailing: View>: View {
   }
 }
 
-/// A section footnote, aligned with the group's leading edge as in System
-/// Settings.
 struct Footnote: View {
   let text: String
   var color: Color = .secondary
@@ -44,7 +41,6 @@ struct Footnote: View {
   }
 }
 
-/// Copies, then says Copied on the button itself for a moment.
 struct CopyButton: View {
   let title: String
   let action: () -> Void
@@ -107,7 +103,7 @@ struct GeneralPage: View {
       Section {
         Toggle(
           isOn: Binding(
-            get: { model.loginStatus == .enabled || model.loginStatus == .requiresApproval },
+            get: { model.opensAtLogin },
             set: { model.setLaunchAtLogin($0) })
         ) {
           Text("Open at login")
@@ -147,8 +143,8 @@ struct GeneralPage: View {
         ProgressView().controlSize(.small)
         Text(busy.title).foregroundStyle(.secondary)
       }
-    } else if state.primary != nil {
-      Button(state.primaryTitle, action: model.runPrimary)
+    } else if let primary = state.primary {
+      Button(primary.title, action: model.runPrimary)
         .buttonStyle(.borderedProminent)
         .disabled(!state.primaryEnabled)
     } else if model.service?.isRunning == true {
@@ -203,8 +199,8 @@ struct PermissionsPage: View {
           } description: {
             Text(state.subtitle)
           } actions: {
-            if state.primary != nil {
-              Button(state.primaryTitle, action: model.runPrimary)
+            if let primary = state.primary {
+              Button(primary.title, action: model.runPrimary)
                 .buttonStyle(.borderedProminent).disabled(!state.primaryEnabled)
             }
           }
@@ -245,10 +241,6 @@ struct PermissionRowView: View {
   }
 }
 
-/// What a missing permission asks, and the buttons that grant it. A grant
-/// that reaches only a new helper restarts the helper itself on Check Again
-/// and when the user comes back to the window, so the user never restarts
-/// anything.
 struct PermissionFix: View {
   let model: AppModel
   let step: SetupStep
@@ -364,8 +356,6 @@ struct PermissionFix: View {
   }
 }
 
-/// Under Permissions once every permission is on, until an assistant
-/// connects or the user chooses Not Now.
 struct ConnectPrompt: View {
   let model: AppModel
 
@@ -417,7 +407,8 @@ struct ConnectionsPage: View {
           ContentUnavailableView {
             Label("No Assistants Found", systemImage: "sparkle.magnifyingglass")
           } description: {
-            Text("iMessage Max looks for Claude, Claude Code, Codex, Cursor and Plug.")
+            Text(
+              "iMessage Max looks for \(Client.all.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))).")
           } actions: {
             Button("Look Again") { Task { await model.refreshClients() } }
           }
@@ -465,7 +456,6 @@ struct ConnectionsPage: View {
 struct ClientRowView: View {
   let row: ClientRow
   let canConnect: Bool
-  /// The connect prompt makes its first Connect the page's one blue button.
   var prominent = false
   let connect: () -> Void
   @MotionStyle private var motion

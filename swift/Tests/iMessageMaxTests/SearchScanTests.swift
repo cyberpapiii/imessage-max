@@ -2,11 +2,9 @@ import MCP
 import XCTest
 @testable import iMessageMax
 
-/// 088 #37 and #38: how far one search call reads, how it says where it
-/// stopped, and the case-insensitive attributedBody prefilter.
+/// 088 #37 and #38.
 final class SearchScanTests: XCTestCase {
-    /// One match, the oldest message, behind `fillers` newer rows that pass
-    /// no Swift check. Text lives only in attributedBody, as on recent macOS.
+    /// Text lives only in attributedBody, as on recent macOS.
     private func buriedMatchFixture(match: String, fillers: Int = 1_200) throws -> ToolTestDatabase {
         let fixture = try directChatFixture(name: "search-scan")
         try fixture.execute("BEGIN")
@@ -64,40 +62,35 @@ final class SearchScanTests: XCTestCase {
         XCTAssertNil(page["partial"], "every message was checked")
     }
 
-    /// Out of time, the answer says it is partial and where it stopped, and
-    /// the cursor carries on from there until the match turns up.
     func testASearchOutOfTimeSaysWhereItStoppedAndResumes() async throws {
         let fixture = try buriedMatchFixture(match: "the volcano erupted")
         var cursor: String?
-        var calls = 0
+        var stops: [String] = []
         var found: [String] = []
         repeat {
             let page = try await decodeJSONDictionary(from: SearchTool.execute(
                 query: "volcno", cursor: cursor, limit: 1, fuzzy: true, scanBudget: .zero,
                 db: fixture.database(), resolver: makeSeededResolver()))
-            calls += 1
             found = try itemIds(page, "results")
             cursor = page["cursor"] as? String
-            if found.isEmpty {
-                XCTAssertEqual(page["partial"] as? Bool, true)
-                XCTAssertEqual(page["more"] as? Bool, true)
-                XCTAssertNotNil(cursor)
-                XCTAssertEqual(page["total"] as? Int, 0)
-                let searchedTo = try XCTUnwrap(page["searched_to"] as? String)
-                if calls == 1 {
-                    // 1,201 rows, 500 per fetch: the first stops at row 702.
-                    XCTAssertEqual(searchedTo, TimeUtils.formatISO(AppleTime.toDate(fixtureDay(0) + 702 * appleMinute)))
-                }
-            }
-        } while found.isEmpty && cursor != nil && calls < 10
+            guard found.isEmpty else { break }
+            XCTAssertEqual(page["partial"] as? Bool, true)
+            XCTAssertEqual(page["more"] as? Bool, true)
+            XCTAssertEqual(page["total"] as? Int, 0)
+            let stop = try XCTUnwrap(page["searched_to"] as? String)
+            let resumesAt = try XCTUnwrap(TimelineCursor.decode(try XCTUnwrap(cursor)))
+            XCTAssertEqual(stop, TimeUtils.formatISO(AppleTime.toDate(resumesAt.date)), "the next page starts where this one stopped")
+            if let last = stops.last, stop >= last { return XCTFail("the search did not move back: \(last), then \(stop)") }
+            stops.append(stop)
+        } while cursor != nil
         XCTAssertEqual(found, ["msg_1"])
-        XCTAssertEqual(calls, 3)
+        XCTAssertFalse(stops.isEmpty, "the match must lie past the first page")
     }
 
     func testGroupedResultsAlsoSayWhereTheyStopped() async throws {
         let fixture = try buriedMatchFixture(match: "the volcano erupted")
         let page = try await decodeJSONDictionary(from: SearchTool.execute(
-            query: "volcno", format: "grouped_by_chat", fuzzy: true, scanBudget: .zero,
+            query: "volcno", format: .groupedByChat, fuzzy: true, scanBudget: .zero,
             db: fixture.database(), resolver: makeSeededResolver()))
         XCTAssertEqual(page["partial"] as? Bool, true)
         XCTAssertNotNil(page["searched_to"] as? String)
@@ -152,4 +145,17 @@ final class SearchScanTests: XCTestCase {
         XCTAssertEqual(rows.count, 500)
     }
 
+
+    func testEveryTextArgumentMatchesTheSameWay() async throws {
+        let fixture = try blobTextFixture(fillerCount: 1, hit: "Meet me at STRASSE 5")
+        let db = fixture.database()
+        let search = try await callTool("search", ["query": "straße"], database: db)
+        XCTAssertEqual(try itemIds(search, "results"), ["msg_1"])
+        let messages = try await callTool("get_messages", ["chat_id": "chat1", "contains": "straße"], database: db)
+        XCTAssertEqual(try itemIds(messages, "messages"), ["msg_1"])
+        let context = try await callTool("get_context", ["chat_id": "chat1", "contains": "straße"], database: db)
+        XCTAssertEqual((context["message"] as? [String: Any])?["id"] as? String, "msg_1")
+        let chats = try await callTool("find_chat", ["contains_recent": "straße"], database: db)
+        XCTAssertEqual(try itemIds(chats, "chats"), ["chat1"])
+    }
 }

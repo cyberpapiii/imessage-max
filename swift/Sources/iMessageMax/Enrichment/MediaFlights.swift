@@ -1,7 +1,6 @@
 import Darwin
 import Foundation
 
-/// Share work only while the same validated file and rendering request are in flight.
 actor MediaFlights {
     struct Key: Hashable {
         private let path: String

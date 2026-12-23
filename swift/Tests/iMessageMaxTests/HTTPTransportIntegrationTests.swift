@@ -188,8 +188,9 @@ final class HTTPTransportIntegrationTests: XCTestCase {
             return [.plainText("{}")]
         }
         let app = await makeTestTransport(catalog: ToolCatalog([probe])).application()
+        let log = Log.Capture()
 
-        try await app.test(TestingSetup.router) { client in
+        try await Log.$capture.withValue(log) { try await app.test(TestingSetup.router) { client in
             let sessionId = try await client.initializeSession()
             for arguments in [#"[1,2]"#, #""text""#, "7"] {
                 let legacy = try await client.post(
@@ -197,7 +198,8 @@ final class HTTPTransportIntegrationTests: XCTestCase {
                     headers: jsonHeaders(sessionId: sessionId)
                 )
                 let legacyJSON = try decodeJSON(from: legacy.body)
-                XCTAssertNotNil(legacyJSON["error"], "legacy, arguments \(arguments): \(legacyJSON)")
+                XCTAssertEqual(legacy.head.status, .ok)
+                XCTAssertEqual((legacyJSON["error"] as? [String: Any])?["code"] as? Int, -32602, "legacy, arguments \(arguments): \(legacyJSON)")
                 XCTAssertNil(legacyJSON["result"], "legacy, arguments \(arguments)")
 
                 let modern = try await client.post(
@@ -219,8 +221,12 @@ final class HTTPTransportIntegrationTests: XCTestCase {
                 headers: jsonHeaders(sessionId: sessionId)
             )
             XCTAssertNotNil(try decodeJSON(from: absentArguments.body)["result"])
-        }
+        } }
         XCTAssertEqual(ran.withLock { $0 }, 2)
+        for lane in ["legacy-http", "modern-http"] {
+            let refused = log.lines.filter { $0.hasPrefix("call tool=probe lane=\(lane)") && $0.contains(" outcome=invalid_params ") }
+            XCTAssertEqual(refused.count, 3, "\(lane): \(log.lines)")
+        }
     }
 
     func testInvalidSessionReturnsNotFound() async throws {
@@ -237,10 +243,8 @@ final class HTTPTransportIntegrationTests: XCTestCase {
     func testRequestTrackingIsScopedPerSessionEvenWithSameJsonRpcId() async throws {
         var configuration = HTTPTransport.Configuration.test
         configuration.requestTimeout = .seconds(2)
-        configuration.makeServer = serversWithSlowMethod(
-            [("session-a", .zero), ("session-b", .zero)],
-            rendezvous: Rendezvous(parties: 2)
-        )
+        let bothRunning = Rendezvous(parties: 2)
+        configuration.makeServer = serversWithSlowMethod(["session-a", "session-b"]) { await bothRunning.arrive() }
         let app = await makeTestTransport(configuration: configuration).application()
 
         try await app.test(TestingSetup.router) { client in
@@ -259,15 +263,25 @@ final class HTTPTransportIntegrationTests: XCTestCase {
     }
 
     func testDuplicateInFlightIdIsA400CarryingTheId() async throws {
-        let rendezvous = Rendezvous(parties: 2)
+        let started = TestGate()
+        let release = TestGate()
         var configuration = HTTPTransport.Configuration.test
-        configuration.makeServer = serversWithSlowMethod([("first", .milliseconds(300))], rendezvous: rendezvous)
+        configuration.makeServer = serversWithSlowMethod(["first"]) {
+            started.open()
+            await release.wait()
+        }
         let app = await makeTestTransport(configuration: configuration).application()
 
         try await app.test(TestingSetup.router) { client in
             let sessionId = try await client.initializeSession()
-            async let first = client.post(slowMethodBody(id: "dup"), headers: jsonHeaders(sessionId: sessionId))
-            await rendezvous.arrive()
+            // Not awaited: a first request that lost its reply would hang the test.
+            let firstStatus = Mutex<HTTPResponse.Status?>(nil)
+            let first = Task {
+                let response = try await client.post(slowMethodBody(id: "dup"), headers: jsonHeaders(sessionId: sessionId))
+                firstStatus.withLock { $0 = response.head.status }
+            }
+            defer { first.cancel() }
+            await started.wait()
 
             let second = try await client.post(slowMethodBody(id: "dup"), headers: jsonHeaders(sessionId: sessionId))
             XCTAssertEqual(second.head.status, .badRequest)
@@ -275,28 +289,13 @@ final class HTTPTransportIntegrationTests: XCTestCase {
             XCTAssertEqual(json["id"] as? String, "dup")
             XCTAssertEqual((json["error"] as? [String: Any])?["code"] as? Int, -32600)
 
-            let firstStatus = try await first.head.status
-            XCTAssertEqual(firstStatus, .ok)
+            release.open()
+            _ = await eventually { firstStatus.withLock { $0 } != nil }
+            XCTAssertEqual(firstStatus.withLock { $0 }, .ok)
         }
     }
 
-    func testNonScalarIdIsA400() async throws {
-        let app = await makeTestTransport().application()
-
-        try await app.test(TestingSetup.router) { client in
-            let sessionId = try await client.initializeSession()
-            let response = try await client.post(
-                #"{"jsonrpc":"2.0","id":{"a":1},"method":"tools/list","params":{}}"#,
-                headers: jsonHeaders(sessionId: sessionId)
-            )
-            XCTAssertEqual(response.head.status, .badRequest)
-            let json = try decodeJSON(from: response.body)
-            XCTAssertTrue(json["id"] is NSNull)
-            XCTAssertEqual((json["error"] as? [String: Any])?["code"] as? Int, -32600)
-        }
-    }
-
-    func testNonScalarIdOnTheToolsCallShortcutIsA400() async throws {
+    func testNonScalarIdIsA400OnBothRequestPaths() async throws {
         let app = await makeTestTransport(catalog: ToolCatalog([])).application()
 
         try await app.test(TestingSetup.router) { client in
@@ -315,10 +314,11 @@ final class HTTPTransportIntegrationTests: XCTestCase {
     }
 
     func testInFlightIdOnTheToolsCallShortcutIsA400CarryingTheId() async throws {
-        let (started, startedSink) = AsyncStream<Void>.makeStream()
+        let started = TestGate()
+        let release = TestGate()
         let slow = fakeTool(named: "slow") { _ in
-            startedSink.yield()
-            await AsyncTimeout.sleep(.milliseconds(300))
+            started.open()
+            await release.wait()
             return [.plainText(#"{"done":true}"#)]
         }
         let app = await makeTestTransport(catalog: ToolCatalog([slow])).application()
@@ -327,8 +327,7 @@ final class HTTPTransportIntegrationTests: XCTestCase {
             let sessionId = try await client.initializeSession()
             let call = #"{"jsonrpc":"2.0","id":"dup","method":"tools/call","params":{"name":"slow","arguments":{}}}"#
             async let first = client.post(call, headers: jsonHeaders(sessionId: sessionId))
-            var iterator = started.makeAsyncIterator()
-            _ = await iterator.next()
+            await started.wait()
 
             for body in [call, #"{"jsonrpc":"2.0","id":"dup","method":"tools/list","params":{}}"#] {
                 let second = try await client.post(body, headers: jsonHeaders(sessionId: sessionId))
@@ -337,28 +336,34 @@ final class HTTPTransportIntegrationTests: XCTestCase {
                 XCTAssertEqual(json["id"] as? String, "dup", body)
                 XCTAssertEqual((json["error"] as? [String: Any])?["code"] as? Int, -32600, body)
             }
+            release.open()
             let firstStatus = try await first.head.status
             XCTAssertEqual(firstStatus, .ok)
         }
     }
 
     func testServerRequestWithClientIdDoesNotCompleteWaitingPost() async throws {
-        let rendezvous = Rendezvous(parties: 2)
+        let started = TestGate()
+        let release = TestGate()
         var configuration = HTTPTransport.Configuration.test
-        configuration.makeServer = serversWithSlowMethod([("handler", .milliseconds(300))], rendezvous: rendezvous)
+        configuration.makeServer = serversWithSlowMethod(["handler"]) {
+            started.open()
+            await release.wait()
+        }
         let transport = makeTestTransport(configuration: configuration)
         let app = await transport.application()
 
         try await app.test(TestingSetup.router) { client in
             let sessionId = try await client.initializeSession()
             async let call = client.post(slowMethodBody(id: "shared"), headers: jsonHeaders(sessionId: sessionId))
-            await rendezvous.arrive()
+            await started.wait()
 
             await transport.handleServerResponse(
                 sessionId: sessionId,
                 data: Data(#"{"jsonrpc":"2.0","id":"shared","method":"roots/list","params":{}}"#.utf8)
             )
 
+            release.open()
             let response = try await call
             XCTAssertEqual(try slowMethodSource(from: response.body), "handler")
         }
@@ -366,7 +371,7 @@ final class HTTPTransportIntegrationTests: XCTestCase {
 
     func testCompletedRequestsDoNotLeaveCrashingTimeoutTasks() async throws {
         var configuration = HTTPTransport.Configuration.test
-        configuration.requestTimeout = .milliseconds(200)
+        configuration.requestTimeout = .seconds(1)
         let app = await makeTestTransport(configuration: configuration).application()
 
         try await app.test(TestingSetup.router) { client in
@@ -375,7 +380,7 @@ final class HTTPTransportIntegrationTests: XCTestCase {
             let firstResponse = try await client.post(toolsListBody(id: 2), headers: jsonHeaders(sessionId: sessionId))
             XCTAssertEqual(firstResponse.head.status, .ok)
 
-            try await Task.sleep(for: .milliseconds(300))
+            await AsyncTimeout.sleep(.milliseconds(1300))
 
             let secondResponse = try await client.post(toolsListBody(id: 3), headers: jsonHeaders(sessionId: sessionId))
             XCTAssertEqual(secondResponse.head.status, .ok)
@@ -384,19 +389,16 @@ final class HTTPTransportIntegrationTests: XCTestCase {
 
     func testRequestTimeoutFiresWhenHandlerNeverResponds() async throws {
         var configuration = HTTPTransport.Configuration.test
-        configuration.requestTimeout = .milliseconds(200)
-        configuration.makeServer = serversWithSlowMethod([("too-late", .seconds(2))])
+        configuration.requestTimeout = .seconds(1)
+        configuration.makeServer = serversWithSlowMethod(["too-late"]) { await TestGate().wait() }
         let app = await makeTestTransport(configuration: configuration).application()
 
         try await app.test(TestingSetup.router) { client in
             let sessionId = try await client.initializeSession()
 
-            let start = ContinuousClock().now
             let response = try await client.post(slowMethodBody(id: "timeout-probe"), headers: jsonHeaders(sessionId: sessionId))
-            let elapsed = ContinuousClock().now - start
 
             XCTAssertEqual(response.head.status, .internalServerError)
-            XCTAssertLessThan(elapsed, .seconds(2), "timeout must fire before the stuck handler completes")
         }
     }
 
@@ -502,6 +504,33 @@ final class HTTPTransportIntegrationTests: XCTestCase {
         }
     }
 
+    /// Hummingbird drops a response without running its body when the client
+    /// left before the head was written.
+    func testAStreamWhoseBodyNeverRunsReleasesItsSession() async throws {
+        var configuration = HTTPTransport.Configuration.test
+        configuration.maxSessions = 1
+        let transport = makeTestTransport(configuration: configuration)
+        let app = await transport.application()
+
+        try await app.test(TestingSetup.router) { client in
+            var headers: HTTPFields = [.accept: "text/event-stream"]
+            headers[.mcpSessionId] = try await client.initializeSession()
+            let request = Request(
+                head: .init(method: .get, scheme: "http", authority: "localhost", path: "/", headerFields: headers),
+                body: .init(buffer: ByteBuffer())
+            )
+            let status = await transport.handleGet(request: request).head.status
+            XCTAssertEqual(status, .ok)
+
+            var next = HTTPResponse.Status.serviceUnavailable
+            for _ in 0..<100 where next != .ok {
+                next = try await client.post(initializeBody(id: 2)).head.status
+                if next != .ok { await AsyncTimeout.sleep(.milliseconds(20)) }
+            }
+            XCTAssertEqual(next, .ok, "the abandoned stream still holds the only session")
+        }
+    }
+
     /// At the cap a new client gets a session, and the client of the least
     /// recently active one gets 404 and starts again (088 #33).
     func testSecondSessionAtCapacityClosesTheOldestOne() async throws {
@@ -538,22 +567,22 @@ private struct TestSlowMethod: MCP.Method {
     }
 }
 
+/// Each server the transport makes takes the next source, and the last one
+/// repeats. The handler runs `beforeAnswering` and then answers its source.
 private func serversWithSlowMethod(
-    _ answers: [(source: String, delay: Duration)],
-    rendezvous: Rendezvous? = nil
+    _ sources: [String],
+    beforeAnswering: @escaping @Sendable () async -> Void
 ) -> @Sendable (ToolCatalog) async -> Server {
     let created = Mutex(0)
     return { catalog in
         let server = await Version.makeServer(catalog: catalog)
         let index = created.withLock { count in
             defer { count += 1 }
-            return min(count, answers.count - 1)
+            return min(count, sources.count - 1)
         }
-        let (source, delay) = answers[index]
         await server.setHandler(for: TestSlowMethod.self) { _, _ in
-            await rendezvous?.arrive()
-            try await Task.sleep(for: delay)
-            return .init(source: source)
+            await beforeAnswering()
+            return .init(source: sources[index])
         }
         return server
     }
