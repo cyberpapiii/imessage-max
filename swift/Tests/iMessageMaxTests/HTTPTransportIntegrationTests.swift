@@ -188,8 +188,9 @@ final class HTTPTransportIntegrationTests: XCTestCase {
             return [.plainText("{}")]
         }
         let app = await makeTestTransport(catalog: ToolCatalog([probe])).application()
+        let log = Log.Capture()
 
-        try await app.test(TestingSetup.router) { client in
+        try await Log.$capture.withValue(log) { try await app.test(TestingSetup.router) { client in
             let sessionId = try await client.initializeSession()
             for arguments in [#"[1,2]"#, #""text""#, "7"] {
                 let legacy = try await client.post(
@@ -197,7 +198,8 @@ final class HTTPTransportIntegrationTests: XCTestCase {
                     headers: jsonHeaders(sessionId: sessionId)
                 )
                 let legacyJSON = try decodeJSON(from: legacy.body)
-                XCTAssertNotNil(legacyJSON["error"], "legacy, arguments \(arguments): \(legacyJSON)")
+                XCTAssertEqual(legacy.head.status, .ok)
+                XCTAssertEqual((legacyJSON["error"] as? [String: Any])?["code"] as? Int, -32602, "legacy, arguments \(arguments): \(legacyJSON)")
                 XCTAssertNil(legacyJSON["result"], "legacy, arguments \(arguments)")
 
                 let modern = try await client.post(
@@ -219,8 +221,12 @@ final class HTTPTransportIntegrationTests: XCTestCase {
                 headers: jsonHeaders(sessionId: sessionId)
             )
             XCTAssertNotNil(try decodeJSON(from: absentArguments.body)["result"])
-        }
+        } }
         XCTAssertEqual(ran.withLock { $0 }, 2)
+        for lane in ["legacy-http", "modern-http"] {
+            let refused = log.lines.filter { $0.hasPrefix("call tool=probe lane=\(lane)") && $0.contains(" outcome=invalid_params ") }
+            XCTAssertEqual(refused.count, 3, "\(lane): \(log.lines)")
+        }
     }
 
     func testInvalidSessionReturnsNotFound() async throws {

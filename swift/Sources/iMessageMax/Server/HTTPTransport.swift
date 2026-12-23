@@ -218,11 +218,7 @@ actor HTTPTransport {
     /// `maximumGracefulShutdownDuration`, as ServiceGroup's own bound would.
     private func armShutdownDeadline() {
         guard shutdownDeadline == nil, let serverTask else { return }
-        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.setEventHandler { serverTask.cancel() }
-        timer.schedule(deadline: .now() + AsyncTimeout.dispatchInterval(for: Self.maximumGracefulShutdownDuration))
-        timer.resume()
-        shutdownDeadline = timer
+        shutdownDeadline = DispatchDeadline.arm(Self.maximumGracefulShutdownDuration) { serverTask.cancel() }
     }
 
     private func disarmShutdownDeadline() {
@@ -328,8 +324,8 @@ actor HTTPTransport {
                 return errorResponse(.badRequest, "Invalid Request: id must be a string, a number, or null")
             }
             let key = PendingRequestRegistry.Key(sessionId: sessionId, requestId: requestId)
-            if message.method == "tools/call", let toolName = message.toolName, !message.hasMalformedToolArguments {
-                return await legacyToolCallResponse(message: message, name: toolName, key: key, headers: responseHeaders)
+            if message.method == "tools/call" {
+                return await legacyToolCallResponse(message, key: key, headers: responseHeaders)
             }
             return await forwardRequest(message.legacyPayload(requestData), message: message, key: key, headers: responseHeaders)
         case .notification, .response:
@@ -344,10 +340,10 @@ actor HTTPTransport {
     }
 
     private func idInUseResponse(_ message: JSONRPCMessage) -> Response {
-        errorResponse(
-            .badRequest,
-            "Invalid Request: id is already in use by a request in flight on this session",
-            id: JSONRPC.fallbackId(for: message.id)
+        Response(
+            status: .badRequest,
+            headers: [.contentType: "application/json"],
+            body: .init(byteBuffer: ByteBuffer(data: JSONRPC.idInUse(message.id)))
         )
     }
 
@@ -368,29 +364,13 @@ actor HTTPTransport {
     }
 
     private func legacyToolCallResponse(
-        message: JSONRPCMessage, name: String, key: PendingRequestRegistry.Key, headers: HTTPFields
+        _ message: JSONRPCMessage, key: PendingRequestRegistry.Key, headers: HTTPFields
     ) async -> Response {
-        let id = message.id ?? NSNull()
-        let arguments = message.toolArguments
         let catalog = self.catalog
-        let sessionId = key.sessionId
-        guard let execution = await pendingRequests.runTool(key, operation: {
-            await ToolCallDispatch.execute(name: name, arguments: arguments, lane: .legacyHTTP(session: sessionId), catalog: catalog)
+        guard let body = await pendingRequests.runTool(key, operation: {
+            await ToolCallDispatch.legacyReply(to: message, lane: .legacyHTTP(session: key.sessionId), catalog: catalog)
         }) else {
             return idInUseResponse(message)
-        }
-
-        let body: Data
-        switch execution {
-        case .unknownTool:
-            body = JSONRPC.error(id: id, ToolCallDispatch.unknownToolError(name))
-        case .completed(let content, let isError):
-            do {
-                body = try JSONRPC.success(id: id, result: ToolCallDispatch.resultJSON(content: content, isError: isError))
-            } catch {
-                Log.error("legacy tools/call serialization failed for \(name)")
-                return errorResponse(.internalServerError, ClientErrorMessages.internalError)
-            }
         }
         return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(data: body)))
     }

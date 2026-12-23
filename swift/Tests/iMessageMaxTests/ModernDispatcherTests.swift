@@ -14,7 +14,11 @@ final class ModernDispatcherTests: XCTestCase {
         let native = Server(info: Version.serverInfo, instructions: Version.instructions,
                             capabilities: Version.serverCapabilities,
                             configuration: .init(protocolVersions: MCP.Version.stateless))
-        await native.registerToolHandlers(catalog)
+        let tools = catalog.tools
+        await native.setHandler(for: ListTools.self) { _, _ in .init(tools: tools) }
+        await native.setHandler(for: CallTool.self) { _, _ in
+            .init(content: [.plainText(#"{"ok":true}"#)], structuredContent: ["ok": true])
+        }
         let (stream, input) = AsyncThrowingStream<Data, Error>.makeStream()
         let output = Mutex<[Data]>([])
         let transport = LegacyLaneTransport(inbound: stream) { reply in output.withLock { $0.append(reply) } }

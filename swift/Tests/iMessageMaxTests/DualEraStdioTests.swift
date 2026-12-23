@@ -310,21 +310,97 @@ final class DualEraStdioTests: XCTestCase {
         }
     }
 
-    func testModernReplyIsWrittenBeforeServeStdioReturnsAtEndOfInput() async throws {
+    func testAReplyIsWrittenBeforeServeStdioReturnsAtEndOfInput() async throws {
         let slow = fakeTool(named: "slow") { _ in
             await AsyncTimeout.sleep(.milliseconds(300))
             return [.plainText(#"{"done":true}"#)]
         }
+        let calls = [
+            modernBody(id: 9, method: "tools/call", params: #""name":"slow","arguments":{}"#),
+            legacyCall(id: 9, #""name":"slow","arguments":{}"#),
+        ]
+        for call in calls {
+            let replies = try await repliesUntilEndOfInput([call], catalog: ToolCatalog([slow]))
+            let reply = try XCTUnwrap(replies.first { $0["id"] as? Int == 9 }, "no reply to \(call): \(replies)")
+            let result = try XCTUnwrap(reply["result"] as? [String: Any], "\(reply)")
+            XCTAssertEqual((result["structuredContent"] as? [String: Any])?["done"] as? Bool, true)
+        }
+    }
+
+    func testMalformedLegacyToolCallsAreRefusedAndLogged() async throws {
+        let log = Log.Capture()
+        let replies = try await Log.$capture.withValue(log) {
+            try await repliesUntilEndOfInput([
+                legacyCall(id: 1, #""name":"probe","arguments":[]"#),
+                legacyCall(id: 2, #""arguments":{}"#),
+            ], catalog: ToolCatalog([fakeTool(named: "probe")]))
+        }
+        XCTAssertEqual(Set(replies.compactMap { $0["id"] as? Int }), [1, 2], "\(replies)")
+        for reply in replies {
+            XCTAssertEqual((reply["error"] as? [String: Any])?["code"] as? Int, -32602, "\(reply)")
+        }
+        let calls = log.lines.filter { $0.hasPrefix("call ") }
+        XCTAssertEqual(calls.count, 2, "\(log.lines)")
+        XCTAssertTrue(calls.contains { $0.hasPrefix("call tool=probe lane=legacy-stdio outcome=invalid_params ms=") }, "\(calls)")
+    }
+
+    func testALegacyRequestReusingARunningCallsIdIsRefused() async throws {
+        let (started, startedSink) = AsyncStream<Void>.makeStream()
         let base = FakeBaseTransport()
-        await base.feed(Data(modernBody(id: 9, method: "tools/call", params: #""name":"slow","arguments":{}"#).utf8))
+        let catalog = ToolCatalog([waitForCancelTool(started: startedSink)])
+        let service = Task { try await ServerStartup.serveStdio(base: base, catalog: catalog) }
+        let call = legacyCall(id: 5, #""name":"wait_for_cancel","arguments":{}"#)
+        await base.feed(Data(call.utf8))
+        var iterator = started.makeAsyncIterator()
+        _ = await iterator.next()
+
+        await base.feed(Data(call.utf8))
+        await base.feed(Data(#"{"jsonrpc":"2.0","id":5,"method":"tools/list","params":{}}"#.utf8))
+        await base.waitForSent(2)
+        for data in await base.sentMessages() {
+            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(reply["id"] as? Int, 5)
+            let error = try XCTUnwrap(reply["error"] as? [String: Any], "\(reply)")
+            XCTAssertEqual(error["code"] as? Int, -32600)
+            XCTAssertEqual(
+                error["message"] as? String,
+                "Invalid Request: id is already in use by a request in flight on this session")
+        }
+
+        await base.feed(Data(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}"#.utf8))
+        await base.endInput()
+        try await service.value
+        let sent = await base.sentCount()
+        XCTAssertEqual(sent, 2, "a call its client withdrew gets no reply")
+    }
+
+    func testACallThatOutlastsTheEndOfInputBoundIsCancelledAndAnswered() async throws {
+        let (_, startedSink) = AsyncStream<Void>.makeStream()
+        let base = FakeBaseTransport()
+        let dual = DualEraStdio(base: base, catalog: ToolCatalog([waitForCancelTool(started: startedSink)]))
+        try await dual.start()
+        await base.feed(Data(legacyCall(id: 5, #""name":"wait_for_cancel","arguments":{}"#).utf8))
         await base.endInput()
 
-        try await ServerStartup.serveStdio(base: base, catalog: ToolCatalog([slow]))
+        let start = ContinuousClock.now
+        await dual.drain(within: .milliseconds(200))
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+        let sent = await base.sentMessages()
+        let reply = try XCTUnwrap(sent.first.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(reply["id"] as? Int, 5)
+        XCTAssertEqual((reply["result"] as? [String: Any])?["isError"] as? Bool, true, "\(reply)")
+    }
 
-        let replies = await base.sentMessages().compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        let reply = try XCTUnwrap(replies.first { $0["id"] as? Int == 9 }, "no reply written: \(replies)")
-        let result = try XCTUnwrap(reply["result"] as? [String: Any])
-        XCTAssertEqual((result["structuredContent"] as? [String: Any])?["done"] as? Bool, true)
+    private func legacyCall(id: Int, _ params: String) -> String {
+        #"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{\#(params)}}"#
+    }
+
+    private func repliesUntilEndOfInput(_ messages: [String], catalog: ToolCatalog) async throws -> [[String: Any]] {
+        let base = FakeBaseTransport()
+        for message in messages { await base.feed(Data(message.utf8)) }
+        await base.endInput()
+        try await ServerStartup.serveStdio(base: base, catalog: catalog)
+        return await base.sentMessages().compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
 
     private func registerFakeTool(
