@@ -247,7 +247,7 @@ final class TestGate: Sendable {
 }
 
 /// A value that tasks share. Swift 6.3, which CI uses, rejects a local
-/// `Mutex` or `var` that a closure inside a `Task` captures.
+/// `Mutex` that a closure inside a `Task` captures.
 final class Box<Value: Sendable>: Sendable {
     private let value: Mutex<Value>
     init(_ value: Value) { self.value = Mutex(value) }

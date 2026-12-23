@@ -6,11 +6,13 @@ final class DatabaseCancellationTests: XCTestCase {
     func testAQueryStopsAtTheNextRowOnceItsTaskIsCancelled() async throws {
         let fixture = try ToolTestDatabase(name: "db-cancel")
         let db = fixture.database()
+        // Swift 6.3, which CI uses, cannot check a Task that uses `Self`.
+        let sql = Self.counting(to: 1_000_000, "SELECT x FROM c")
         let rows = Box(0)
         let firstRow = TestGate()
         let cancelled = TestGate()
         let task = Task {
-            try db.visit(Self.counting(to: 1_000_000, "SELECT x FROM c")) { _ in
+            try db.visit(sql) { _ in
                 rows.update { $0 += 1 }
                 if !firstRow.isOpen {
                     firstRow.open()
