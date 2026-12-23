@@ -206,7 +206,8 @@ enum SendScript {
     }
 
     static func classifyQueryFailure(_ rawStderr: String) -> SendError {
-        accessError(rawStderr, number: trailingErrorNumber(rawStderr)) ?? unclassified(rawStderr)
+        accessError(rawStderr, number: trailingErrorNumber(rawStderr))
+            ?? unclassified(rawStderr, fallback: "Messages did not answer a status query.")
     }
 
     private static func accessError(_ rawStderr: String, number: Int?) -> SendError? {
@@ -238,9 +239,10 @@ enum SendScript {
         return nil
     }
 
-    private static func unclassified(_ rawStderr: String) -> SendError {
-        guard let line = Osascript.clientSafeFirstLine(rawStderr, logLabel: "osascript stderr (scrubbed for client)") else {
-            return .failed("Send failed. Check the server log for details.")
+    private static func unclassified(_ rawStderr: String, fallback: String = "Send failed.") -> SendError {
+        guard let line = Osascript.clientSafeFirstLine(rawStderr, logLabel: "osascript stderr (scrubbed for client)"), !line.isEmpty
+        else {
+            return .failed("\(fallback) Check the server log for details.")
         }
         return .failed(line)
     }

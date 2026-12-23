@@ -580,14 +580,12 @@ actor HTTPTransport {
 
     private nonisolated func errorResponse(
         _ status: HTTPResponse.Status,
-        _ message: String,
-        code: JSONRPCErrorCode = .invalidRequest,
-        id: Any? = nil
+        _ message: String
     ) -> Response {
         Response(
             status: status,
             headers: [.contentType: "application/json"],
-            body: .init(byteBuffer: ByteBuffer(data: JSONRPC.error(id: id, code: code, message: message)))
+            body: .init(byteBuffer: ByteBuffer(data: JSONRPC.error(id: nil, code: .invalidRequest, message: message)))
         )
     }
 }
