@@ -22,7 +22,7 @@ enum FindChatTool {
             ]),
             "contains_recent": .object([
                 "type": "string",
-                "description": "Text that appears in the chat's recent messages. The lookup scans up to 200 of the most recent matching messages.",
+                "description": "Text that appears in the chat's messages (case-insensitive). The lookup reads newest first for up to \(ScanBudget.perCall.components.seconds) seconds. When it runs out of time, partial is true and searched_to marks how far it got.",
             ]),
             "is_group": .object([
                 "type": "boolean",
@@ -34,7 +34,7 @@ enum FindChatTool {
             ]),
             "limit": .object([
                 "type": "integer",
-                "description": "Maximum results to return (default \(limit.defaultValue))",
+                "description": "Maximum results to return (\(limit.defaultAndMax)). Raise it when more is true.",
                 "default": .int(limit.defaultValue),
             ]),
         ]),
@@ -79,10 +79,15 @@ enum FindChatTool {
         let chats: [ChatResult]
         let more: Bool
         let filteredHidden: Int?
+        let countIncomplete: Bool?
+        let partial: Bool?
+        let searchedTo: String?
 
         enum CodingKeys: String, CodingKey {
-            case chats, more
+            case chats, more, partial
             case filteredHidden = "filtered_hidden"
+            case countIncomplete = "filtered_hidden_incomplete"
+            case searchedTo = "searched_to"
         }
     }
 
@@ -109,7 +114,8 @@ enum FindChatTool {
     static func execute(
         arguments: [String: Value]?,
         database: Database,
-        resolver: ContactResolver
+        resolver: ContactResolver,
+        scanBudget: Duration = ScanBudget.perCall
     ) async throws -> [Tool.Content] {
         let params = Parameters(from: arguments)
 
@@ -118,7 +124,9 @@ enum FindChatTool {
         }
 
         var results: [ChatResult] = []
-        var hiddenMatches: Set<Int64> = []
+        var more = false
+        var stop: SearchScanStop?
+        var hiddenMatches: Set<Int64>? = []
         let scope = ChatScope(named: nil, includeFiltered: params.includeFiltered)
         let shown = scope.shownPredicate() ?? "1"
 
@@ -129,16 +137,17 @@ enum FindChatTool {
                 chatPredicate: scope.shownPredicate(),
                 isGroup: params.isGroup,
                 order: .exactSizeFirst,
-                limit: params.limit
+                limit: params.limit + 1
             )
+            more = chats.count > params.limit
             results.append(contentsOf: try await buildChatResults(
                 database: database,
-                chats: chats.map { ChatRow(id: $0.id, guid: $0.guid, displayName: $0.displayName) },
+                chats: chats.prefix(params.limit).map { ResolvedChat(id: $0.id, guid: $0.guid, displayName: $0.displayName) },
                 resolver: resolver,
                 matchType: "participants"
             ))
             if scope.hidesChats {
-                hiddenMatches.formUnion(try match.chats(
+                hiddenMatches?.formUnion(try match.chats(
                     db: database,
                     chatPredicate: SQLFragments.hiddenChat(),
                     isGroup: params.isGroup,
@@ -152,19 +161,20 @@ enum FindChatTool {
             let chats = try await findChatsByName(
                 database: database,
                 name: name,
-                limit: params.limit,
+                limit: params.limit + 1,
                 isGroup: params.isGroup,
                 chatPredicate: shown,
                 resolver: resolver
             )
+            more = chats.count > params.limit
             results.append(contentsOf: try await buildChatResults(
                 database: database,
-                chats: chats,
+                chats: Array(chats.prefix(params.limit)),
                 resolver: resolver,
                 matchType: "name"
             ))
             if scope.hidesChats {
-                hiddenMatches.formUnion(try await findChatsByName(
+                hiddenMatches?.formUnion(try await findChatsByName(
                     database: database,
                     name: name,
                     limit: nil,
@@ -176,35 +186,33 @@ enum FindChatTool {
         }
 
         if let containsRecent = params.containsRecent, results.isEmpty {
-            let chats = try findChatsByContent(
-                database: database,
-                content: containsRecent,
-                limit: params.limit,
-                isGroup: params.isGroup,
-                chatPredicate: shown
+            let scan = SearchScan(
+                db: database, schema: try database.schema(),
+                filters: SearchFilters(words: SearchWords(phrase: containsRecent), isGroup: params.isGroup),
+                sort: .recentFirst, pageSize: params.limit, onePerChat: true
             )
+            let deadline = ContinuousClock.now + scanBudget
+            let page = try scan.results(scope: scope, cursor: nil, budget: ScanBudget(deadline: deadline))
+            more = page.cursor != nil
+            stop = page.stop
             results.append(contentsOf: try await buildChatResults(
                 database: database,
-                chats: chats,
+                chats: try ChatLookup.chats(page.rows.map(\.chatId), db: database),
                 resolver: resolver,
                 matchType: "content"
             ))
             if scope.hidesChats {
-                hiddenMatches.formUnion(try findChatsByContent(
-                    database: database,
-                    content: containsRecent,
-                    limit: params.limit,
-                    isGroup: params.isGroup,
-                    chatPredicate: SQLFragments.hiddenChat(),
-                    capsChats: false
-                ).map(\.id))
+                hiddenMatches = try scan.hiddenChats(until: deadline)?.union(hiddenMatches ?? [])
             }
         }
 
         let response = Response(
             chats: results,
-            more: false,
-            filteredHidden: scope.filteredHidden { hiddenMatches.count }
+            more: more,
+            filteredHidden: hiddenMatches.flatMap { hidden in scope.filteredHidden { hidden.count } },
+            countIncomplete: hiddenMatches == nil ? true : nil,
+            partial: stop.map { _ in true },
+            searchedTo: stop?.searchedTo
         )
 
         return [.plainText(try FormatUtils.encodeJSON(response))]
@@ -223,7 +231,7 @@ enum FindChatTool {
         isGroup: Bool?,
         chatPredicate: String,
         resolver: ContactResolver
-    ) async throws -> [ChatRow] {
+    ) async throws -> [ResolvedChat] {
         var chats = try findChatsByDisplayName(
             database: database,
             name: name,
@@ -253,7 +261,7 @@ enum FindChatTool {
         limit: Int?,
         isGroup: Bool?,
         chatPredicate: String
-    ) throws -> [ChatRow] {
+    ) throws -> [ResolvedChat] {
         let escaped = QueryBuilder.escapeLike(name)
         let groupSQL = groupFilterSQL(isGroup: isGroup)
         let sql = """
@@ -268,7 +276,7 @@ enum FindChatTool {
 
         // SQLite reads a negative LIMIT as no limit.
         return try database.query(sql, params: ["%\(escaped)%", limit ?? -1]) { row in
-            ChatRow(
+            ResolvedChat(
                 id: row.int(0),
                 guid: row.string(1),
                 displayName: row.string(2)
@@ -282,7 +290,7 @@ enum FindChatTool {
         limit: Int?,
         chatPredicate: String,
         resolver: ContactResolver
-    ) async throws -> [ChatRow] {
+    ) async throws -> [ResolvedChat] {
         let matches = await resolver.searchByName(name)
         guard !matches.isEmpty, limit ?? 1 > 0 else { return [] }
 
@@ -305,7 +313,7 @@ enum FindChatTool {
         params.append(limit ?? -1)
 
         return try database.query(sql, params: params) { row in
-            ChatRow(
+            ResolvedChat(
                 id: row.int(0),
                 guid: row.string(1),
                 displayName: row.string(2)
@@ -313,51 +321,9 @@ enum FindChatTool {
         }
     }
 
-    private static func findChatsByContent(
-        database: Database,
-        content: String,
-        limit: Int,
-        isGroup: Bool?,
-        chatPredicate: String,
-        capsChats: Bool = true
-    ) throws -> [ChatRow] {
-        let match = SQLFragments.textMayContain(content)
-        let fetchLimit = min(max(limit * 10, 50), 200)
-        let sql = """
-            SELECT c.ROWID as id, c.guid, c.display_name, m.text, m.attributedBody
-            FROM chat c
-            JOIN chat_message_join cmj ON c.ROWID = cmj.chat_id
-            JOIN message m ON cmj.message_id = m.ROWID
-            WHERE \(SQLFragments.notReaction())
-              AND \(match.sql)
-              \(groupFilterSQL(isGroup: isGroup))
-              AND \(chatPredicate)
-            ORDER BY m.date DESC, m.ROWID DESC
-            LIMIT ?
-            """
-
-        let rows = try database.query(sql, params: match.bindings + [fetchLimit]) { row in
-            (
-                chat: ChatRow(id: row.int(0), guid: row.string(1), displayName: row.string(2)),
-                text: MessageTextExtractor.extract(text: row.string(3), attributedBody: row.blob(4))
-            )
-        }
-
-        let needle = content.lowercased()
-        var seen = Set<Int64>()
-        var chats: [ChatRow] = []
-        for row in rows where row.text?.lowercased().contains(needle) == true {
-            if seen.insert(row.chat.id).inserted {
-                chats.append(row.chat)
-                if capsChats && chats.count >= limit { break }
-            }
-        }
-        return chats
-    }
-
     private static func buildChatResults(
         database: Database,
-        chats: [ChatRow],
+        chats: [ResolvedChat],
         resolver: ContactResolver,
         matchType: String
     ) async throws -> [ChatResult] {
@@ -382,13 +348,4 @@ enum FindChatTool {
         }
         return results
     }
-
-
-}
-
-
-private struct ChatRow {
-    let id: Int64
-    let guid: String?
-    let displayName: String?
 }

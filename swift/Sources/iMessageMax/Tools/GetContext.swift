@@ -25,6 +25,7 @@ enum GetContext {
     static let after = IntArgument(name: "after", defaultValue: 10, range: 0...50)
 
     private static let noHandle = "unknown"
+    private static let scanCap = 5000
 
     static func definition(db: Database, resolver: ContactResolver) -> ToolDefinition {
         let inputSchema: Value = .object([
@@ -40,7 +41,7 @@ enum GetContext {
                 ]),
                 "contains": .object([
                     "type": "string",
-                    "description": "Find the newest message that contains this text (case-insensitive), then get its context. The scan checks up to 5000 candidate messages, newest first, and returns not_found_in_window if it reaches that cap.",
+                    "description": "Find the newest message that contains this text (case-insensitive), then get its context. The scan checks up to \(scanCap) candidate messages, newest first, and returns not_found_in_window if it reaches that cap.",
                 ]),
                 "before": .object([
                     "type": "integer",
@@ -142,45 +143,19 @@ enum GetContext {
             targetResult = found
 
         case .text(let searchText, let numericChatId):
-            let pageSize = 500
-            let scanCap = 5000
-            let match = SQLFragments.textMayContain(searchText)
-            let searchLower = searchText.lowercased()
-            var scanned = 0
-            var resumeAfter: TimelineCursor?
-            var foundRow: MessageInChat?
-            var exhausted = false
-
-            while foundRow == nil && !exhausted && scanned < scanCap {
-                var sql = """
-                    \(targetQuery)
-                    WHERE c.ROWID = ?
-                      AND \(SQLFragments.notReaction())
-                      AND \(match.sql)
-                    """
-                var params: [Any] = [numericChatId] + match.bindings
-                if let older = resumeAfter?.predicate(descending: true) {
-                    sql += "\n  AND \(older.sql)"
-                    params += older.params
-                }
-                sql += "\nORDER BY m.date DESC, m.ROWID DESC\nLIMIT ?"
-                params.append(pageSize)
-
-                let rows = try database.query(sql, params: params, map: MessageInChat.init)
-                scanned += rows.count
-                foundRow = rows.first { $0.message.text?.lowercased().contains(searchLower) ?? false }
-                if let last = rows.last?.message, let date = last.date, rows.count == pageSize {
-                    resumeAfter = TimelineCursor(date: date, messageId: last.id)
-                } else {
-                    exhausted = true
-                }
-            }
-
-            guard let found = foundRow else {
-                if exhausted {
+            let scan = SearchScan(
+                db: database, schema: schema, filters: SearchFilters(words: SearchWords(phrase: searchText)),
+                sort: .recentFirst, pageSize: 1
+            )
+            let page = try scan.results(
+                scope: ChatScope(named: numericChatId, includeFiltered: true),
+                cursor: nil, budget: ScanBudget(rows: scanCap)
+            )
+            guard let found = page.rows.first else {
+                guard let stop = page.stop else {
                     throw ToolFailure("not_found", "No message found containing '\(searchText)'")
                 }
-                throw ToolFailure("not_found_in_window", "No message containing '\(searchText)' in the newest \(scanned) candidate messages of this chat (scan cap \(scanCap)). Narrow the phrase or use search with in_chat to find the message id, then call get_context with message_id.")
+                throw ToolFailure("not_found_in_window", "No message containing '\(searchText)' in the newest \(stop.rowsRead) candidate messages of this chat (scan cap \(scanCap)). Narrow the phrase or use search with in_chat to find the message id, then call get_context with message_id.")
             }
             targetResult = found
         }

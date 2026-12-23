@@ -38,56 +38,6 @@ extension GetMessagesTool {
         ))
     }
 
-    func queryMessages(
-        chatId: Int64,
-        sinceApple: Int64?,
-        beforeApple: Int64?,
-        cursor: TimelineCursor?,
-        limit: Int,
-        sender: SenderFilter?,
-        contains: String?,
-        has: String?
-    ) throws -> [MessageRecord] {
-        let schema = try db.schema()
-        let query = QueryBuilder()
-            .selectMessages(schema)
-            .from("message m")
-            .join("chat_message_join cmj ON m.ROWID = cmj.message_id")
-            .joinMessageHandles()
-            .where("cmj.chat_id = ?", chatId)
-            .where(SQLFragments.notReaction())
-
-        query.dates(since: sinceApple, before: beforeApple)
-
-        if let sender {
-            query.where(sender)
-        }
-
-        if let contains {
-            let match = SQLFragments.textMayContain(contains)
-            query.where(match.sql, params: match.bindings)
-        }
-
-        if let has = SQLFragments.has(has) {
-            query.where(has)
-        }
-
-        query.timeline(.recentFirst, after: cursor)
-            .limit(limit)
-
-        let (sql, params) = query.build()
-
-        // A complete page within the newest global window is also the complete
-        // first page for this chat. Sparse chats fall through to the full query.
-        if schema.hasDateIndex, cursor == nil, beforeApple == nil, sender == nil, contains == nil, has == nil {
-            query.where("cmj.message_id IN (SELECT ROWID FROM message ORDER BY date DESC, ROWID DESC LIMIT 512)")
-            let (recent, bindings) = query.build()
-            let rows = try db.query(recent, params: bindings) { MessageRecord($0) }
-            if rows.count == limit { return rows }
-        }
-        return try db.query(sql, params: params) { MessageRecord($0) }
-    }
-
     func assignSessions(
         messages: [GetMessagesResponse.MessageInfo],
         messageRows: [MessageRecord]

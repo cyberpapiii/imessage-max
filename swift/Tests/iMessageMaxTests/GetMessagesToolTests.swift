@@ -619,6 +619,40 @@ final class GetMessagesToolTests: XCTestCase {
         let answered = try await callTool("get_messages", ["chat_id": "chat2", "unanswered": true], database: fixture.database())
         XCTAssertEqual(try itemIds(answered, "messages"), [])
     }
+
+    func testContainsReadsPastRowsThatOnlyMatchInTheBlobInOneCall() async throws {
+        let fixture = try blobTextFixture(fillerCount: 300, hit: "a string quartet")
+        let page = try await callTool("get_messages", ["chat_id": "chat1", "contains": "string"], database: fixture.database())
+        XCTAssertEqual(try itemIds(page, "messages"), ["msg_1"])
+        XCTAssertEqual(page["more"] as? Bool, false)
+    }
+
+    func testUnansweredReadsPastNonQuestionsInOneCall() async throws {
+        let fixture = try directChatFixture(name: "unanswered-one-call")
+        let base = AppleTime.fromDate(Date()) - 1_000 * appleMinute
+        for row in 1...30 {
+            try fixture.insertMessage(
+                rowId: row, guid: "N\(row)", text: row == 1 ? "are you coming?" : "note \(row)",
+                date: base + Int64(row) * appleMinute, isFromMe: true)
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+        }
+        let page = try await callTool("get_messages", ["chat_id": "chat1", "unanswered": true, "limit": 1], database: fixture.database())
+        XCTAssertEqual(try itemIds(page, "messages"), ["msg_1"])
+    }
+
+    func testContainsOutOfTimeHasACursorAndResumes() async throws {
+        let fixture = try blobTextFixture(fillerCount: 1_200, hit: "a string quartet")
+        let tool = GetMessagesTool(db: fixture.database(), resolver: makeSeededResolver(), scanBudget: .zero)
+        var arguments: [String: Value] = ["chat_id": "chat1", "contains": "string", "limit": 1]
+        var found: [String] = []
+        for call in 1...3 {
+            let page = try decodeJSONDictionary(from: await tool.execute(args: arguments))
+            found += try itemIds(page, "messages")
+            XCTAssertEqual(page["more"] as? Bool, true, "call \(call)")
+            arguments["cursor"] = .string(try XCTUnwrap(page["cursor"] as? String))
+        }
+        XCTAssertEqual(found, ["msg_1"])
+    }
 }
 
 private func assertGroupEvent(

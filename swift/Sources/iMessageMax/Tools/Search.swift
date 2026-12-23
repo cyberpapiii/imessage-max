@@ -61,13 +61,6 @@ struct SearchSampleMessage: Codable {
     let ts: String?
 }
 
-/// Where a search stopped when its time budget ran out before it filled
-/// the page. `searchedTo` is the timestamp of the last message it checked;
-/// the cursor goes on from there.
-struct SearchScanStop: Equatable {
-    let searchedTo: String?
-}
-
 struct SearchFlatResponse: Codable {
     let results: [SearchResult]
     let total: Int
@@ -109,9 +102,6 @@ struct SearchGroupedResponse: Codable {
 
 enum SearchTool {
     static let limit = IntArgument(name: "limit", defaultValue: 20, range: 1...100)
-    /// How long one call may keep paging through rows that fail the Swift
-    /// check before it answers with what it has and a cursor.
-    static let scanBudget: Duration = .seconds(3)
 
     static func definition(db: Database, resolver: ContactResolver) -> ToolDefinition {
         let inputSchema: Value = .object([
@@ -289,7 +279,7 @@ enum SearchTool {
         matchAll: Bool = false,
         fuzzy: Bool = false,
         includeFiltered: Bool = false,
-        scanBudget: Duration = SearchTool.scanBudget,
+        scanBudget: Duration = ScanBudget.perCall,
         db: Database,
         resolver: ContactResolver
     ) async throws -> String {
@@ -318,44 +308,38 @@ enum SearchTool {
         let scope = ChatScope(named: chatFilter, includeFiltered: includeFiltered)
         let scan = SearchScan(db: db, schema: try db.schema(), filters: filters, sort: sortOrder, pageSize: clampedLimit)
         let deadline = ContinuousClock.now + scanBudget
-        let (rows, nextCursor, stop) = try scan.results(
-            scope: scope, cursor: cursor.flatMap(TimelineCursor.decode), deadline: deadline
+        let page = try scan.results(
+            scope: scope, cursor: cursor.flatMap(TimelineCursor.decode), budget: ScanBudget(deadline: deadline)
         )
-        let filteredHidden: Int?
-        var countIncomplete = false
-        do {
-            filteredHidden = try scope.filteredHidden(firstPage: cursor == nil) {
-                try Database.$deadline.withValue(deadline) {
-                    try scan.hiddenChatCount(until: deadline)
-                }
-            }
-        } catch is Database.DeadlineExceeded {
-            filteredHidden = nil
-            countIncomplete = true
+        let countsHidden = scope.hidesChats && cursor == nil
+        let hiddenChats = countsHidden ? try scan.hiddenChats(until: deadline) : []
+        let filteredHidden = hiddenChats.flatMap { chats in
+            scope.filteredHidden(firstPage: cursor == nil) { chats.count }
         }
+        let countIncomplete = hiddenChats == nil
 
         if responseFormat == .groupedByChat {
             return try await buildGroupedResponse(
                 db: db,
-                rows: rows,
+                rows: page.rows,
                 query: query,
                 words: words,
-                nextCursor: nextCursor,
+                nextCursor: page.cursor,
                 resolver: resolver,
                 filteredHidden: filteredHidden,
-                countIncomplete: countIncomplete, stop: stop
+                countIncomplete: countIncomplete, stop: page.stop
             )
         } else {
             return try await buildFlatResponse(
                 db: db,
-                rows: rows,
+                rows: page.rows,
                 words: words,
-                nextCursor: nextCursor,
+                nextCursor: page.cursor,
                 includeContext: includeContext,
                 minimal: minimal,
                 resolver: resolver,
                 filteredHidden: filteredHidden,
-                countIncomplete: countIncomplete, stop: stop
+                countIncomplete: countIncomplete, stop: page.stop
             )
         }
     }

@@ -38,18 +38,6 @@ struct TimelineCursor: Equatable {
         return encode(date: last.date, messageId: last.id)
     }
 
-    static func next(
-        kept: [MessageRecord],
-        limit: Int,
-        fetched: [MessageRecord],
-        fetchLimit: Int
-    ) -> String? {
-        if kept.count >= limit {
-            return next(after: kept.prefix(limit).last, pageFull: true)
-        }
-        return next(after: fetched.last, pageFull: fetched.count >= fetchLimit)
-    }
-
     static func decode(_ raw: String) -> TimelineCursor? {
         let parts = raw.split(separator: ":")
         guard parts.count == 2,

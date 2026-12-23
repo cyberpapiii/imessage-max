@@ -128,11 +128,16 @@ struct GetMessagesTool: Sendable {
     let db: Database
     let resolver: ContactResolver
     private let allowedRoots: [String]
+    private let scanBudget: Duration
 
-    init(db: Database, resolver: ContactResolver, allowedRoots: [String] = AttachmentPathPolicy.defaultRoots) {
+    init(
+        db: Database, resolver: ContactResolver, allowedRoots: [String] = AttachmentPathPolicy.defaultRoots,
+        scanBudget: Duration = ScanBudget.perCall
+    ) {
         self.db = db
         self.resolver = resolver
         self.allowedRoots = allowedRoots
+        self.scanBudget = scanBudget
     }
 
     static func definition(db: Database, resolver: ContactResolver) -> ToolDefinition {
@@ -144,6 +149,8 @@ struct GetMessagesTool: Sendable {
                 Read one chat by chat_id or participants. Use names in summaries and ids for follow-up calls.
                 Standard groups messages after four-hour gaps and returns attachment metadata for get_attachment.
                 Minimal skips sessions, reactions, replies and attachments unless explicitly requested.
+                contains and unanswered check messages for up to \(ScanBudget.perCall.components.seconds) seconds per call, so a short page can still have more: true.
+                Continue with cursor while more is true.
                 """,
             inputSchema: InputSchema.object(
                 properties: [
@@ -227,36 +234,19 @@ struct GetMessagesTool: Sendable {
 
         let sinceApple = since.flatMap { AppleTime.parse($0) }
         let beforeApple = before.flatMap { AppleTime.parse($0) }
-        let sender = unanswered ? .me : await SenderFilter.resolve(fromPerson, resolver: resolver)
-
-        let fetchLimit = unanswered ? limit * 3 : limit
-        var messageRows = try queryMessages(
-            chatId: chat.id,
-            sinceApple: sinceApple,
-            beforeApple: beforeApple,
-            cursor: cursor.flatMap(TimelineCursor.decode),
-            limit: fetchLimit,
-            sender: sender,
-            contains: contains,
-            has: has
+        let filters = SearchFilters(
+            words: SearchWords(phrase: contains),
+            sender: await SenderFilter.resolve(fromPerson, resolver: resolver),
+            has: has, since: sinceApple, before: beforeApple,
+            unansweredHours: unanswered ? unansweredHours : nil
         )
-
-        let fetchedRows = messageRows
-        if let contains {
-            messageRows = messageRows.filter { $0.text?.localizedCaseInsensitiveContains(contains) == true }
-        }
-
-        if unanswered {
-            messageRows = try UnansweredHeuristics.filterUnanswered(
-                db: db,
-                rows: messageRows,
-                hours: unansweredHours,
-                limit: limit,
-                text: \.text,
-                date: \.date,
-                chatId: { _ in chat.id }
-            )
-        }
+        let scan = SearchScan(db: db, schema: try db.schema(), filters: filters, sort: .recentFirst, pageSize: limit)
+        let page = try scan.results(
+            scope: ChatScope(named: chat.id, includeFiltered: true),
+            cursor: cursor.flatMap(TimelineCursor.decode),
+            budget: ScanBudget(deadline: ContinuousClock.now + scanBudget)
+        )
+        let messageRows = page.rows.map(\.message)
 
         var include: MessageAnnotations.Include = minimal ? [] : [.replies, .attachments]
         if includeReactions { include.insert(.reactions) }
@@ -341,9 +331,6 @@ struct GetMessagesTool: Sendable {
         )
 
         let mediaTruncated = mediaTotal > maxMedia
-        let nextCursor = TimelineCursor.next(
-            kept: messageRows, limit: limit, fetched: fetchedRows, fetchLimit: fetchLimit
-        )
 
         return GetMessagesResponse(
             chat: ChatReference(id: identity.mcpId, name: identity.displayName),
@@ -352,12 +339,16 @@ struct GetMessagesTool: Sendable {
             }),
             messages: finalMessages,
             sessions: finalSessions,
-            more: nextCursor != nil,
-            cursor: nextCursor,
+            more: page.cursor != nil,
+            cursor: page.cursor,
             mediaTruncated: mediaTruncated ? true : nil,
             mediaTotal: mediaTruncated ? mediaTotal : nil,
             mediaIncluded: mediaTruncated ? mediaIncluded : nil,
-            suggestions: messages.isEmpty ? ["Try different filters or a different time range"] : nil
+            suggestions: messages.isEmpty
+                ? [page.cursor == nil
+                    ? "Try different filters or a different time range"
+                    : "No match so far. Pass cursor to check older messages"]
+                : nil
         )
     }
 }

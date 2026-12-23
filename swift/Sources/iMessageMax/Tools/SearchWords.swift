@@ -18,6 +18,15 @@ struct SearchWords {
         self.fuzzy = fuzzy
     }
 
+    /// Matches `phrase` as one piece, spaces included.
+    init?(phrase: String?) {
+        guard let phrase, !phrase.isEmpty else { return nil }
+        self.phrase = phrase
+        terms = [phrase]
+        matchAll = true
+        fuzzy = false
+    }
+
     private static let termLimit = 8
 
     // Dropping an OR term or requiring an exact fuzzy match would lose candidates.

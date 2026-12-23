@@ -152,4 +152,17 @@ final class SearchScanTests: XCTestCase {
         XCTAssertEqual(rows.count, 500)
     }
 
+
+    func testEveryTextArgumentMatchesTheSameWay() async throws {
+        let fixture = try blobTextFixture(fillerCount: 1, hit: "Meet me at STRASSE 5")
+        let db = fixture.database()
+        let search = try await callTool("search", ["query": "straße"], database: db)
+        XCTAssertEqual(try itemIds(search, "results"), ["msg_1"])
+        let messages = try await callTool("get_messages", ["chat_id": "chat1", "contains": "straße"], database: db)
+        XCTAssertEqual(try itemIds(messages, "messages"), ["msg_1"])
+        let context = try await callTool("get_context", ["chat_id": "chat1", "contains": "straße"], database: db)
+        XCTAssertEqual((context["message"] as? [String: Any])?["id"] as? String, "msg_1")
+        let chats = try await callTool("find_chat", ["contains_recent": "straße"], database: db)
+        XCTAssertEqual(try itemIds(chats, "chats"), ["chat1"])
+    }
 }
