@@ -29,6 +29,16 @@ Status: proven once on macOS 27.3 with a prototype, on 2026-12-23. One message t
 
 Before Return, type one letter, read the body, and take the letter out. This caught the missing focus on the first attempt, so nothing went out.
 
+## The window must not show
+
+The owner requires that nothing appears on screen. The recipe above fails that: focus stays with the front app, but the Messages window becomes visible. Measured on 2026-12-23 by sampling the on-screen window list about every 10 ms, with unsent drafts to fictional numbers.
+
+- Opening the `messages://` link unhides Messages, through `NSWorkspace` with `hides` set and also as a GetURL Apple event sent straight to the process.
+- Parking the window off-screen does not hold. Messages, or the window server, puts it back on the display.
+- `NSRunningApplication.hide()`, then File > New Message through `AXPress`, kept the window off screen in five runs and showed it in two. The app's hidden flag stayed true in both, so the flag proves nothing. What differs between the runs is unknown.
+- A hidden window still accepts the focus record, typed keys and `AXValue`.
+- Entering two recipients that way is not reliable yet. Typed digits and a comma made one correct recipient, then split the second number into pieces. In later runs the comma was ignored.
+
 ## Open before building it
 
 - A group of iMessage users, and one that mixes iMessage and SMS.
