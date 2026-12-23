@@ -95,7 +95,7 @@ final class ListedChatTests: XCTestCase {
 
         let image = try attachmentReply(try await GetAttachment(db: db, resolver: makeSeededResolver()).execute(
             attachmentId: "att7",
-            variant: "thumb",
+            variant: .thumb,
             allowedRoots: [FileManager.default.temporaryDirectory.path]
         ))
         XCTAssertEqual((image.metadata["chat"] as? [String: Any])?["id"] as? String, "chat3")

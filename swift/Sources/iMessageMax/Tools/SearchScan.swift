@@ -15,9 +15,8 @@ struct SearchFilters {
         words?.hasTerms == true ? words : nil
     }
 
-    private var isEmpty: Bool {
-        words == nil && sender == nil && isGroup == nil && has == nil
-            && since == nil && before == nil && unansweredHours == nil
+    private var keepsEveryNewestMessage: Bool {
+        words == nil && sender == nil && isGroup == nil && has == nil && before == nil && unansweredHours == nil
     }
 
     private func apply(to query: QueryBuilder) {
@@ -47,7 +46,7 @@ struct SearchFilters {
     /// Whether a full page out of the newest messages overall is also the
     /// chat's first page. It spares reading and sorting the chat's whole history.
     func mayStartAmongNewest(_ scope: ChatScope, schema: SchemaCapabilities, sort: TimelineOrder, cursor: TimelineCursor?) -> Bool {
-        isEmpty && scope.named != nil && schema.hasDateIndex && sort == .recentFirst && cursor == nil
+        keepsEveryNewestMessage && scope.named != nil && schema.hasDateIndex && sort == .recentFirst && cursor == nil
     }
 
     func hidden() -> QueryBuilder {

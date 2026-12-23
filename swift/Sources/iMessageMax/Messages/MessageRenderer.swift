@@ -108,7 +108,7 @@ struct MessageRenderer {
             id: MessageIdentifier.format(message.id),
             rowid: message.id,
             from: labels.sender(message),
-            text: message.edit == .unsent ? nil : message.text,
+            text: message.text,
             ts: TimeUtils.formatISO(date),
             ago: TimeUtils.formatCompactRelative(date),
             reactions: Self.reactions(annotations.reactions[message.guid] ?? [], reactorName: labels.reactor),

@@ -189,15 +189,15 @@ enum FindChatTool {
             let scan = SearchScan(
                 db: database, schema: try database.schema(),
                 filters: SearchFilters(words: SearchWords(phrase: containsRecent), isGroup: params.isGroup),
-                sort: .recentFirst, pageSize: params.limit, onePerChat: true
+                sort: .recentFirst, pageSize: params.limit + 1, onePerChat: true
             )
             let deadline = ContinuousClock.now + scanBudget
             let page = try scan.results(scope: scope, cursor: nil, budget: ScanBudget(deadline: deadline))
-            more = page.cursor != nil
+            more = page.rows.count > params.limit || page.stop != nil
             stop = page.stop
             results.append(contentsOf: try await buildChatResults(
                 database: database,
-                chats: try ChatLookup.chats(page.rows.map(\.chatId), db: database),
+                chats: try ChatLookup.chats(page.rows.prefix(params.limit).map(\.chatId), db: database),
                 resolver: resolver,
                 matchType: "content"
             ))

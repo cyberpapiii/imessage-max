@@ -89,7 +89,7 @@ struct GetAttachment: Sendable {
                 "variant": .object([
                     "type": "string",
                     "description": "Resolution variant",
-                    "enum": ["vision", "thumb", "full"],
+                    "enum": ChoiceArgument.schema(ImageVariant.self),
                     "default": "vision",
                 ]),
                 "offset": .object([
@@ -122,7 +122,7 @@ struct GetAttachment: Sendable {
                 throw ToolFailure("validation_error", "attachment_id is required")
             }
 
-            let variant = arguments?["variant"]?.stringValue ?? "vision"
+            let variant: ImageVariant = try ChoiceArgument.read(arguments, "variant") ?? .vision
             let text = TextRequest(
                 offset: TextRequest.offsetArgument.read(arguments),
                 maxChars: TextRequest.maxCharsArgument.read(arguments)
@@ -140,14 +140,10 @@ struct GetAttachment: Sendable {
 
     func execute(
         attachmentId: String,
-        variant: String = "vision",
+        variant: ImageVariant = .vision,
         text: TextRequest = TextRequest(),
         allowedRoots: [String] = AttachmentPathPolicy.defaultRoots
     ) async throws -> AttachmentContent {
-        guard let imageVariant = ImageVariant(rawValue: variant) else {
-            let validVariants = ImageVariant.allCases.map { $0.rawValue }.sorted()
-            throw ToolFailure("validation_error", "Invalid variant '\(variant)'. Must be one of: \(validVariants.joined(separator: ", "))")
-        }
 
         guard !attachmentId.isEmpty else {
             throw ToolFailure("validation_error", "attachment_id is required")
@@ -217,12 +213,12 @@ struct GetAttachment: Sendable {
             displayName: attachment.transferName ?? (expandedPath as NSString).lastPathComponent
         )
         let typed: TypedAttachmentContent
-        if file.type != .audio, let key = MediaFlights.Key(file, imageVariant, text) {
+        if file.type != .audio, let key = MediaFlights.Key(file, variant, text) {
             typed = try await media.render(key) {
-                try await content(of: file, variant: imageVariant, text: text)
+                try await content(of: file, variant: variant, text: text)
             }
         } else {
-            typed = try await content(of: file, variant: imageVariant, text: text)
+            typed = try await content(of: file, variant: variant, text: text)
         }
         let chat = try await resolveAttachmentChat(rowId: rowId)
 

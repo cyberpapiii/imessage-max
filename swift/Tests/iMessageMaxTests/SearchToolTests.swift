@@ -176,12 +176,19 @@ final class SearchToolTests: XCTestCase {
         try fixture.joinChatMessage(chatId: 1, messageId: 1)
         try fixture.insertMessage(rowId: 2, guid: "g2", text: "https://example.com", date: 2_000, isFromMe: false, handleId: 1)
         try fixture.joinChatMessage(chatId: 1, messageId: 2)
+        // Messages often keeps the text only in attributedBody.
+        for (row, body) in [(3, "see https://example.com ok"), (4, "the https spec")] {
+            try fixture.insertMessage(
+                rowId: row, guid: "g\(row)", text: nil, date: Int64(row) * 1_000, isFromMe: false, handleId: 1,
+                attributedBody: typedstreamBlob(payload: Array(body.utf8)))
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+        }
 
         let response = try await decodeJSONDictionary(from:
             SearchTool.execute(has: .link, db: fixture.database(), resolver: makeSeededResolver())
         )
         let results = try decodeJSONArray(try XCTUnwrap(response["results"]))
-        XCTAssertEqual(results.compactMap { $0["id"] as? String }, ["msg_2"])
+        XCTAssertEqual(results.compactMap { $0["id"] as? String }, ["msg_3", "msg_2"])
     }
 
     func testFromPersonGroupedResponseUsesStablePeopleKeysAndGeneratedChatNames() async throws {

@@ -4,6 +4,9 @@ enum AttachmentSort: String, CaseIterable {
     case recentFirst = "recent_first"
     case oldestFirst = "oldest_first"
     case largestFirst = "largest_first"
+
+    /// Whether a cursor, which names a date, can continue this order.
+    var hasPages: Bool { self != .largestFirst }
 }
 
 enum SharedMessages {
@@ -19,8 +22,6 @@ enum SharedMessages {
         sort: AttachmentSort,
         cursor: TimelineCursor?
     ) async throws -> (messages: [SharedMessageItem], more: Bool, cursor: String?) {
-        let supportsCursor = sort != .largestFirst
-        let fetchLimit = supportsCursor ? limit + 1 : limit
         let (sql, params) = try query(
             db: db,
             chatId: chatId,
@@ -28,14 +29,14 @@ enum SharedMessages {
             typeFilter: typeFilter,
             since: since,
             before: before,
-            limit: fetchLimit,
+            limit: limit + 1,
             sort: sort,
-            cursor: supportsCursor ? cursor : nil
+            cursor: cursor
         )
 
         let messageRows = try db.query(sql, params: params, map: MessageInChat.init)
 
-        let hasMore = supportsCursor && messageRows.count > limit
+        let hasMore = messageRows.count > limit
         let pageRows = Array(messageRows.prefix(limit))
 
         let attachmentsByMessage = try attachments(
@@ -75,9 +76,9 @@ enum SharedMessages {
             )
         }
 
-        let nextCursor = TimelineCursor.next(after: pageRows.last?.message, pageFull: hasMore)
+        let nextCursor = TimelineCursor.next(after: pageRows.last?.message, pageFull: hasMore && sort.hasPages)
 
-        return (results, nextCursor != nil, nextCursor)
+        return (results, hasMore, nextCursor)
     }
 
     private static func query(

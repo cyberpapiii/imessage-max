@@ -101,7 +101,7 @@ final class AttachmentPathContainmentTests: XCTestCase {
 
         let tool = GetAttachment(db: fixtureDB.database(), resolver: ContactResolver(seedCache: [:]))
         let body = try await toolFailureBody {
-            try await tool.execute(attachmentId: "att99", variant: "vision", allowedRoots: [allowedRoot.path])
+            try await tool.execute(attachmentId: "att99", variant: .vision, allowedRoots: [allowedRoot.path])
         }
         XCTAssertEqual(body["error"] as? String, "attachment_path_invalid")
         XCTAssertFalse(

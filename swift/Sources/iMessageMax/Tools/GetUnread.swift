@@ -91,7 +91,7 @@ final class GetUnread {
                 "format": .object([
                     "type": "string",
                     "description": "Response format (default summary)",
-                    "enum": ["messages", "summary"],
+                    "enum": ChoiceArgument.schema(UnreadFormat.self),
                 ]),
                 "limit": .object([
                     "type": "integer",

@@ -87,7 +87,9 @@ enum SQLFragments {
 
     static func hasLink(_ alias: String = "m") -> String {
         "(\(alias).text LIKE '%http://%' OR \(alias).text LIKE '%https://%'"
-            + " OR \(alias).balloon_bundle_id = '\(BalloonBundle.urlPreview)')"
+            + " OR \(alias).balloon_bundle_id = '\(BalloonBundle.urlPreview)'"
+            + " OR (COALESCE(\(alias).text, '') = '' AND (instr(lower(\(alias).attributedBody), 'http://') > 0"
+            + " OR instr(lower(\(alias).attributedBody), 'https://') > 0)))"
     }
 
     static func hasAttachment(ofType type: AttachmentType? = nil, _ alias: String = "m") -> String {

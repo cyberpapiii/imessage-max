@@ -172,7 +172,7 @@ struct GetMessagesTool: Sendable {
                     "contains": .string(description: "Text to search for within messages"),
                     "has": .string(
                         description: "Filter by content type",
-                        enumValues: ["links", "attachments", "images", "videos"]
+                        enumValues: ContentKind.pluralNames
                     ),
                     "detail": .detail,
                     "include_reactions": .boolean(description: "Include reaction data (default true)"),

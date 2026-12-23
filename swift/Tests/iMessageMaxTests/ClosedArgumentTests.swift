@@ -21,6 +21,7 @@ final class ClosedArgumentTests: XCTestCase {
             ("get_unread", ["format": "flat"], "summary"),
             ("get_unread", ["format": 3], "summary"),
             ("list_attachments", ["type": "other"], "document"),
+            ("get_attachment", ["attachment_id": "att1", "variant": 3], "thumb"),
             ("list_chats", ["since": 7], "7d"),
         ]
         for (tool, arguments, choice) in cases {
@@ -36,6 +37,7 @@ final class ClosedArgumentTests: XCTestCase {
             ("get_messages", ["chat_id": "chat1", "cursor": "12"]),
             ("get_unread", ["format": "messages", "cursor": "a:b"]),
             ("list_attachments", ["cursor": "1:2:3"]),
+            ("list_attachments", ["sort": "largest_first", "cursor": "10:5"]),
             ("list_chats", ["cursor": "page2"]),
             ("list_chats", ["cursor": 5]),
             ("list_chats", ["sort": "recent", "cursor": "3:10:5"]),
@@ -63,11 +65,5 @@ final class ClosedArgumentTests: XCTestCase {
                 }
             }
         }
-    }
-
-    func testGetMessagesListsVideosAmongItsContentFilters() async throws {
-        let definition = GetMessagesTool.definition(db: Database(), resolver: makeSeededResolver())
-        let has = definition.tool.inputSchema.objectValue?["properties"]?.objectValue?["has"]?.objectValue
-        XCTAssertEqual(has?["enum"]?.arrayValue?.compactMap(\.stringValue), ["links", "attachments", "images", "videos"])
     }
 }

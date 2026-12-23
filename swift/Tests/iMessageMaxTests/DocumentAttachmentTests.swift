@@ -16,7 +16,7 @@ final class DocumentAttachmentTests: XCTestCase {
         name: String,
         mimeType: String?,
         uti: String,
-        variant: String = "vision",
+        variant: ImageVariant = .vision,
         text: TextRequest = TextRequest()
     ) async throws -> AttachmentReply {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-\(name)")
@@ -48,7 +48,7 @@ final class DocumentAttachmentTests: XCTestCase {
 
     func testScannedPDFReturnsImagesOfItsFirstPages() async throws {
         let pdf = makePDF(pages: Array(repeating: nil, count: 5))
-        let reply = try await fetch(pdf, name: "scan.pdf", mimeType: "application/pdf", uti: "com.adobe.pdf", variant: "thumb")
+        let reply = try await fetch(pdf, name: "scan.pdf", mimeType: "application/pdf", uti: "com.adobe.pdf", variant: .thumb)
 
         XCTAssertEqual(reply.metadata["pages"] as? Int, 5)
         XCTAssertEqual(reply.metadata["chars"] as? Int, 0)

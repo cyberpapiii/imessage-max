@@ -119,6 +119,15 @@ final class ListAttachmentsQueryTests: XCTestCase {
         XCTAssertEqual(ids(response), ["msg_102", "msg_103", "msg_104", "msg_106", "msg_105", "msg_101"])
     }
 
+    func testLargestFirstSaysWhenTheLimitCutItOff() async throws {
+        let cut = try await run(try makeFixture(), limit: 5, sort: .largestFirst)
+        XCTAssertEqual(cut.messages.count, 5)
+        XCTAssertTrue(cut.more)
+        XCTAssertNil(cut.cursor)
+        let whole = try await run(try makeFixture(), limit: 6, sort: .largestFirst)
+        XCTAssertFalse(whole.more)
+    }
+
     func testChatFilterKeepsMessagesSharedIntoThatChat() async throws {
         let chatOne = try await run(try makeFixture(), chatId: "chat1")
         XCTAssertEqual(ids(chatOne), ["msg_106", "msg_105", "msg_102", "msg_101"])

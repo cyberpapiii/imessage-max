@@ -131,7 +131,7 @@ enum SearchTool {
                 "has": .object([
                     "type": "string",
                     "description": "Content type filter",
-                    "enum": ["link", "image", "video", "attachment"]
+                    "enum": ChoiceArgument.schema(ContentKind.self)
                 ]),
                 "since": .object([
                     "type": "string",
@@ -164,13 +164,13 @@ enum SearchTool {
                 "sort": .object([
                     "type": "string",
                     "description": "Sort order",
-                    "enum": ["recent_first", "oldest_first"],
+                    "enum": ChoiceArgument.schema(TimelineOrder.self),
                     "default": "recent_first"
                 ]),
                 "format": .object([
                     "type": "string",
                     "description": "Response format",
-                    "enum": ["flat", "grouped_by_chat"],
+                    "enum": ChoiceArgument.schema(SearchFormat.self),
                     "default": "flat"
                 ]),
                 "include_context": .object([

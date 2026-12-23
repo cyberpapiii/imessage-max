@@ -34,7 +34,7 @@ final class ListAttachments {
                 "type": .object([
                     "type": "string",
                     "description": "Filter by type",
-                    "enum": ["image", "video", "audio", "pdf", "document", "any"],
+                    "enum": ChoiceArgument.schema(AttachmentType.filterNames),
                 ]),
                 "since": .object([
                     "type": "string",
@@ -51,7 +51,7 @@ final class ListAttachments {
                 "sort": .object([
                     "type": "string",
                     "description": "Sort order",
-                    "enum": ["recent_first", "oldest_first", "largest_first"],
+                    "enum": ChoiceArgument.schema(AttachmentSort.self),
                 ]),
                 "cursor": .object([
                     "type": "string",
@@ -114,6 +114,9 @@ final class ListAttachments {
         let numericChatId = try chatId.map { try ChatIdentifier.resolve($0, db: db) }
 
         let timelineCursor = try CursorArgument.timeline(cursor, tool: "list_attachments")
+        guard timelineCursor == nil || sort.hasPages else {
+            throw ToolFailure("invalid_cursor", "\(sort.rawValue) returns one page. Raise limit, or narrow the filters.")
+        }
         let (sharedMessages, hasMore, nextCursor) = try await SharedMessages.page(
             db: db,
             resolver: resolver,

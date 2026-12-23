@@ -62,7 +62,7 @@ final class GetAttachmentToolTests: XCTestCase {
         try fixture.insertAttachment(rowId: 1, filename: imageURL.path, mimeType: "image/jpeg", uti: "public.jpeg", transferName: "attachment-large.jpg")
 
         let tool = GetAttachment(db: fixture.database(), resolver: ContactResolver(seedCache: [:]))
-        let reply = try attachmentReply(try await tool.execute(attachmentId: "att1", variant: "vision", allowedRoots: [FileManager.default.temporaryDirectory.path]))
+        let reply = try attachmentReply(try await tool.execute(attachmentId: "att1", variant: .vision, allowedRoots: [FileManager.default.temporaryDirectory.path]))
 
         XCTAssertEqual(reply.metadata["id"] as? String, "att1")
         XCTAssertEqual(reply.metadata["type"] as? String, "image")
@@ -110,7 +110,7 @@ final class GetAttachmentToolTests: XCTestCase {
         )
         let reply = try attachmentReply(try await tool.execute(
             attachmentId: "att7",
-            variant: "thumb",
+            variant: .thumb,
             allowedRoots: [FileManager.default.temporaryDirectory.path]
         ))
         let chat = try XCTUnwrap(reply.metadata["chat"] as? [String: Any])
@@ -132,7 +132,7 @@ final class GetAttachmentToolTests: XCTestCase {
 
         let tool = GetAttachment(db: fixture.database(), resolver: ContactResolver(seedCache: [:]))
         let body = try await toolFailureBody {
-            try await tool.execute(attachmentId: "att3", variant: "thumb", allowedRoots: [FileManager.default.temporaryDirectory.path])
+            try await tool.execute(attachmentId: "att3", variant: .thumb, allowedRoots: [FileManager.default.temporaryDirectory.path])
         }
 
         XCTAssertEqual(body["error"] as? String, "attachment_offloaded")

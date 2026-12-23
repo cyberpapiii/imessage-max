@@ -73,7 +73,7 @@ enum ListChatsTool {
                 "sort": .object([
                     "type": "string",
                     "description": "Sort order. \"recent\" sorts by last message, \"most_active\" by message count in the selected window, and \"alphabetical\" by display name.",
-                    "enum": ["recent", "alphabetical", "most_active"],
+                    "enum": ChoiceArgument.schema(ListChatsSort.self),
                 ]),
                 "cursor": .object([
                     "type": "string",

@@ -25,7 +25,7 @@ struct SchemaType {
         }
     }
 
-    static var detail: SchemaType { string(description: "Minimal skips enrichment. Default standard.", enumValues: ["standard", "minimal"]) }
+    static var detail: SchemaType { string(description: "Minimal skips enrichment. Default standard.", enumValues: ResponseDetail.allCases.map(\.rawValue)) }
 
     static func bounded(_ argument: IntArgument) -> SchemaType {
         SchemaType {
@@ -88,11 +88,11 @@ enum InputSchema {
     }
 }
 
-enum ResponseDetail: String {
+enum ResponseDetail: String, CaseIterable {
     case standard, minimal
 
     static func read(_ args: [String: Value]?) throws -> Self {
-        guard let raw = args?["detail"] else { return .standard }
+        guard let raw = args?["detail"], !raw.isNull else { return .standard }
         guard let name = raw.stringValue, let detail = Self(rawValue: name) else {
             throw ToolFailure("invalid_detail", "Use standard or minimal for detail")
         }

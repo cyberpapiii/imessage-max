@@ -3,6 +3,12 @@ import MCP
 /// Reads an argument whose schema lists its values. Any other value is an
 /// error, never a silently different answer.
 enum ChoiceArgument {
+    static func schema<Choice: CaseIterable & RawRepresentable<String>>(_: Choice.Type) -> Value {
+        schema(Choice.allCases.map(\.rawValue))
+    }
+
+    static func schema(_ names: [String]) -> Value { .array(names.map(Value.string)) }
+
     static func read<Choice: CaseIterable & RawRepresentable<String>>(
         _ arguments: [String: Value]?, _ name: String
     ) throws -> Choice? {
@@ -21,6 +27,8 @@ enum ChoiceArgument {
 }
 
 extension ContentKind {
+    static let pluralNames = allCases.map { "\($0.rawValue)s" }
+
     /// search names the kinds in the singular and get_messages in the plural.
     /// Both take either form.
     static func read(_ arguments: [String: Value]?) throws -> ContentKind? {
@@ -31,8 +39,10 @@ extension ContentKind {
 }
 
 extension AttachmentType {
+    static let filterNames = filterable.map(\.rawValue) + ["any"]
+
     static func readFilter(_ arguments: [String: Value]?) throws -> AttachmentType? {
-        let choices = filterable.map(\.rawValue) + ["any"]
+        let choices = filterNames
         let name = try ChoiceArgument.read(arguments, "type", choices: choices) { choices.contains($0) ? $0 : nil }
         return name.flatMap(AttachmentType.init(rawValue:))
     }

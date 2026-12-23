@@ -12,7 +12,7 @@ final class VideoAttachmentTests: XCTestCase {
         super.tearDown()
     }
 
-    private func fetch(_ url: URL, variant: String) async throws -> AttachmentReply {
+    private func fetch(_ url: URL, variant: ImageVariant) async throws -> AttachmentReply {
         let fixture = try ToolTestDatabase(name: "video")
         try fixture.insertAttachment(rowId: 9, filename: url.path, mimeType: "video/quicktime", uti: "com.apple.quicktime-movie", transferName: "clip.mov")
         let tool = GetAttachment(db: fixture.database(), resolver: ContactResolver(seedCache: [:]))
@@ -27,7 +27,7 @@ final class VideoAttachmentTests: XCTestCase {
         let url = try makeVideo(width: 1280, height: 720, secondsPerColor: 2, colors: colors)
         files.append(url)
 
-        let reply = try await fetch(url, variant: "vision")
+        let reply = try await fetch(url, variant: .vision)
 
         XCTAssertEqual(reply.metadata["type"] as? String, "video")
         XCTAssertEqual(try XCTUnwrap(reply.metadata["duration_s"] as? Double), 8, accuracy: 0.1)
@@ -54,7 +54,7 @@ final class VideoAttachmentTests: XCTestCase {
         let url = try makeVideo(width: 1280, height: 720, secondsPerColor: 1, colors: [(10, 200, 10), (200, 10, 10)], rotated: true)
         files.append(url)
 
-        let reply = try await fetch(url, variant: "thumb")
+        let reply = try await fetch(url, variant: .thumb)
 
         XCTAssertEqual(reply.images.count, 2, "a 2 second clip gets one frame per second, not four near-duplicates")
         let frame = try decode(try XCTUnwrap(reply.images.first).data)
@@ -67,7 +67,7 @@ final class VideoAttachmentTests: XCTestCase {
         try Data("not a movie".utf8).write(to: url)
         files.append(url)
 
-        let body = try await toolFailureBody { try await self.fetch(url, variant: "vision") }
+        let body = try await toolFailureBody { try await self.fetch(url, variant: .vision) }
         XCTAssertEqual(body["error"] as? String, "processing_failed")
     }
 }
