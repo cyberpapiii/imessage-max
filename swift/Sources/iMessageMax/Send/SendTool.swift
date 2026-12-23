@@ -72,7 +72,10 @@ struct SendTool: Sendable {
                     ["anyOf": [["required": ["text"]], ["required": ["file_paths"]]]]
                 ]
             ),
-            outputSchema: OutputSchema.send,
+            outputSchema: OutputSchema.object(
+                ["status": "string", "disposition": "string", "retry_safe": "boolean"],
+                choices: ["status": SendStatus.allCases.map(\.rawValue),
+                          "disposition": DeliveryDisposition.allCases.map(\.rawValue)]),
             annotations: Tool.Annotations(
                 title: "Send Message",
                 readOnlyHint: false,

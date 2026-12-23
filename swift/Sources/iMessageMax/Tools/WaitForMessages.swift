@@ -2,7 +2,7 @@ import Foundation
 import MCP
 
 struct WaitForMessagesResponse: Encodable {
-    enum Status: String, Encodable {
+    enum Status: String, CaseIterable, Encodable {
         /// `messages` holds at least one new message that matches.
         case messages
         /// Nothing matching arrived before the timeout.
@@ -66,7 +66,10 @@ struct WaitForMessagesTool: Sendable {
                     "limit": .bounded(GetMessagesSinceTool.limit),
                 ]
             ),
-            outputSchema: OutputSchema.inbox(wait: true),
+            outputSchema: OutputSchema.object(
+                GetMessagesSinceTool.replyFields.merging(["status": "string"]) { _, new in new },
+                optional: GetMessagesSinceTool.optionalReplyFields,
+                choices: ["status": WaitForMessagesResponse.Status.allCases.map(\.rawValue)]),
             annotations: .init(
                 title: "Wait for Messages",
                 readOnlyHint: true,

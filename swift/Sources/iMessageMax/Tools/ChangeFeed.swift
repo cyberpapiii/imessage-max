@@ -58,10 +58,8 @@ actor ChangeFeed {
                 "chat_id": .string(description: "Exact chat id"),
                 "cursor": .string(description: "Previous get_changes cursor for this chat")
             ], required: ["chat_id"]),
-            outputSchema: ["type": "object", "required": ["cursor", "changes", "gap"], "properties": [
-                "cursor": ["type": "string"], "changes": ["type": "array", "items": ["type": "object"]],
-                "gap": ["type": "boolean"]
-            ]],
+            outputSchema: OutputSchema.object(["cursor": "string", "changes": "array", "gap": "boolean"]),
+            gate: .history,
             annotations: .init(title: "Get Changes", readOnlyHint: true, destructiveHint: false,
                                idempotentHint: true, openWorldHint: false)
         ) { args in

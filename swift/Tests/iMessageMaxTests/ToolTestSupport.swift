@@ -390,7 +390,7 @@ func callTool(
     file: StaticString = #filePath, line: UInt = #line
 ) async throws -> [String: Any] {
     let catalog = ToolCatalog(database: database, resolver: resolver, access: makeTestMessagesAccess())
-    let handler = try XCTUnwrap(catalog.handler(named: name), "\(name) is not registered", file: file, line: line)
+    let handler = try XCTUnwrap(catalog.definition(named: name)?.handler, "\(name) is not registered", file: file, line: line)
     do {
         return try decodeJSONDictionary(from: try await handler(arguments), file: file, line: line)
     } catch let failure as ToolFailure {

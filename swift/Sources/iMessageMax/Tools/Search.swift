@@ -211,7 +211,11 @@ enum SearchTool {
                 If filtered_hidden_incomplete is true, the hidden count is unavailable or incomplete.
                 """,
             inputSchema: inputSchema,
-            outputSchema: OutputSchema.search,
+            outputSchema: OutputSchema.object(
+                ["total": "integer", "more": "boolean"],
+                optional: ["results": "array", "chats": "array", "cursor": "string",
+                           "partial": "boolean", "filtered_hidden_incomplete": "boolean"]),
+            gate: .searches,
             annotations: Tool.Annotations(
                 title: "Search Messages",
                 readOnlyHint: true,

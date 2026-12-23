@@ -59,6 +59,7 @@ enum GetContext {
             description: "Get the messages before and after a specific message. Returns the id of the chat that contains it for follow-up tool calls and the chat name for user-facing summaries. When you explain results to the user, refer to chats by name, not by id.",
             inputSchema: inputSchema,
             outputSchema: OutputSchema.object,
+            gate: .history,
             annotations: Tool.Annotations(
                 title: "Get Context",
                 readOnlyHint: true,

@@ -139,7 +139,9 @@ Swift (tools-version 6.3; builds with the 6.4 toolchain), the modelcontextprotoc
 - `swift/Sources/iMessageMax/Server/Version.swift` is the source of truth for the version and the server instructions.
 - `swift/Sources/iMessageMax/Database/` holds each chat.db rule once: `SQLFragments` for the SQL rules, `ChatScope` for which chats are hidden, `ChatLookup` for resolving a chat id. Reuse them instead of writing the rule again in a tool.
 - `swift/Sources/iMessageMax/Tools/` has one file per MCP tool.
-- `swift/Sources/iMessageMax/Utilities/ChatPage.swift` builds the chat summaries that several tools return.
+- `swift/Sources/iMessageMax/Chats/ChatPage.swift` builds the chat summaries that several tools return.
+- `swift/Sources/iMessageMax/ToolSupport/` holds what a tool definition is made of: `ToolDefinition` (name, schemas, concurrency gate, handler), the argument and schema helpers, and `ToolFailure`.
+- Folders import in one direction: Models and Utilities, Database and Contacts, Messages, Chats, ToolSupport, Enrichment, Send, Tools, Server. A tool may read the state of the server it runs in (`diagnose`, `wait_for_messages`). Nothing else imports upward.
 - `docs/headless.md`, `docs/fleet.md` and `docs/uninstall.md` are the operator guides: running on a headless Mac, MDM deployment, and removal. Update them when a change touches the desktop-login requirement, permissions, the bundle id or signing, the helper label or port, install and update steps, or the files in `~/Library/Application Support/iMessage Max/`.
 
 ### Protocol support (dual-era)

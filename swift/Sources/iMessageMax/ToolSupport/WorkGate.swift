@@ -6,15 +6,6 @@ actor WorkGate {
     static let attachments = WorkGate(2)
     static let history = WorkGate(12)
 
-    static func forTool(_ name: String) -> WorkGate? {
-        switch name {
-        case "search": searches
-        case "get_attachment": attachments
-        case "get_messages", "get_context", "get_changes": history
-        default: nil
-        }
-    }
-
     private var free: Int
     private var waiting: [(UUID, CheckedContinuation<Void, any Error>)] = []
     var queued: Int { waiting.count }

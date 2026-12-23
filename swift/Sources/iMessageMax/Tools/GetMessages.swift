@@ -169,7 +169,10 @@ struct GetMessagesTool: Sendable {
                     "session": .string(description: "Only messages in this session ID (e.g., 'session_1')")
                 ]
             ),
-            outputSchema: OutputSchema.history,
+            outputSchema: OutputSchema.object(
+                ["chat": "object", "people": "object", "messages": "array", "sessions": "array", "more": "boolean"],
+                optional: ["cursor": "string"]),
+            gate: .history,
             annotations: .init(
                 title: "Get Messages",
                 readOnlyHint: true,

@@ -63,6 +63,11 @@ actor GetMessagesSinceTool {
         self.resolver = resolver
     }
 
+    /// The reply `wait_for_messages` extends with its status.
+    static let replyFields = ["messages": "array", "next_rowid": "integer", "has_more": "boolean",
+                              "current_rowid": "integer", "since_rowid": "integer", "stalled": "boolean"]
+    static let optionalReplyFields = ["cursor_reset": "boolean"]
+
     static func definition(db: Database, resolver: ContactResolver) -> ToolDefinition {
         let tool = GetMessagesSinceTool(db: db, resolver: resolver)
         return ToolDefinition(
@@ -84,7 +89,7 @@ actor GetMessagesSinceTool {
                     "max_age": .integer(description: "Skip messages dated more than this many seconds before now. Skipped rows still advance next_rowid and are counted in skipped_old."),
                 ]
             ),
-            outputSchema: OutputSchema.inbox(wait: false),
+            outputSchema: OutputSchema.object(replyFields, optional: optionalReplyFields),
             annotations: .init(
                 title: "Get Messages Since",
                 readOnlyHint: true,

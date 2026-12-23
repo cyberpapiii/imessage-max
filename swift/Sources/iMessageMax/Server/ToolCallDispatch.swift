@@ -49,7 +49,7 @@ enum ToolCallDispatch {
         defer { callsInFlight.withLock { $0 -= 1 } }
         let start = ContinuousClock.now
         let (execution, outcome) = await $lane.withValue(lane) {
-            await run(name, catalog.handler(named: name), arguments: arguments)
+            await run(name, catalog.definition(named: name), arguments: arguments)
         }
         let elapsed = ContinuousClock.now - start
         let ms = Double(elapsed.components.seconds) * 1000
@@ -68,8 +68,8 @@ enum ToolCallDispatch {
 
     static let totals = Mutex(Totals())
 
-    private static func run(_ name: String, _ handler: ToolHandler?, arguments: [String: Value]?) async -> (Execution, String) {
-        guard let handler else {
+    private static func run(_ name: String, _ definition: ToolDefinition?, arguments: [String: Value]?) async -> (Execution, String) {
+        guard let definition else {
             return (.unknownTool, "unknown_tool")
         }
 
@@ -88,10 +88,10 @@ enum ToolCallDispatch {
         do {
             let content = try await Database.$currentCall.withValue(scope) {
                 try await withTaskCancellationHandler {
-                    if let gate = WorkGate.forTool(name) {
-                        return try await gate.run { try await handler(arguments) }
+                    if let gate = definition.gate {
+                        return try await gate.run { try await definition.handler(arguments) }
                     }
-                    return try await handler(arguments)
+                    return try await definition.handler(arguments)
                 } onCancel: {
                     Database.interruptActiveQueries(in: scope)
                 }
