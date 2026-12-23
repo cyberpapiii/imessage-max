@@ -653,6 +653,34 @@ final class GetMessagesToolTests: XCTestCase {
         }
         XCTAssertEqual(found, ["msg_1"])
     }
+    func testImagesOutsideTheSessionDoNotUseUpTheImageLimit() async throws {
+        let fixture = try directChatFixture(name: "session-media")
+        let hour = 60 * appleMinute
+        var attachment = 0
+        for (row, date, images) in [(1, fixtureDay(0), 3), (2, fixtureDay(0) + 10 * hour, 10)] {
+            try fixture.insertMessage(rowId: row, guid: "S\(row)", text: "photos", date: date, isFromMe: false, handleId: 1)
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+            for _ in 0..<images {
+                attachment += 1
+                let image = try makeFixtureImage(width: 8, height: 8)
+                try fixture.insertAttachment(rowId: attachment, filename: image.path, mimeType: "image/jpeg", uti: "public.jpeg")
+                try fixture.joinMessageAttachment(messageId: row, attachmentId: attachment)
+            }
+        }
+        let tool = GetMessagesTool(
+            db: fixture.database(), resolver: makeSeededResolver(),
+            allowedRoots: [FileManager.default.temporaryDirectory.path])
+        let page = try decodeJSONDictionary(from: await tool.execute(args: ["chat_id": "chat1", "session": "session_1"]))
+        let messages = try decodeJSONArray(page["messages"])
+        XCTAssertEqual(messages.compactMap { $0["id"] as? String }, ["msg_1"])
+        XCTAssertEqual(try decodeJSONArray(messages.first?["media"]).count, 3)
+        XCTAssertNil(page["media_truncated"])
+        XCTAssertEqual(try decodeJSONArray(page["sessions"]).compactMap { $0["session_id"] as? String }, ["session_1"])
+
+        let none = try decodeJSONDictionary(from: await tool.execute(args: ["chat_id": "chat1", "session": "session_9"]))
+        XCTAssertEqual(try decodeJSONArray(none["messages"]).count, 0)
+        XCTAssertNotNil(none["suggestions"])
+    }
 }
 
 private func assertGroupEvent(

@@ -38,69 +38,38 @@ extension GetMessagesTool {
         ))
     }
 
-    func assignSessions(
-        messages: [GetMessagesResponse.MessageInfo],
-        messageRows: [MessageRecord]
-    ) -> ([GetMessagesResponse.MessageInfo], [GetMessagesResponse.SessionInfo]) {
-        guard !messages.isEmpty else { return ([], []) }
-
-        var updatedMessages = messages
-        var sessions: [GetMessagesResponse.SessionInfo] = []
-        var currentSession = 1
-        var sessionMessageCount = 0
-        var sessionStartTs: String? = nil
-
-        let reversedIndices = Array((0..<messages.count).reversed())
-
-        for (i, idx) in reversedIndices.enumerated() {
-            let row = messageRows[idx]
-            let msgDate = row.date ?? 0
-
-            var sessionStart = false
-            var sessionGapHours: Double? = nil
-
-            if i > 0 {
-                let prevIdx = reversedIndices[i - 1]
-                let prevDate = messageRows[prevIdx].date ?? 0
-                let gap = msgDate - prevDate
-
-                if gap >= sessionGapNanoseconds {
-                    sessions.append(GetMessagesResponse.SessionInfo(
-                        sessionId: "session_\(currentSession)",
-                        started: sessionStartTs,
-                        messageCount: sessionMessageCount
-                    ))
-                    currentSession += 1
-                    sessionMessageCount = 0
-                    sessionStart = true
-                    let rawGapHours = Double(gap) / Double(60 * 60 * 1_000_000_000)
-                    sessionGapHours = (rawGapHours * 10).rounded() / 10
-                }
-            } else {
-                sessionStart = true
-            }
-
-            let sessionId = "session_\(currentSession)"
-            sessionMessageCount += 1
-
-            if sessionStart {
-                sessionStartTs = row.date.flatMap { AppleTime.toDate($0) }.flatMap { TimeUtils.formatISO($0) }
-            }
-
-            updatedMessages[idx].sessionId = sessionId
-            updatedMessages[idx].sessionStart = sessionStart ? true : nil
-            updatedMessages[idx].sessionGapHours = sessionGapHours
-        }
-
-        sessions.append(GetMessagesResponse.SessionInfo(
-            sessionId: "session_\(currentSession)",
-            started: sessionStartTs,
-            messageCount: sessionMessageCount
-        ))
-
-        sessions.reverse()
-
-        return (updatedMessages, sessions)
+    struct SessionMark {
+        let id: String
+        var starts = false
+        var gapHours: Double?
     }
 
+    /// Splits a page, newest first, into sessions wherever a gap reaches
+    /// `sessionGapNanoseconds`. Session 1 holds the oldest message on the page.
+    func splitIntoSessions(_ rows: [MessageRecord]) -> (marks: [Int64: SessionMark], sessions: [GetMessagesResponse.SessionInfo]) {
+        var marks: [Int64: SessionMark] = [:]
+        var sessions: [(id: String, first: MessageRecord, count: Int)] = []
+        var previousDate: Int64?
+        for row in rows.reversed() {
+            let date = row.date ?? 0
+            let gap = previousDate.map { date - $0 }
+            previousDate = date
+            if let gap, gap < sessionGapNanoseconds {
+                sessions[sessions.count - 1].count += 1
+                marks[row.id] = SessionMark(id: sessions[sessions.count - 1].id)
+            } else {
+                let id = "session_\(sessions.count + 1)"
+                sessions.append((id, row, 1))
+                let hours = gap.map { Double($0) / Double(60 * 60 * 1_000_000_000) }
+                marks[row.id] = SessionMark(id: id, starts: true, gapHours: hours.map { ($0 * 10).rounded() / 10 })
+            }
+        }
+        return (marks, sessions.reversed().map { session in
+            GetMessagesResponse.SessionInfo(
+                sessionId: session.id,
+                started: TimeUtils.formatISO(AppleTime.toDate(session.first.date)),
+                messageCount: session.count
+            )
+        })
+    }
 }

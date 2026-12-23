@@ -26,16 +26,19 @@ struct GetMessagesResponse: Encodable {
         let media: [MediaInfo]?
         let attachments: [MessageAttachmentSummary]?
         let links: [String]?
-        var sessionId: String?
-        var sessionStart: Bool?
-        var sessionGapHours: Double?
+        let sessionId: String?
+        let sessionStart: Bool?
+        let sessionGapHours: Double?
         let event: GroupEvent?
         let replyTo: String?
         let replyCount: Int?
         let edited: Bool?
         let unsent: Bool?
 
-        init(_ message: RenderedMessage, media: [MediaInfo]?, attachments: [MessageAttachmentSummary]?) {
+        init(
+            _ message: RenderedMessage, media: [MediaInfo]?, attachments: [MessageAttachmentSummary]?,
+            session: GetMessagesTool.SessionMark?
+        ) {
             id = message.id
             ts = message.ts
             text = message.text
@@ -44,6 +47,9 @@ struct GetMessagesResponse: Encodable {
             self.media = media
             self.attachments = attachments
             links = message.links
+            sessionId = session?.id
+            sessionStart = session?.starts == true ? true : nil
+            sessionGapHours = session?.gapHours
             event = message.event
             replyTo = message.replyTo
             replyCount = message.replyCount
@@ -173,7 +179,7 @@ struct GetMessagesTool: Sendable {
                     "cursor": .string(description: "Pagination cursor from a previous get_messages response"),
                     "unanswered": .boolean(description: "Only return my messages that didn't receive a reply"),
                     "unanswered_hours": .integer(description: "Window in hours to check for replies (default \(IntArgument.unansweredHours.defaultValue))"),
-                    "session": .string(description: "Only messages in this session ID (e.g., 'session_1')")
+                    "session": .string(description: "Only messages in this session of the page. session_1 holds the oldest message on the page, so keep the other arguments the same.")
                 ]
             ),
             outputSchema: OutputSchema.object(
@@ -246,7 +252,15 @@ struct GetMessagesTool: Sendable {
             cursor: cursor.flatMap(TimelineCursor.decode),
             budget: ScanBudget(deadline: ContinuousClock.now + scanBudget)
         )
-        let messageRows = page.rows.map(\.message)
+        var messageRows = page.rows.map(\.message)
+        let split = minimal && sessionFilter == nil 
+            ? (marks: [:], sessions: []) : splitIntoSessions(messageRows)
+        let sessionMarks = split.marks
+        var sessions = split.sessions
+        if let sessionFilter {
+            messageRows.removeAll { sessionMarks[$0.id]?.id != sessionFilter }
+            sessions.removeAll { $0.sessionId != sessionFilter }
+        }
 
         var include: MessageAnnotations.Include = minimal ? [] : [.replies, .attachments]
         if includeReactions { include.insert(.reactions) }
@@ -263,22 +277,21 @@ struct GetMessagesTool: Sendable {
         )
 
         var messages: [GetMessagesResponse.MessageInfo] = []
-        var mediaTotals: [String: Int] = [:]
-        var mediaIncludedGlobal = 0
+        var mediaTotal = 0
+        var mediaIncluded = 0
 
         for row in messageRows {
             let rendered = renderer.render(row)
             var media: [GetMessagesResponse.MediaInfo] = []
             var attachments: [MessageAttachmentSummary] = []
-            var messageMediaTotal = 0
 
             for att in annotations.attachments[row.id] ?? [] {
                 if AttachmentType.from(mimeType: att.mimeType, uti: att.uti) == .image,
                    let path = att.filename,
                    let validatedPath = AttachmentPathPolicy.validatedPath(path, allowedRoots: allowedRoots),
                    let metadata = processor.getMetadata(at: validatedPath) {
-                    messageMediaTotal += 1
-                    if mediaIncludedGlobal < maxMedia {
+                    mediaTotal += 1
+                    if mediaIncluded < maxMedia {
                         media.append(GetMessagesResponse.MediaInfo(
                             type: "image",
                             id: AttachmentIdentifier.format(att.id),
@@ -287,40 +300,19 @@ struct GetMessagesTool: Sendable {
                             sizeHuman: FormatUtils.fileSize(metadata.sizeBytes),
                             dimensions: .init(width: metadata.width, height: metadata.height)
                         ))
-                        mediaIncludedGlobal += 1
+                        mediaIncluded += 1
                         continue
                     }
                 }
                 attachments.append(MessageAttachmentSummary(att))
             }
-            if messageMediaTotal > 0 {
-                mediaTotals[rendered.id] = messageMediaTotal
-            }
 
             messages.append(GetMessagesResponse.MessageInfo(
                 rendered,
                 media: media.isEmpty ? nil : media,
-                attachments: attachments.isEmpty ? nil : attachments
+                attachments: attachments.isEmpty ? nil : attachments,
+                session: sessionMarks[row.id]
             ))
-        }
-
-        let (messagesWithSessions, sessions) = minimal && sessionFilter == nil ? (messages, []) : assignSessions(
-            messages: messages,
-            messageRows: messageRows
-        )
-
-        var finalMessages = messagesWithSessions
-        var finalSessions = sessions
-        if let sessionFilter = sessionFilter {
-            finalMessages = finalMessages.filter { $0.sessionId == sessionFilter }
-            finalSessions = finalSessions.filter { $0.sessionId == sessionFilter }
-        }
-
-        var mediaTotal = 0
-        var mediaIncluded = 0
-        for message in finalMessages {
-            mediaIncluded += message.media?.count ?? 0
-            mediaTotal += mediaTotals[message.id] ?? 0
         }
 
         let identity = ChatIdentity.from(
@@ -337,8 +329,8 @@ struct GetMessagesTool: Sendable {
             people: Dictionary(uniqueKeysWithValues: people.people.map { person in
                 (person.key, person.name ?? person.handle.map(PhoneUtils.formatDisplay) ?? "")
             }),
-            messages: finalMessages,
-            sessions: finalSessions,
+            messages: messages,
+            sessions: sessions,
             more: page.cursor != nil,
             cursor: page.cursor,
             mediaTruncated: mediaTruncated ? true : nil,
