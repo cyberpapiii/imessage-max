@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.2.0
+
+Assistants can wait for a reply, look up any contact, see what changed in a chat, start a new conversation, and read PDFs, documents, videos and voice messages.
+
+Two changes can affect existing calls. A bare `m` in a relative time is refused: write `min` or `mo`. An unknown filter, choice or cursor is an error instead of being ignored.
 
 ### Tools
 
