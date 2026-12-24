@@ -16,8 +16,15 @@ struct SearchResult: Codable {
     var contextBefore: [ContextMessage]?
     var contextAfter: [ContextMessage]?
     let reactions: [String]?
+    let attachmentReactions: [String: [String]]?
     let replyTo: String?
+    let replyToAttachment: String?
+    let effect: String?
+    let subject: String?
     let replyCount: Int?
+    let delivered: Bool?
+    let deliveredAt: String?
+    let readAt: String?
     let edited: Bool?
     let unsent: Bool?
 
@@ -26,8 +33,14 @@ struct SearchResult: Codable {
         case contextBefore = "context_before"
         case contextAfter = "context_after"
         case reactions
+        case attachmentReactions = "attachment_reactions"
         case replyTo = "reply_to"
+        case replyToAttachment = "reply_to_attachment"
+        case effect, subject
         case replyCount = "reply_count"
+        case delivered
+        case deliveredAt = "delivered_at"
+        case readAt = "read_at"
         case edited, unsent
     }
 }
@@ -173,6 +186,7 @@ enum SearchTool {
                     "enum": ChoiceArgument.schema(SearchFormat.self),
                     "default": "flat"
                 ]),
+                "include_receipts": SchemaType.receipts.toValue(),
                 "include_context": .object([
                     "type": "boolean",
                     "description": "Include the messages before and after each result",
@@ -247,6 +261,7 @@ enum SearchTool {
                 format: format,
                 includeContext: includeContext,
                 minimal: minimal,
+                includeReceipts: arguments?["include_receipts"]?.boolValue ?? false,
                 unanswered: unanswered,
                 unansweredHours: unansweredHours,
                 matchAll: matchAll,
@@ -274,6 +289,7 @@ enum SearchTool {
         format: SearchFormat = .flat,
         includeContext: Bool = false,
         minimal: Bool = false,
+        includeReceipts: Bool = false,
         unanswered: Bool = false,
         unansweredHours: Int = IntArgument.unansweredHours.defaultValue,
         matchAll: Bool = false,
@@ -336,6 +352,7 @@ enum SearchTool {
                 nextCursor: page.cursor,
                 includeContext: includeContext,
                 minimal: minimal,
+                includeReceipts: includeReceipts,
                 resolver: resolver,
                 filteredHidden: filteredHidden,
                 countIncomplete: countIncomplete, stop: page.stop

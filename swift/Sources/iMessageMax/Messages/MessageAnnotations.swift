@@ -3,9 +3,12 @@ import Foundation
 struct MessageAnnotations {
     struct Reaction {
         let type: Int
+        let date: Int64
+        let rowID: Int64
+        let part: ReactionPart
+        let isFromMe: Bool
         let fromHandle: String?
         let emoji: String?
-        let date: Int64
     }
 
     struct Attachment {
@@ -21,12 +24,16 @@ struct MessageAnnotations {
         static let reactions = Include(rawValue: 1 << 0)
         static let replies = Include(rawValue: 1 << 1)
         static let attachments = Include(rawValue: 1 << 2)
+        static let receipts = Include(rawValue: 1 << 3)
     }
 
+    var receipts: [Int64: MessageReceipt] = [:]
     var reactions: [String: [Reaction]] = [:]
     var replyToIdByGuid: [String: String] = [:]
     var replyCountByGuid: [String: Int] = [:]
     var attachments: [Int64: [Attachment]] = [:]
+    /// By message guid, for the messages reacted or replied to.
+    var attachmentByPart: [String: [Int: Int64]] = [:]
 
     static let none = MessageAnnotations()
 
@@ -37,6 +44,10 @@ struct MessageAnnotations {
     ) throws -> MessageAnnotations {
         var loaded = MessageAnnotations()
         guard !records.isEmpty else { return loaded }
+        if include.contains(.receipts) {
+            let ids = Set(records.filter { $0.isFromMe && $0.edit != .unsent }.map(\.id))
+            loaded.receipts = try MessageReceipt.load(ids: ids, db: db)
+        }
         let guids = uniqueGuids(records)
         if include.contains(.reactions) {
             loaded.reactions = try reactionsByGuid(db: db, messageGuids: guids)
@@ -44,6 +55,11 @@ struct MessageAnnotations {
         if include.contains(.replies) {
             try loaded.loadReplies(db: db, records: records, pageGuids: guids)
         }
+        var targets = Set(loaded.reactions.keys)
+        if include.contains(.replies) {
+            targets.formUnion(records.filter { $0.threadOriginatorPart != nil }.compactMap(\.threadOriginatorGuid))
+        }
+        loaded.attachmentByPart = try MessageParts.attachments(in: targets, db: db)
         if include.contains(.attachments) {
             loaded.attachments = try attachmentsByMessage(db: db, messageIds: records.map(\.id))
         }
@@ -52,6 +68,12 @@ struct MessageAnnotations {
 
     func replyTo(_ record: MessageRecord) -> String? {
         record.threadOriginatorGuid.flatMap { replyToIdByGuid[$0] }
+    }
+
+    /// The file a reply is about, when the message it answers has several parts.
+    func replyToAttachment(_ record: MessageRecord) -> String? {
+        guard replyTo(record) != nil, let part = record.threadOriginatorPart else { return nil }
+        return record.threadOriginatorGuid.flatMap { attachmentByPart[$0]?[part] }.map(AttachmentIdentifier.format)
     }
 
     func replyCount(_ record: MessageRecord) -> Int? {
@@ -70,7 +92,7 @@ struct MessageAnnotations {
         let target = SQLFragments.associatedTargetGuid()
         let sql = """
             SELECT \(target), m.associated_message_type, h.id,
-                   \(schema.associatedMessageEmojiSQL), m.date
+                   \(schema.associatedMessageEmojiSQL), m.is_from_me, m.associated_message_guid, m.date, m.ROWID
             FROM message m
             LEFT JOIN handle h ON m.handle_id = h.ROWID
             WHERE m.associated_message_guid IS NOT NULL AND \(SQLFragments.tapbackOrRemoval())
@@ -83,9 +105,12 @@ struct MessageAnnotations {
                 guid: row.string(0) ?? "",
                 reaction: Reaction(
                     type: Int(row.int(1)),
-                    fromHandle: row.string(2),
-                    emoji: row.string(3),
-                    date: row.optionalInt(4) ?? 0
+                    date: row.int(6),
+                    rowID: row.int(7),
+                    part: ReactionPart(row.string(5) ?? ""),
+                    isFromMe: row.int(4) == 1,
+                    fromHandle: row.int(4) == 1 ? nil : row.string(2),
+                    emoji: row.string(3)
                 )
             )
         }
@@ -118,8 +143,8 @@ struct MessageAnnotations {
         let rows = try db.query(
             """
             SELECT thread_originator_guid, COUNT(*)
-            FROM message
-            WHERE thread_originator_guid IN (\(SQLFragments.placeholders(pageGuids.count)))
+            FROM message m
+            WHERE \(SQLFragments.conversational()) AND thread_originator_guid IN (\(SQLFragments.placeholders(pageGuids.count)))
             GROUP BY 1
             """,
             params: pageGuids

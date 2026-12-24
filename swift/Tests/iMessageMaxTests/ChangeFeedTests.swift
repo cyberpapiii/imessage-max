@@ -60,3 +60,55 @@ final class ChangeFeedTests: XCTestCase {
         XCTAssertTrue(try decodeJSONArray(page["changes"]).isEmpty)
     }
 }
+
+extension ChangeFeedTests {
+    func testReactionTargetsOutsideWindowStayInChat() async throws {
+        let f = try directChatFixture()
+        try f.insertChat(rowId: 2, guid: "other")
+        for id in 1...3 {
+            try f.insertMessage(rowId: id, guid: "m\(id)", date: 1, isFromMe: true)
+            try f.joinChatMessage(chatId: id == 2 ? 2 : 1, messageId: id)
+        }
+        let feed = ChangeFeed(db: f.database(), window: 3)
+        let start = try decodeJSONDictionary(from: await feed.read(["chat_id": "chat1"]))
+        let cursor = try XCTUnwrap(start["cursor"] as? String)
+        for id in 4...5 {
+            try f.insertMessage(rowId: id, guid: "r\(id)", date: 2, isFromMe: id == 4, handleId: 1,
+                                associatedMessageType: id == 4 ? 2000 : 3000,
+                                associatedMessageGuid: id == 4 ? "p:2/m1" : "bp:m2")
+            try f.joinChatMessage(chatId: 1, messageId: id)
+        }
+        let page = try decodeJSONDictionary(from: await feed.read(["chat_id": "chat1", "cursor": .string(cursor)]))
+        let changes = try decodeJSONArray(page["changes"])
+        XCTAssertEqual(changes.first?["target"] as? String, "msg_1")
+        XCTAssertEqual(changes.first?["target_part"] as? Int, 2)
+        XCTAssertEqual(changes.first?["from"] as? String, "me")
+        XCTAssertEqual(changes.last?["from"] as? String, "+15550000001")
+        XCTAssertEqual(changes.last?["balloon"] as? Bool, true)
+        XCTAssertNil(changes.last?["target"])
+        XCTAssertNil(changes.last?["target_part"])
+    }
+
+    func testGroupEventsKeepMessageKindAndIdentifyParticipants() async throws {
+        let f = try directChatFixture()
+        try f.insertChat(rowId: 2, guid: "iMessage;+;team")
+        try f.insertHandle(rowId: 2, handle: "+15550000002")
+        let feed = ChangeFeed(db: f.database())
+        let start = try decodeJSONDictionary(from: await feed.read(["chat_id": "chat2"]))
+        let cursor = try XCTUnwrap(start["cursor"] as? String)
+        for (i, item) in [2, 1, 1, 3].enumerated() {
+            try f.insertMessage(rowId: i + 1, guid: "e\(i)", date: 1, isFromMe: false, handleId: 1,
+                                itemType: item, groupActionType: i == 2 ? 1 : 0,
+                                groupTitle: item == 2 ? "Weekend" : nil, otherHandle: 2)
+            try f.joinChatMessage(chatId: 2, messageId: i + 1)
+        }
+        let page = try decodeJSONDictionary(from: await feed.read(["chat_id": "chat2", "cursor": .string(cursor)]))
+        let changes = try decodeJSONArray(page["changes"])
+        XCTAssertTrue(changes.allSatisfy { $0["kind"] as? String == "message" })
+        let events = changes.compactMap { $0["event"] as? [String: Any] }
+        XCTAssertEqual(events.compactMap { $0["type"] as? String }, ["rename", "participant_added", "participant_removed", "left"])
+        XCTAssertEqual(events.first?["title"] as? String, "Weekend")
+        XCTAssertEqual(events.dropFirst().first?["participant"] as? String, "+15550000002")
+        XCTAssertEqual(changes.first?["from"] as? String, "+15550000001")
+    }
+}

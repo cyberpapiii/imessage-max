@@ -8,6 +8,7 @@ extension SearchTool {
         nextCursor: String?,
         includeContext: Bool,
         minimal: Bool = false,
+        includeReceipts: Bool = false,
         resolver: ContactResolver,
         filteredHidden: Int?,
         countIncomplete: Bool = false,
@@ -22,7 +23,9 @@ extension SearchTool {
         }
 
         let records = rows.map(\.message) + windows.values.flatMap { $0.before + $0.after }
-        let annotations = minimal ? .none : try MessageAnnotations.load(for: records, include: [.reactions, .replies], db: db)
+        var include: MessageAnnotations.Include = minimal ? [] : [.reactions, .replies]
+        if includeReceipts { include.insert(.receipts) }
+        let annotations = include.isEmpty ? .none : try MessageAnnotations.load(for: records, include: include, db: db)
         let renderer = MessageRenderer(
             annotations: annotations,
             labels: await SenderLabels.displayNames(
@@ -46,8 +49,15 @@ extension SearchTool {
                 contextBefore: nil,
                 contextAfter: nil,
                 reactions: message.reactions,
+                attachmentReactions: message.attachmentReactions,
                 replyTo: message.replyTo,
+                replyToAttachment: message.replyToAttachment,
+                effect: message.effect,
+                subject: message.subject,
                 replyCount: message.replyCount,
+                delivered: message.receipt?.delivered,
+                deliveredAt: message.receipt?.deliveredAt,
+                readAt: message.receipt?.readAt,
                 edited: message.edited,
                 unsent: message.unsent
             )

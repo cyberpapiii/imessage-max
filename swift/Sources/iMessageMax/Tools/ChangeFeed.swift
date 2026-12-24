@@ -12,8 +12,13 @@ actor ChangeFeed {
         let reaction: Int
         let customEmoji: String?
         let target: String?
+        let part: ReactionPart?
+        let author: String?
+        let event: GroupEvent?
+        var receipt: MessageReceipt?
         let delivered: Bool
         let failure: Int64
+        var hasDelivery: Bool { delivered || receipt?.delivered == true }
     }
 
     private struct Snapshot {
@@ -28,6 +33,21 @@ actor ChangeFeed {
         let reaction: String?
         let id: String
         let target: String?
+        let from: String?
+        let targetPart: Int?
+        let targetAttachment: String?
+        let balloon: Bool?
+        let event: GroupEvent?
+        let deliveredAt: String?
+        let readAt: String?
+
+        enum CodingKeys: String, CodingKey {
+            case kind, reaction, id, target, from, balloon, event
+            case targetPart = "target_part"
+            case targetAttachment = "target_attachment"
+            case deliveredAt = "delivered_at"
+            case readAt = "read_at"
+        }
     }
 
     private struct Page: Encodable {
@@ -50,7 +70,9 @@ actor ChangeFeed {
         return ToolDefinition(
             name: "get_changes",
             description: """
-                Monitor the newest 256 rows in one chat for messages, edits, unsends, reactions and outbound delivery changes.
+                Monitor the newest 256 rows in one chat for messages, edits, unsends, reactions, group events and outbound delivery changes.
+                Reactions include from (me or handle) and target_part, target_attachment or balloon when known. Group messages can carry event.
+                Read receipts are for outgoing direct iMessages only. Missing receipts mean unknown, not unread.
                 Omit cursor to start now. Poll with the returned cursor. On gap, refresh history. Older changes can be missed.
                 Use get_messages_since for complete new-message pagination. No message bodies.
                 """,
@@ -98,14 +120,26 @@ actor ChangeFeed {
             gap = file != previous.file || (high > 0 && !ids.contains(high)) ||
                 (high == 0 && rows.count == window)
             if !gap {
-                let byGuid = Dictionary(rows.map { ($0.guid, $0.id) }, uniquingKeysWith: max)
+                let targets = Set(rows.filter { $0.id > high && $0.reaction != 0 }.compactMap(\.target))
+                let byGuid = try targetIDs(targets, in: chat)
+                let files = try MessageParts.attachments(in: Set(byGuid.keys), db: db)
                 for row in rows.reversed() {
                     let prior = old[row.id]
                     if let prior, prior.guid != row.guid { gap = true; break }
                     if prior == nil && row.id <= high { continue }
                     func append(_ kind: String, _ reaction: ReactionType? = nil) {
-                        changes.append(Event(kind: kind, reaction: reaction?.token(customEmoji: row.customEmoji), id: MessageIdentifier.format(row.id),
-                                             target: row.target.flatMap { byGuid[$0] }.map { MessageIdentifier.format($0) }))
+                        changes.append(Event(
+                            kind: kind, reaction: reaction?.token(customEmoji: row.customEmoji),
+                            id: MessageIdentifier.format(row.id),
+                            target: row.target.flatMap { byGuid[$0] }.map(MessageIdentifier.format),
+                            from: row.author, targetPart: row.part?.index,
+                            targetAttachment: row.target.flatMap { files[$0] }.flatMap { files in row.part?.index.flatMap { files[$0] } }
+                                .map(AttachmentIdentifier.format),
+                            balloon: row.part == .balloon ? true : nil,
+                            event: kind == "message" ? row.event : nil,
+                            deliveredAt: kind == "delivered" ? row.receipt?.deliveredAt : nil,
+                            readAt: kind == "read" ? row.receipt?.readAt : nil
+                        ))
                     }
                     if row.reaction != 0 {
                         if prior == nil {
@@ -118,21 +152,42 @@ actor ChangeFeed {
                     if row.edit == .unsent && prior?.edit != .unsent { append("unsent") }
                     if row.edit == .edited && row.editedAt != prior?.editedAt { append("edited") }
                     if row.failure != 0 && row.failure != prior?.failure { append("failed_delivery") }
-                    if row.delivered && prior?.delivered != true && row.failure == 0 { append("delivered") }
+                    if row.failure == 0 && row.edit != .unsent {
+                        if row.hasDelivery && prior?.hasDelivery != true { append("delivered") }
+                        if row.receipt?.readAt != nil && prior?.receipt?.readAt == nil { append("read") }
+                    }
                 }
             }
         }
         return [.plainText(try FormatUtils.encodeJSON(Page(cursor: next, changes: gap ? [] : changes, gap: gap)))]
     }
 
+    // A new reaction may refer to a message older than the snapshot.
+    private func targetIDs(_ targets: Set<String>, in chat: Int64) throws -> [String: Int64] {
+        guard !targets.isEmpty else { return [:] }
+        let rows = try db.query("""
+            SELECT m.guid, m.ROWID FROM message m
+            WHERE m.guid IN (\(SQLFragments.placeholders(targets.count)))
+              AND EXISTS (SELECT 1 FROM chat_message_join j WHERE j.message_id = m.ROWID AND j.chat_id = ?)
+            """, params: targets.map { $0 as Any } + [chat]) { ($0.string(0) ?? "", $0.int(1)) }
+        return Dictionary(rows, uniquingKeysWith: max)
+    }
+
     private func recent(_ chat: Int64) throws -> [State] {
         let schema = try db.schema()
         let delivery = schema.has(.messageIsDelivered) ? "m.is_delivered" : "0"
-        return try db.query("""
+        let item = schema.has(.messageItemType) ? "m.item_type" : "0"
+        let action = schema.has(.messageGroupActionType) ? "m.group_action_type" : "NULL"
+        let title = schema.has(.messageGroupTitle) ? "m.group_title" : "NULL"
+        let other = schema.has(.messageOtherHandle) ? "m.other_handle" : "NULL"
+        var rows = try db.query("""
             SELECT m.ROWID, m.guid, \(schema.dateEditedSQL), \(schema.dateRetractedSQL),
                    \(schema.summaryInfoSQL), CASE WHEN m.text IS NULL THEN m.attributedBody END, m.associated_message_type,
-                   \(SQLFragments.associatedTargetGuid()), m.is_from_me, \(delivery), m.error, \(schema.associatedMessageEmojiSQL)
-            FROM message m WHERE m.ROWID IN (
+                   \(SQLFragments.associatedTargetGuid()), m.is_from_me, \(delivery), m.error, \(schema.associatedMessageEmojiSQL),
+                   m.associated_message_guid, h.id, \(item), \(action), \(title), oh.id
+            FROM message m LEFT JOIN \(MessageRecord.senderJoin)
+            LEFT JOIN handle oh ON oh.ROWID = \(other)
+            WHERE m.ROWID IN (
               SELECT DISTINCT message_id FROM chat_message_join WHERE chat_id = ?
               ORDER BY message_id DESC LIMIT ?
             ) ORDER BY m.ROWID DESC
@@ -142,9 +197,19 @@ actor ChangeFeed {
                                        summaryInfo: row.blob(4),
                                        hasText: MessageTextExtractor.extract(text: nil, attributedBody: row.blob(5))?.isEmpty == false)
                 let outbound = row.int(8) == 1
+                let reaction = Int(row.int(6))
+                let event = GroupEvent.classify(itemType: Int(row.int(14)), groupActionType: Int(row.optionalInt(15) ?? -1),
+                                                groupTitle: row.string(16), otherHandleName: row.string(17))
+                let reference = reaction == 0 ? nil : row.string(12)
                 return State(id: row.int(0), guid: row.string(1) ?? "", edit: edit, editedAt: edited,
-                             reaction: Int(row.int(6)), customEmoji: row.string(11), target: row.string(7),
-                             delivered: outbound && row.int(9) == 1, failure: outbound ? row.int(10) : 0)
+                             reaction: reaction, customEmoji: row.string(11), target: reaction == 0 ? nil : row.string(7),
+                             part: reference.map(ReactionPart.init),
+                             author: reaction != 0 || event != nil ? (outbound ? "me" : row.string(13)) : nil,
+                             event: event, delivered: outbound && row.int(9) == 1, failure: outbound ? row.int(10) : 0)
             }
+        let ids = Set(rows.filter { $0.reaction == 0 && $0.edit != .unsent }.map(\.id))
+        let receipts = try MessageReceipt.load(ids: ids, db: db)
+        for index in rows.indices { rows[index].receipt = receipts[rows[index].id] }
+        return rows
     }
 }

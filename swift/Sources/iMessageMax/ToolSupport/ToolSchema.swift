@@ -25,6 +25,10 @@ struct SchemaType {
         }
     }
 
+    static var receipts: SchemaType {
+        boolean(description: "Include available delivered, delivered_at and read_at for outgoing direct iMessages. Missing means unknown, not unread: Messages often records read_at on only some of several messages read together, so a later message's read_at usually means the earlier ones were seen. Default false.")
+    }
+
     static var detail: SchemaType { string(description: "Minimal skips enrichment. Default standard.", enumValues: ResponseDetail.allCases.map(\.rawValue)) }
 
     static func bounded(_ argument: IntArgument) -> SchemaType {

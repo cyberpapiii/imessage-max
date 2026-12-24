@@ -210,6 +210,7 @@ final class ToolTestDatabase {
         );
         CREATE TABLE attachment (
             ROWID INTEGER PRIMARY KEY,
+            guid TEXT,
             filename TEXT,
             mime_type TEXT,
             uti TEXT,

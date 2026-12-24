@@ -12,8 +12,15 @@ struct GetMessagesSinceResponse: Encodable {
         let reactions: [String]?
         let attachments: [MessageAttachmentSummary]?
         let links: [String]?
+        let attachmentReactions: [String: [String]]?
         let replyTo: String?
+        let replyToAttachment: String?
+        let effect: String?
+        let subject: String?
         let replyCount: Int?
+        let delivered: Bool?
+        let deliveredAt: String?
+        let readAt: String?
         let edited: Bool?
         let unsent: Bool?
         let event: GroupEvent?
@@ -22,8 +29,14 @@ struct GetMessagesSinceResponse: Encodable {
 
         private enum CodingKeys: String, CodingKey {
             case id, rowid, chat, from, text, ts, reactions, attachments, links, event, edited, unsent, late
+            case attachmentReactions = "attachment_reactions"
             case replyTo = "reply_to"
+            case replyToAttachment = "reply_to_attachment"
+            case effect, subject
             case replyCount = "reply_count"
+            case delivered
+            case deliveredAt = "delivered_at"
+            case readAt = "read_at"
         }
     }
 
@@ -88,6 +101,7 @@ actor GetMessagesSinceTool {
                     "chat_id": .string(description: "Restrict to one chat (chat123 or 123)"),
                     "limit": .bounded(Self.limit),
                     "include_filtered": .boolean(description: "Include chats Messages.app has filtered as junk or unknown senders (default false)"),
+                    "include_receipts": .receipts,
                     "include_reactions": .boolean(description: "Attach reaction strings to returned messages (default true)"),
                     "max_age": .integer(description: "Skip messages dated more than this many seconds before now. Skipped rows still advance next_rowid and are counted in skipped_old."),
                 ]
@@ -114,6 +128,7 @@ actor GetMessagesSinceTool {
         var sinceRowid: Int
         var scope: ChatScope
         var limit: Int
+        var includeReceipts = false
         var includeReactions = true
         var oldest: Int64? = nil
         var sender: SenderFilter? = nil
@@ -148,6 +163,7 @@ actor GetMessagesSinceTool {
             sinceRowid: rawSince ?? 0,
             scope: ChatScope(named: chatFilter, includeFiltered: args["include_filtered"]?.boolValue ?? false),
             limit: Self.limit.read(args),
+            includeReceipts: args["include_receipts"]?.boolValue ?? false,
             includeReactions: args["include_reactions"]?.boolValue ?? true,
             oldest: args["max_age"]?.intValue.map { seconds in
                 let clamped = min(max(seconds, Self.maxAgeRange.lowerBound), Self.maxAgeRange.upperBound)
@@ -245,9 +261,12 @@ actor GetMessagesSinceTool {
         let nextRowid = hasMore ? consumed : currentRowid
 
         let messages = kept.map(\.message)
+        var include: MessageAnnotations.Include = [.replies, .attachments]
+        if includeReactions { include.insert(.reactions) }
+        if request.includeReceipts { include.insert(.receipts) }
         let annotations = try MessageAnnotations.load(
             for: messages,
-            include: includeReactions ? [.reactions, .replies, .attachments] : [.replies, .attachments],
+            include: include,
             db: db
         )
 
@@ -277,8 +296,15 @@ actor GetMessagesSinceTool {
                 reactions: message.reactions,
                 attachments: message.attachments,
                 links: message.links,
+                attachmentReactions: message.attachmentReactions,
                 replyTo: message.replyTo,
+                replyToAttachment: message.replyToAttachment,
+                effect: message.effect,
+                subject: message.subject,
                 replyCount: message.replyCount,
+                delivered: message.receipt?.delivered,
+                deliveredAt: message.receipt?.deliveredAt,
+                readAt: message.receipt?.readAt,
                 edited: message.edited,
                 unsent: message.unsent,
                 event: message.event,
