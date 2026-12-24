@@ -534,6 +534,8 @@ Get unread threads or unread messages. By default, it returns a summary by chat.
 
 By default, `get_unread` hides junk and unknown-sender chats. The response carries `filtered_hidden`. Pass `include_filtered=True` to include them.
 
+Counts cover messages. `unread_reactions` counts unread reactions apart, and group events such as renames are left out, so the total can differ from the badge in Messages. `filtered_hidden` counts hidden chats with unread messages, not ones with only unread reactions.
+
 ```text
 get_unread()                         # Summary by chat for last 7 days
 get_unread(since="24h")              # Summary by chat for last 24 hours

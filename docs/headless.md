@@ -4,7 +4,7 @@ This guide is for a Mac with no display, keyboard or person nearby, such as a Ma
 
 For MDM deployment to many Macs, see [fleet.md](fleet.md). To remove iMessage Max, see [uninstall.md](uninstall.md).
 
-This guide describes 2.4.0. Keep running, Keep this Mac awake, the bridge's desktop-login message and its reconnect after a helper restart need 2.1.0 or later; [CHANGELOG.md](../CHANGELOG.md) lists what changed.
+This guide describes 2.4.1. Keep running, Keep this Mac awake, the bridge's desktop-login message and its reconnect after a helper restart need 2.1.0 or later; [CHANGELOG.md](../CHANGELOG.md) lists what changed.
 
 ## Checklist
 
@@ -240,7 +240,7 @@ A healthy Mac prints:
 ```json
 {
   "status": "ready",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "database": "accessible",
   "contacts": "authorized",
   "automation": {
@@ -271,7 +271,7 @@ tail -n 50 "$HOME/Library/Logs/iMessage Max/imessage-max.log"
 grep -E 'Started|WARN|ERROR|auth=rejected' "$HOME/Library/Logs/iMessage Max/imessage-max.log" | tail -n 20
 ```
 
-Each start logs one `Started version=… pid=… transport=http addr=127.0.0.1:47821` line. Each tool call logs one `call tool=… outcome=… ms=…` line.
+Each start logs one `Started version=… pid=… transport=http addr=127.0.0.1:47821` line. Each tool call logs one `call tool=… outcome=… ms=…` line. A call of a second or more adds `wait_ms`, `sql_ms`, `slowest_sql_ms` and `queries`.
 
 ## Troubleshooting by symptom
 
