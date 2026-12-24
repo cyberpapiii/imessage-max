@@ -12,6 +12,7 @@ struct SearchResult: Codable {
     let from: String
     let excerpt: String
     let matchedIn: [String]?
+    let linkURL: String?
     let ago: String?
     let ts: String?
     var contextBefore: [ContextMessage]?
@@ -34,6 +35,7 @@ struct SearchResult: Codable {
     enum CodingKeys: String, CodingKey {
         case id, chat, from, excerpt, ago, ts
         case matchedIn = "matched_in"
+        case linkURL = "link_url"
         case contextBefore = "context_before"
         case contextAfter = "context_after"
         case reactions
@@ -78,6 +80,7 @@ struct SearchSampleMessage: Codable {
     let from: String
     let excerpt: String
     let matchedIn: [String]?
+    let linkURL: String?
     let ts: String?
     let linkTitle: String?
     let mentionsMe: Bool?
@@ -85,6 +88,7 @@ struct SearchSampleMessage: Codable {
     enum CodingKeys: String, CodingKey {
         case id, from, excerpt, ts
         case matchedIn = "matched_in"
+        case linkURL = "link_url"
         case linkTitle = "link_title"
         case mentionsMe = "mentions_me"
     }

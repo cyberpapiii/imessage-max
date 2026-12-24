@@ -46,6 +46,7 @@ extension SearchTool {
                 from: message.from,
                 excerpt: makeExcerpt(text: match?.text ?? message.text, words: words),
                 matchedIn: match?.sources,
+                linkURL: SummaryPreviewFormatter.previewURL(in: searchRow.message.text, matchedIn: match?.sources),
                 ago: minimal ? nil : message.ago,
                 ts: message.ts,
                 contextBefore: nil,
@@ -130,6 +131,7 @@ extension SearchTool {
                         from: message.from,
                         excerpt: makeExcerpt(text: evidence?.text ?? message.text, words: words),
                         matchedIn: evidence?.sources,
+                        linkURL: SummaryPreviewFormatter.previewURL(in: match.message.text, matchedIn: evidence?.sources),
                         ts: message.ts,
                         linkTitle: message.linkTitle,
                         mentionsMe: message.mentionsMe

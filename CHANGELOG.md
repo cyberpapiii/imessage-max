@@ -2,6 +2,10 @@
 
 ## 2.5.0
 
+Find a link by its title, a voice message by what someone said, or a conversation where someone tagged you.
+
+- A match in a link preview includes the original URL from the message when there is one clear link.
+- Typo-tolerant search now checks far more history in the same time. On one Mac, three searches that previously stopped early covered the full history in under three seconds each.
 - Search finds shared links by saved title or summary and voice messages by saved transcript. The same content is searchable with the phrase filters in `get_messages`, `get_context` and `find_chat`. Results explain hits outside the message body with `matched_in` and an excerpt.
 - Link messages include a short `link_title` when available. No link fetching, speech recognition or persistent index is involved in search.
 - `search(mentions_me=True)` finds incoming messages that explicitly tag the receiving address. These messages carry `mentions_me: true`.

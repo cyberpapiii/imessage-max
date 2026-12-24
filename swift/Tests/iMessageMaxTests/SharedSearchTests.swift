@@ -67,6 +67,29 @@ final class SharedSearchTests: XCTestCase {
         XCTAssertEqual(anchor["matched_in"] as? [String], ["link_title"])
     }
 
+    func testPreviewHitsReturnTheSentURL() async throws {
+        let f = try fixture()
+        let url = "https://example.com/Flat%202?ref=One&unit=2#photos"
+        try f.execute("UPDATE message SET text='Take a look (\(url)).'")
+        let db = f.database()
+        let flat = try await callTool("search", ["query": "violet"], database: db)
+        XCTAssertEqual(try decodeJSONArray(flat["results"]).first?["link_url"] as? String, url)
+        let grouped = try await callTool("search", ["query": "duplex", "format": "grouped_by_chat"], database: db)
+        let group = try XCTUnwrap(decodeJSONArray(grouped["chats"]).first)
+        XCTAssertEqual(try decodeJSONArray(group["results"]).first?["link_url"] as? String, url)
+        let chats = try await callTool("find_chat", ["contains_recent": "duplex"], database: db)
+        let chat = try XCTUnwrap(decodeJSONArray(chats["chats"]).first)
+        XCTAssertEqual((chat["match"] as? [String: Any])?["link_url"] as? String, url)
+
+        let body = try await callTool("search", ["query": "look"], database: db)
+        XCTAssertNil(try decodeJSONArray(body["results"]).first?["link_url"])
+        for text in ["missing", "https://example.com/a https://example.com/b"] {
+            try f.execute("UPDATE message SET text='\(text)'")
+            let result = try await callTool("search", ["query": "violet"], database: db)
+            XCTAssertNil(try decodeJSONArray(result["results"]).first?["link_url"])
+        }
+    }
+
     func testUnicodeAndHiddenChats() async throws {
         let f = try fixture()
         try setPreview(archive("Café PENTHOUSE 🏠"), in: f)

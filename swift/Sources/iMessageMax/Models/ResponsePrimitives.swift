@@ -44,6 +44,7 @@ struct ChatParticipant: Codable {
 struct MatchInfo: Codable {
     let type: String
     var matchedIn: [String]? = nil
+    var linkURL: String? = nil
     var excerpt: String? = nil
     var messageId: String? = nil
     var linkTitle: String? = nil
@@ -51,6 +52,7 @@ struct MatchInfo: Codable {
     enum CodingKeys: String, CodingKey {
         case type, excerpt
         case matchedIn = "matched_in"
+        case linkURL = "link_url"
         case messageId = "message_id"
         case linkTitle = "link_title"
     }

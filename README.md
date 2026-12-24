@@ -500,7 +500,7 @@ list_chats(include_filtered=True)   # Also show junk / unknown-sender chats
 Search includes message text, saved link titles and summaries, and transcripts that Messages has already saved for voice messages. It never visits a link, runs speech recognition or creates a search index. An unavailable or unreadable preview leaves the body searchable.
 
 With `match_all=True`, different words may match in different fields of one message.
-If the body explains the hit, the usual excerpt stays unchanged. Otherwise `matched_in` lists the additional fields used (`link_title`, `link_summary` or `transcript`) and the excerpt comes from the first one. This also applies to samples in grouped search.
+If the body explains the hit, the usual excerpt stays unchanged. Otherwise `matched_in` lists the additional fields used (`link_title`, `link_summary` or `transcript`) and the excerpt comes from the first one. This also applies to samples in grouped search. For preview hits, flat results, grouped samples and the `find_chat` match include `link_url` when the message body contains one distinct web link. The URL keeps its original spelling, query and fragment.
 
 `get_messages(contains=...)`, `get_context(contains=...)` and `find_chat(contains_recent=...)` search those same fields for a literal phrase within one field. A hit outside the body includes `matched_in` and an excerpt on the message or, for `find_chat`, inside `match` with the matching message ID.
 

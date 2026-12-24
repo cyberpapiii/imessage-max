@@ -199,7 +199,9 @@ enum FindChatTool {
             for row in page.rows.prefix(params.limit) {
                 if let evidence = scan.filters.words?.evidence(for: row.message) {
                     matches[row.chatId] = MatchInfo(
-                        type: "content", matchedIn: evidence.sources, excerpt: evidence.excerpt,
+                        type: "content", matchedIn: evidence.sources,
+                        linkURL: SummaryPreviewFormatter.previewURL(in: row.message.text, matchedIn: evidence.sources),
+                        excerpt: evidence.excerpt,
                         messageId: MessageIdentifier.format(row.message.id), linkTitle: row.message.preview?.shortTitle)
                 }
             }
