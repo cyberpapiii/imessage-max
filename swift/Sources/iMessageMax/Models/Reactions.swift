@@ -43,9 +43,10 @@ enum ReactionType: Int, CaseIterable {
 }
 
 /// Older rows use a bare GUID for the main part. A link preview (bp:) is
-/// distinct from both that part and any numbered attachment.
+/// distinct from both that part and any numbered attachment. Messages writes
+/// `p:-1/` or `p:a/` for a reaction to the whole message.
 enum ReactionPart: Hashable {
-    case numbered(Int), balloon
+    case numbered(Int), balloon, whole
 
     var index: Int? {
         if case .numbered(let index) = self { return index }
@@ -55,9 +56,9 @@ enum ReactionPart: Hashable {
     init(_ reference: String) {
         if reference.hasPrefix("bp:") {
             self = .balloon
-        } else if reference.hasPrefix("p:"), let slash = reference.firstIndex(of: "/"),
-                  let number = Int(reference[..<slash].dropFirst(2)), number >= 0 {
-            self = .numbered(number)
+        } else if reference.hasPrefix("p:"), let slash = reference.firstIndex(of: "/") {
+            let number = Int(reference[..<slash].dropFirst(2)) ?? -1
+            self = number >= 0 ? .numbered(number) : .whole
         } else {
             self = .numbered(0)
         }

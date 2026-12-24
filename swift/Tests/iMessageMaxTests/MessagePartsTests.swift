@@ -78,6 +78,18 @@ final class MessagePartsTests: XCTestCase {
         XCTAssertNil(changes.first { $0["target_part"] as? Int == 2 }?["target_attachment"])
     }
 
+    @available(macOS, deprecated: 10.13)
+    func testAReactionToTheWholeMessageNamesNoFile() async throws {
+        let f = try fixture(body())
+        try react(f, id: 2, "p:-1/root")
+        try react(f, id: 3, "p:a/root", type: 2001)
+        try react(f, id: 4, "p:0/root", type: 3000)
+        let page = try await callTool("get_messages", ["chat_id": "chat1"], database: f.database())
+        let root = try XCTUnwrap(decodeJSONArray(page["messages"]).first { $0["id"] as? String == "msg_1" })
+        XCTAssertEqual((root["reactions"] as? [String])?.count, 2)
+        XCTAssertNil(root["attachment_reactions"])
+    }
+
     /// Without certainty the file is left out and the reaction stays.
     @available(macOS, deprecated: 10.13)
     func testUnknownFilesAreLeftOut() async throws {

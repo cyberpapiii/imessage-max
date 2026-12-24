@@ -1,17 +1,14 @@
 # Changelog
 
-## Unreleased
-
-- When someone reacts or replies to one photo of several, assistants can tell which one. Messages carry `attachment_reactions` and `reply_to_attachment`, and `get_changes` carries `target_attachment`. Each is left out when the file is not certain.
-- Messages carry `effect`, such as `invisible_ink` or `slam`, and `subject`.
-
 ## 2.4.0
 
-Assistants now credit reactions to the right person, count replies correctly, and can tell you when a message was delivered or read.
+Assistants now credit reactions to the right person, count replies correctly, and can tell you when a message was delivered or read and which photo someone reacted to.
 
 - Reactions you sent now show as yours even when Messages stored the recipient’s handle. Removing a reaction affects only the matching message part. Reply counts exclude reactions and group events.
 - `include_receipts` adds available delivery and read information for outgoing direct iMessages to history, context and flat search.
 - `get_changes` reports new read receipts and group events. Reactions identify the sender and target part when available and can point to older messages in the same chat.
+- When someone reacts or replies to one photo of several, assistants can tell which one. Messages carry `attachment_reactions` and `reply_to_attachment`, and `get_changes` carries `target_attachment`. Each is left out when the file is not certain.
+- Messages carry `effect`, such as `invisible_ink` or `slam`, and `subject`.
 
 ## 2.3.0
 
