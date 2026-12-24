@@ -24,6 +24,7 @@ enum FormatUtils {
         "total",
         "total_unread",
         "chats_with_unread",
+        "unread_reactions",
         "total_chats",
         "total_groups",
         "total_dms",

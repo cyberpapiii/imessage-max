@@ -174,4 +174,42 @@ final class GetUnreadToolTests: XCTestCase {
         )
         XCTAssertEqual(pages.ids, ["msg_3", "msg_4", "msg_1", "msg_2"])
     }
+
+    func testGroupEventsAreNotUnreadAndReactionsAreCountedApart() async throws {
+        let fixture = try directChatFixture(name: "unread-events")
+        try fixture.insertMessage(rowId: 1, guid: "U1", text: "hello", date: fixtureDay(0), isFromMe: false, handleId: 1)
+        try fixture.insertMessage(rowId: 2, guid: "U2", date: fixtureDay(1), isFromMe: false, handleId: 1, itemType: 1)
+        try fixture.insertMessage(rowId: 3, guid: "U3", date: fixtureDay(2), isFromMe: false, handleId: 1, itemType: 2, groupTitle: "x")
+        for (row, type) in [(4, 2_000), (5, 2_006), (6, 3_000)] {
+            try fixture.insertMessage(
+                rowId: row, guid: "U\(row)", date: fixtureDay(3), isFromMe: false, handleId: 1,
+                associatedMessageType: type, associatedMessageGuid: "p:0/U1")
+        }
+        try fixture.insertMessage(
+            rowId: 7, guid: "U7", date: fixtureDay(3), isFromMe: false, isRead: true, handleId: 1,
+            associatedMessageType: 2_001, associatedMessageGuid: "p:0/U1")
+        for row in 1...7 { try fixture.joinChatMessage(chatId: 1, messageId: row) }
+
+        let db = fixture.database()
+        for format in ["summary", "messages"] {
+            let page = try await callTool("get_unread", ["since": "all", "format": .string(format)], database: db)
+            XCTAssertEqual(page["total_unread"] as? Int, 1, format)
+            XCTAssertEqual(page["chats_with_unread"] as? Int, 1, format)
+            XCTAssertEqual(page["unread_reactions"] as? Int, 2, "removals and read reactions do not count: \(format)")
+        }
+        let messages = try await callTool("get_unread", ["since": "all", "format": "messages"], database: db)
+        XCTAssertEqual(try itemIds(messages, "messages"), ["msg_1"])
+        let details = try await callTool("get_chat_details", ["chat_id": "chat1"], database: db)
+        XCTAssertEqual((details["state"] as? [String: Any])?["unread_count"] as? Int, 1)
+    }
+
+    func testAChatWithOnlyGroupEventsIsNotUnread() async throws {
+        let fixture = try directChatFixture(name: "unread-only-events")
+        try fixture.insertMessage(rowId: 1, guid: "E1", date: fixtureDay(0), isFromMe: false, handleId: 1, itemType: 1)
+        try fixture.joinChatMessage(chatId: 1, messageId: 1)
+        let page = try await callTool("get_unread", ["since": "all"], database: fixture.database())
+        XCTAssertEqual(page["total_unread"] as? Int, 0)
+        XCTAssertEqual((page["chats"] as? [Any])?.count, 0)
+        XCTAssertNil(page["unread_reactions"])
+    }
 }

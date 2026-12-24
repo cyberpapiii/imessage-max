@@ -76,10 +76,17 @@ final class Database: @unchecked Sendable {
             var cancelled = false
             var queries = 0
             var opens = 0
+            var queryTime = Duration.zero
+            var slowestQuery = Duration.zero
         }
         private let state = Mutex(State())
 
         var counts: (queries: Int, opens: Int) { state.withLock { ($0.queries, $0.opens) } }
+
+        /// Time inside SQLite, reading its rows included.
+        var queryTime: (total: Duration, slowest: Duration) {
+            state.withLock { ($0.queryTime, $0.slowestQuery) }
+        }
 
         func releaseReader() { state.withLock { $0.idle = nil } }
 
@@ -107,8 +114,12 @@ final class Database: @unchecked Sendable {
                 if cached == nil { state.opens += 1 }
             }
             var reusable = false
+            let start = ContinuousClock.now
             defer {
+                let elapsed = ContinuousClock.now - start
                 state.withLock { state in
+                    state.queryTime += elapsed
+                    state.slowestQuery = max(state.slowestQuery, elapsed)
                     state.active[id] = nil
                     if reusable && !state.cancelled { state.idle = reader }
                 }

@@ -44,8 +44,16 @@ enum SQLFragments {
             """
     }
 
+    /// Messages also leaves `is_read` at 0 on renames, membership changes and
+    /// other group events, so an unread count must ask for conversation rows.
     static func unreadInbound(_ alias: String = "m") -> String {
-        "(\(alias).is_read = 0 AND \(alias).is_from_me = 0 AND \(notReaction(alias)))"
+        "(\(alias).is_read = 0 AND \(alias).is_from_me = 0 AND \(conversational(alias)))"
+    }
+
+    static func unreadReaction(_ alias: String = "m") -> String {
+        let types = ReactionType.types
+        return "(\(alias).is_read = 0 AND \(alias).is_from_me = 0"
+            + " AND \(alias).associated_message_type BETWEEN \(types.lowerBound) AND \(types.upperBound))"
     }
 
     static func shownAttachment(_ alias: String = "a") -> String {

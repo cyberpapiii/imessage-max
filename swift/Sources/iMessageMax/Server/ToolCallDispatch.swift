@@ -78,32 +78,72 @@ enum ToolCallDispatch {
         callsInFlight.withLock { $0 += 1 }
         defer { callsInFlight.withLock { $0 -= 1 } }
         let start = ContinuousClock.now
+        let scope = Database.CallScope()
+        let started = Mutex<ContinuousClock.Instant?>(nil)
         let (execution, outcome) = await $lane.withValue(lane) {
-            await run(name, catalog.definition(named: name), arguments: arguments)
+            await run(name, catalog.definition(named: name), arguments: arguments, scope: scope) {
+                started.withLock { $0 = .now }
+            }
         }
-        logCall(name, lane, outcome: outcome, elapsed: ContinuousClock.now - start)
+        let end = ContinuousClock.now
+        let phases = CallPhases(
+            waited: (started.withLock { $0 } ?? end) - start, queries: scope.counts.queries, queryTime: scope.queryTime)
+        logCall(name, lane, outcome: outcome, elapsed: end - start, phases: phases)
         return execution
     }
 
-    private static func logCall(_ name: String, _ lane: Lane, outcome: String, elapsed: Duration) {
-        let ms = Double(elapsed.components.seconds) * 1000
-            + Double(elapsed.components.attoseconds) / 1e15
-        Log.info("call tool=\(Log.sanitizedField(name)) \(lane.logFields) outcome=\(outcome) ms=\(String(format: "%.1f", ms))")
+    /// Where a call's time went: waiting for a gate, inside SQLite, and the
+    /// rest, which is decoding, contact names and Messages.
+    struct CallPhases {
+        static let loggedFrom: Duration = .seconds(1)
+
+        let waited: Duration
+        let queries: Int
+        let queryTime: (total: Duration, slowest: Duration)
+
+        var logFields: String {
+            "wait_ms=\(milliseconds(waited)) sql_ms=\(milliseconds(queryTime.total))"
+                + " slowest_sql_ms=\(milliseconds(queryTime.slowest)) queries=\(queries)"
+        }
     }
 
-    private static func run(_ name: String, _ definition: ToolDefinition?, arguments: [String: Value]?) async -> (Execution, String) {
+    static func callLine(
+        _ name: String, _ lane: Lane, outcome: String, elapsed: Duration, phases: CallPhases? = nil
+    ) -> String {
+        let line = "call tool=\(Log.sanitizedField(name)) \(lane.logFields) outcome=\(outcome) ms=\(milliseconds(elapsed))"
+        guard let phases, elapsed >= CallPhases.loggedFrom else { return line }
+        return line + " " + phases.logFields
+    }
+
+    private static func logCall(
+        _ name: String, _ lane: Lane, outcome: String, elapsed: Duration, phases: CallPhases? = nil
+    ) {
+        Log.info(callLine(name, lane, outcome: outcome, elapsed: elapsed, phases: phases))
+    }
+
+    private static func milliseconds(_ duration: Duration) -> String {
+        String(format: "%.1f", duration / .milliseconds(1))
+    }
+
+    private static func run(
+        _ name: String, _ definition: ToolDefinition?, arguments: [String: Value]?,
+        scope: Database.CallScope, onStart: @escaping @Sendable () -> Void
+    ) async -> (Execution, String) {
         guard let definition else {
             return (.unknownTool, "unknown_tool")
         }
 
-        let scope = Database.CallScope()
         defer { scope.releaseReader() }
         do {
             let content = try await Database.$currentCall.withValue(scope) {
                 try await withTaskCancellationHandler {
                     if let gate = definition.gate {
-                        return try await gate.run { try await definition.handler(arguments) }
+                        return try await gate.run {
+                            onStart()
+                            return try await definition.handler(arguments)
+                        }
                     }
+                    onStart()
                     return try await definition.handler(arguments)
                 } onCancel: {
                     Database.interruptActiveQueries(in: scope)

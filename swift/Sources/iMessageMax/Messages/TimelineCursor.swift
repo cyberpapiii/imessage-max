@@ -48,6 +48,17 @@ struct TimelineCursor: Equatable {
         return TimelineCursor(date: date, messageId: messageId)
     }
 
+    /// Rows up to and including this cursor, as one range on the date index.
+    /// An undated cursor stands for all undated rows, which sort first oldest first.
+    func reachedPredicate(descending: Bool, _ alias: String = "m") -> (sql: String, params: [Any]) {
+        guard let date else { return ("\(alias).date IS NULL", []) }
+        let op = descending ? ">" : "<"
+        return (
+            "(\(alias).date \(op)= ? AND (\(alias).date \(op) ? OR \(alias).ROWID \(op)= ?))",
+            [date, date, messageId]
+        )
+    }
+
     /// Where to read on once a page after this cursor has run out of dated
     /// messages, or nil when that page left nothing out.
     func undatedRest(_ order: TimelineOrder) -> TimelineCursor? {
