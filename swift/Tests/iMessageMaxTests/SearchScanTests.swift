@@ -158,4 +158,106 @@ final class SearchScanTests: XCTestCase {
         let chats = try await callTool("find_chat", ["contains_recent": "straße"], database: db)
         XCTAssertEqual(try itemIds(chats, "chats"), ["chat1"])
     }
+
+    // MARK: Slices of the date index
+
+    /// Matches every fifth row, shares dates between rows, and leaves some undated.
+    private func slicedFixture(rows: Int = 400) throws -> (fixture: ToolTestDatabase, matches: Set<Int64>) {
+        let fixture = try directChatFixture(name: "search-slices")
+        var matches = Set<Int64>()
+        try fixture.execute("BEGIN")
+        for row in 1...rows {
+            let hit = row % 5 == 0
+            if hit { matches.insert(Int64(row)) }
+            try fixture.insertMessage(
+                rowId: row, guid: "S\(row)", date: fixtureDay(0) + Int64((row * 7) % rows / 3) * appleMinute,
+                isFromMe: false, handleId: 1,
+                attributedBody: typedstreamBlob(payload: Array((hit ? "volcano \(row)" : "filler \(row)").utf8)))
+            try fixture.joinChatMessage(chatId: 1, messageId: row)
+        }
+        try fixture.execute("""
+            UPDATE message SET date = NULL WHERE ROWID IN (10, 11, 200);
+            CREATE INDEX message_idx_date ON message(date);
+            COMMIT;
+            """)
+        return (fixture, matches)
+    }
+
+    private func walk(
+        _ fixture: ToolTestDatabase, sort: TimelineOrder, firstSlice: Int, pageSize: Int = 7, budget: () -> ScanBudget
+    ) throws -> [Int64] {
+        let db = fixture.database()
+        var scan = SearchScan(
+            db: db, schema: try db.schema(), filters: SearchFilters(words: SearchWords("volcano", matchAll: false, fuzzy: false)),
+            sort: sort, pageSize: pageSize)
+        scan.firstSlice = firstSlice
+        var cursor: TimelineCursor?
+        var ids: [Int64] = []
+        for _ in 0..<2_000 {
+            let page = try scan.results(scope: .byMessage, cursor: cursor, budget: budget())
+            ids += page.rows.map(\.message.id)
+            guard let next = page.cursor else {
+                XCTAssertNil(page.stop, "a stopped page must say where to go on")
+                return ids
+            }
+            let resumed = try XCTUnwrap(TimelineCursor.decode(next))
+            XCTAssertNotEqual(resumed, cursor, "the page made no progress")
+            cursor = resumed
+        }
+        XCTFail("the scan never ended")
+        return ids
+    }
+
+    func testSlicesFindWhatOneScanFindsInTheSameOrder() throws {
+        let (fixture, matches) = try slicedFixture()
+        for sort in TimelineOrder.allCases {
+            let whole = try walk(fixture, sort: sort, firstSlice: 100_000) { ScanBudget() }
+            XCTAssertEqual(Set(whole), matches)
+            XCTAssertEqual(whole.count, matches.count)
+            for firstSlice in [1, 2, 13, 399, 400, 401] {
+                let sliced = try walk(fixture, sort: sort, firstSlice: firstSlice) { ScanBudget() }
+                XCTAssertEqual(sliced, whole, "\(sort) \(firstSlice)")
+                let stopped = try walk(fixture, sort: sort, firstSlice: firstSlice) { ScanBudget(deadline: .now) }
+                XCTAssertEqual(stopped, whole, "\(sort) \(firstSlice), out of time after each slice")
+            }
+        }
+    }
+
+    /// The deadline lands before, inside and after a statement.
+    func testAScanInterruptedAnywhereLosesNothing() throws {
+        let (fixture, _) = try slicedFixture(rows: 3_000)
+        let whole = try walk(fixture, sort: .recentFirst, firstSlice: 100_000) { ScanBudget() }
+        for microseconds in stride(from: 50, through: 6_000, by: 350) {
+            let found = try walk(fixture, sort: .recentFirst, firstSlice: 40, pageSize: 100) {
+                ScanBudget(deadline: .now + .microseconds(microseconds))
+            }
+            XCTAssertEqual(found, whole, "\(microseconds) µs")
+        }
+    }
+
+    func testASearchWithNoMatchThatRunsOutOfTimeIsNotReportedAsEmpty() throws {
+        let (fixture, _) = try slicedFixture()
+        let db = fixture.database()
+        var scan = SearchScan(
+            db: db, schema: try db.schema(), filters: SearchFilters(words: SearchWords("glacier", matchAll: false, fuzzy: false)),
+            sort: .recentFirst, pageSize: 5)
+        scan.firstSlice = 50
+        let page = try scan.results(scope: .byMessage, cursor: nil, budget: ScanBudget(deadline: .now))
+        XCTAssertTrue(page.rows.isEmpty)
+        XCTAssertNotNil(page.cursor)
+        XCTAssertNotNil(page.stop?.searchedTo)
+    }
+
+    func testASliceIsOneRangeOfTheDateIndex() throws {
+        let (fixture, _) = try slicedFixture(rows: 2_000)
+        try fixture.execute("CREATE INDEX chat_message_join_idx_message_id_only ON chat_message_join(message_id); ANALYZE;")
+        let db = fixture.database()
+        let filters = SearchFilters(words: SearchWords("volcano", matchAll: false, fuzzy: false))
+        let (sql, params) = filters.listed(
+            scope: .byMessage, schema: try db.schema(), sort: .recentFirst,
+            cursor: TimelineCursor(date: fixtureDay(0) + 500 * appleMinute, messageId: 1_500),
+            upTo: TimelineCursor(date: fixtureDay(0) + 400 * appleMinute, messageId: 900), limit: 500)
+        let plan = try db.query("EXPLAIN QUERY PLAN " + sql, params: params) { $0.string(3) ?? "" }
+        XCTAssertTrue(plan.contains { $0.contains("message_idx_date (date>? AND date<?)") }, "\(plan)")
+    }
 }

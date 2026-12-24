@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.1
+
+Unread counts are right, and long searches stop on time.
+
+- Unread counts no longer include group events, such as someone joining or a chat being renamed. On one Mac the all-time count went from 1,598 to 91. This covers `get_unread` and `unread_count` in `get_chat_details`.
+- `get_unread` reports unread reactions apart, as `unread_reactions`. The badge in Messages can differ from both counts.
+- `search` and `find_chat` keep much closer to their 3 second limit when they read across chats. They read history in slices, and a search that runs out of time says how far it got and continues from there with `cursor`. The first slice always finishes, so a slow disk can still pass the limit. Searches for common words are also faster.
+- A tool call that takes a second or more logs how long it waited for its turn, how long the database took and how many queries it ran. The log still never holds arguments.
+
 ## 2.4.0
 
 Assistants now credit reactions to the right person, count replies correctly, and can tell you when a message was delivered or read and which photo someone reacted to.

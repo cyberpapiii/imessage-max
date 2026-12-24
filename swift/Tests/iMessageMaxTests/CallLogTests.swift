@@ -63,4 +63,14 @@ final class CallLogTests: XCTestCase {
     ) {
         definitions.append(fakeTool(named: name, handler: handler))
     }
+
+    func testOnlySlowCallsSayWhereTheTimeWent() {
+        let phases = ToolCallDispatch.CallPhases(
+            waited: .milliseconds(250), queries: 4, queryTime: (total: .milliseconds(900), slowest: .milliseconds(700)))
+        let slow = ToolCallDispatch.callLine("search", .legacyStdio, outcome: "ok", elapsed: .milliseconds(1_500), phases: phases)
+        XCTAssertEqual(slow, "call tool=search lane=legacy-stdio outcome=ok ms=1500.0"
+            + " wait_ms=250.0 sql_ms=900.0 slowest_sql_ms=700.0 queries=4")
+        let quick = ToolCallDispatch.callLine("search", .legacyStdio, outcome: "ok", elapsed: .milliseconds(999), phases: phases)
+        XCTAssertEqual(quick, "call tool=search lane=legacy-stdio outcome=ok ms=999.0")
+    }
 }

@@ -179,7 +179,8 @@ Every request except a legacy `tools/call` logs one era line to stderr
 `tools/call`, on any lane, logs one call line when it ends
 (`call tool=... lane=legacy-http|legacy-stdio|modern-http|modern-stdio
 outcome=ok|tool_error|internal_error|cancelled|unknown_tool|invalid_params ms=...`,
-plus `session=` on legacy HTTP). Neither carries arguments or
+plus `session=` on legacy HTTP, plus `wait_ms`, `sql_ms`, `slowest_sql_ms`
+and `queries` from one second up). Neither carries arguments or
 credentials. Every stderr line starts with an ISO 8601 UTC timestamp,
 and startup logs a `Started version=... pid=... transport=...` line.
 

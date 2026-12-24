@@ -10,6 +10,7 @@ struct UnreadMessagesResponse: Encodable {
     let messages: [UnreadMessageItem]
     let totalUnread: Int
     let chatsWithUnread: Int
+    let unreadReactions: Int?
     let more: Bool
     let cursor: String?
     let filteredHidden: Int?
@@ -18,6 +19,7 @@ struct UnreadMessagesResponse: Encodable {
         case messages
         case totalUnread = "total_unread"
         case chatsWithUnread = "chats_with_unread"
+        case unreadReactions = "unread_reactions"
         case more
         case cursor
         case filteredHidden = "filtered_hidden"
@@ -38,6 +40,7 @@ struct UnreadSummaryResponse: Encodable {
     let chats: [UnreadChatSummary]
     let totalUnread: Int
     let chatsWithUnread: Int
+    let unreadReactions: Int?
     let more: Bool
     let filteredHidden: Int?
 
@@ -45,6 +48,7 @@ struct UnreadSummaryResponse: Encodable {
         case chats
         case totalUnread = "total_unread"
         case chatsWithUnread = "chats_with_unread"
+        case unreadReactions = "unread_reactions"
         case more
         case filteredHidden = "filtered_hidden"
     }
@@ -111,7 +115,7 @@ final class GetUnread {
 
         return ToolDefinition(
             name: "get_unread",
-            description: "Get the messages that are still unread, or a summary of unread activity. Returns chat ids for follow-up tool calls and chat names for user-facing summaries. When you explain results to the user, refer to chats by name, not by id. Use it as a narrow follow-up check, not as a complete overview of recent conversations.",
+            description: "Get the messages that are still unread, or a summary of unread activity. Counts cover messages only: unread_reactions counts unread reactions separately, and group events are left out, so the total can differ from the badge in Messages. Returns chat ids for follow-up tool calls and chat names for user-facing summaries. When you explain results to the user, refer to chats by name, not by id. Use it as a narrow follow-up check, not as a complete overview of recent conversations.",
             inputSchema: inputSchema,
             outputSchema: OutputSchema.object,
             annotations: Tool.Annotations(
@@ -255,6 +259,7 @@ final class GetUnread {
             messages: unreadMessages,
             totalUnread: counts.totalUnread,
             chatsWithUnread: counts.chatsWithUnread,
+            unreadReactions: counts.unreadReactions,
             more: nextCursor != nil,
             cursor: nextCursor,
             filteredHidden: filteredHidden
@@ -326,6 +331,7 @@ final class GetUnread {
             chats: chats,
             totalUnread: counts.totalUnread,
             chatsWithUnread: counts.chatsWithUnread,
+            unreadReactions: counts.unreadReactions,
             more: more,
             filteredHidden: filteredHidden
         )
@@ -334,7 +340,7 @@ final class GetUnread {
     private func getUnreadCounts(
         scope: ChatScope,
         sinceApple: Int64?
-    ) throws -> (totalUnread: Int, chatsWithUnread: Int) {
+    ) throws -> (totalUnread: Int, chatsWithUnread: Int, unreadReactions: Int?) {
         let (sql, params) = Self.unread(
             QueryBuilder().select(
                 "COUNT(*) as total_unread",
@@ -347,7 +353,14 @@ final class GetUnread {
         let rows: [(Int, Int)] = try database.query(sql, params: params) { row in
             (Int(row.int(0)), Int(row.int(1)))
         }
-        return rows.first ?? (0, 0)
+        let (totalUnread, chatsWithUnread) = rows.first ?? (0, 0)
+
+        let reactions = QueryBuilder().select("COUNT(*)")
+        scope.read(reactions)
+        reactions.where(SQLFragments.unreadReaction()).dates(since: sinceApple, before: nil)
+        let (reactionSQL, reactionParams) = reactions.build()
+        let unreadReactions = try database.query(reactionSQL, params: reactionParams) { Int($0.int(0)) }.first ?? 0
+        return (totalUnread, chatsWithUnread, unreadReactions > 0 ? unreadReactions : nil)
     }
 
     private func getFilteredHiddenCount(sinceApple: Int64?) throws -> Int {
