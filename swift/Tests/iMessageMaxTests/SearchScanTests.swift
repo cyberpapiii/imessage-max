@@ -120,6 +120,18 @@ final class SearchScanTests: XCTestCase {
         }
     }
 
+    func testHomeChatLooksUpMembershipsBeforeScreeningChats() throws {
+        let fixture = try directChatFixture()
+        try fixture.execute("""
+            CREATE INDEX chat_idx_is_filtered ON chat(is_filtered);
+            CREATE UNIQUE INDEX cmj_pk ON chat_message_join(chat_id, message_id);
+            CREATE INDEX cmj_message ON chat_message_join(message_id);
+            """)
+        let sql = "SELECT \(SQLFragments.homeChat(preferShown: true)) FROM message m"
+        let plan = try fixture.database().query("EXPLAIN QUERY PLAN " + sql) { $0.string(3) ?? "" }
+        XCTAssertTrue(plan.contains { $0.contains("scmj") && $0.contains("(message_id=?)") }, "\(plan)")
+    }
+
     /// Each page past the first starts from a cursor. Paging within one call
     /// only helps if that page walks the date index from the cursor rather
     /// than sorting every older message.
