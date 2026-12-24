@@ -81,6 +81,11 @@ final class SharedSearchTests: XCTestCase {
         let chat = try XCTUnwrap(decodeJSONArray(chats["chats"]).first)
         XCTAssertEqual((chat["match"] as? [String: Any])?["link_url"] as? String, url)
 
+        let listed = try await callTool("list_chats", ["recent_messages": 1], database: db)
+        let ending = try decodeJSONArray(XCTUnwrap(decodeJSONArray(listed["chats"]).first)["recent_messages"]).first
+        XCTAssertEqual(ending?["link_title"] as? String, "Violet Terrace")
+        XCTAssertEqual(ending?["text"] as? String, "Take a look ([Link: example.com]).")
+
         let body = try await callTool("search", ["query": "look"], database: db)
         XCTAssertNil(try decodeJSONArray(body["results"]).first?["link_url"])
         for text in ["missing", "https://example.com/a https://example.com/b"] {

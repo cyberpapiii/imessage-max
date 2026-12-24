@@ -94,7 +94,7 @@ enum ListChatsTool {
 
         return ToolDefinition(
             name: "list_chats",
-            description: "List recent chats with previews. Returns chat ids for follow-up tool calls and chat names for user-facing summaries. When you explain results to the user, refer to chats by name, not by id. Start here for broad catch-ups and to find chats before you read one in detail. \(AwaitingReply.meaning) To find who is waiting for a reply, pass since and recent_messages: 8, then judge from the text. Look for a question or request to the user that later messages skipped, even when the user wrote last. Keep real requests apart from messages where a reply is optional, and say when you are unsure. Totals (total_chats, total_groups, total_dms) appear on the first page only.",
+            description: "List recent chats with previews. Returns chat ids for follow-up tool calls and chat names for user-facing summaries. When you explain results to the user, refer to chats by name, not by id. Start here for broad catch-ups and to find chats before you read one in detail. \(AwaitingReply.meaning) To find who is waiting for a reply, call it with since \"7d\", limit \(maxChatsWithMessages) and recent_messages 8, then judge from the text. While more is true, continue with cursor before you say the list is complete. Look for a question or request to the user that later messages skipped, even when the user wrote last. Keep real requests apart from messages where a reply is optional, and say when you are unsure. Totals (total_chats, total_groups, total_dms) appear on the first page only.",
             inputSchema: inputSchema,
             outputSchema: OutputSchema.object,
             annotations: Tool.Annotations(
@@ -166,15 +166,17 @@ enum ListChatsTool {
 
             let messageAggregate: String
             if let candidateWidth {
+                // The bound is a date, not a row count, so every message that
+                // shares the oldest date is in. A chat left out by a tie would
+                // sort before the cursor and be missing from the next page too.
                 messageAggregate = """
-                    (SELECT chat_id, 0 AS n, MAX(dt) AS last_date
-                     FROM (SELECT cmj.chat_id AS chat_id, m.date AS dt
-                           FROM chat_message_join cmj
-                           JOIN message m ON m.ROWID = cmj.message_id
-                           WHERE \(innerFilter)
-                           ORDER BY m.date DESC
-                           LIMIT \(candidateWidth))
-                     GROUP BY chat_id) msg ON msg.chat_id = c.ROWID
+                    (SELECT cmj.chat_id AS chat_id, 0 AS n, MAX(m.date) AS last_date
+                     FROM message m
+                     CROSS JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+                     WHERE \(innerFilter)
+                       AND m.date >= COALESCE(
+                         (SELECT date FROM message ORDER BY date DESC LIMIT 1 OFFSET \(candidateWidth - 1)), \(Int64.min))
+                     GROUP BY cmj.chat_id) msg ON msg.chat_id = c.ROWID
                     """
             } else {
                 messageAggregate = """

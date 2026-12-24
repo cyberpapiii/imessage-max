@@ -109,6 +109,29 @@ final class RecentMessagesTests: XCTestCase {
         XCTAssertLessThan(queries, 20, "the endings must not be read one chat at a time")
     }
 
+    func testSharedDatesKeepTheirOrderAndRepliesCanPointOutsideTheEnding() async throws {
+        let f = try directChatFixture()
+        try say(f, 1, "question", day: 1)
+        for id in 2...4 { try say(f, id, "m\(id)", day: 2) }
+        try f.insertMessage(rowId: 5, guid: "g5", text: "answer", date: fixtureDay(2), isFromMe: true, threadOriginatorGuid: "g1")
+        try f.joinChatMessage(chatId: 1, messageId: 5)
+        let page = try await callTool("list_chats", ["recent_messages": 3], database: f.database())
+        let messages = try ending(decodeJSONArray(page["chats"]).first)
+        XCTAssertEqual(messages.compactMap { $0["id"] as? String }, ["msg_3", "msg_4", "msg_5"])
+        XCTAssertEqual(messages.last?["reply_to"] as? String, "msg_1")
+        XCTAssertEqual(messages.last?["ts"] as? String, TimeUtils.formatISO(AppleTime.toDate(fixtureDay(2))))
+    }
+
+    func testEndingsAreReadChatByChatAndNotFromEveryMessage() throws {
+        let f = try directChatFixture()
+        try f.execute("CREATE INDEX by_chat ON chat_message_join(chat_id); CREATE INDEX by_message ON chat_message_join(message_id);")
+        let db = f.database()
+        let sql = RecentMessages.sql(chats: 3, count: 8, schema: try db.schema())
+        let plan = try db.query("EXPLAIN QUERY PLAN " + sql, params: [Int64(1), Int64(2), Int64(3)]) { $0.string(3) ?? "" }
+        XCTAssertFalse(plan.contains { $0.hasPrefix("SCAN m") || $0.hasPrefix("SCAN cmj") }, plan.joined(separator: "\n"))
+        XCTAssertTrue(plan.contains { $0.hasPrefix("SEARCH m USING INTEGER PRIMARY KEY") }, plan.joined(separator: "\n"))
+    }
+
     func testToolsSayWhatAwaitingReplyMeans() throws {
         for name in ["list_chats", "get_active_conversations", "get_chat_details"] {
             let tool = try XCTUnwrap(makeTestCatalog().definition(named: name)).tool
