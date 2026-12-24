@@ -40,6 +40,7 @@ enum FormatUtils {
         "last_message",
         "message_preview",
         "awaiting_reply",
+        "recent_messages",
         "group",
         "participant_count",
         "participants_preview",

@@ -32,15 +32,20 @@ typealias ChatInfo = ChatListing<ChatInfoDetails>
 struct ChatInfoDetails: Encodable {
     let lastMessage: LastMessageSummary?
     let awaitingReply: Bool?
+    let recentMessages: [RecentMessage]?
 
     enum CodingKeys: String, CodingKey {
         case lastMessage = "last_message"
         case awaitingReply = "awaiting_reply"
+        case recentMessages = "recent_messages"
     }
 }
 
 enum ListChatsTool {
     static let limit = IntArgument(name: "limit", defaultValue: 20, range: 1...100)
+    static let recentMessages = IntArgument(name: "recent_messages", defaultValue: 0, range: 0...10)
+    /// A full page of endings has to fit in one reply that a client will accept.
+    static let maxChatsWithMessages = 50
 
     static func definition(db: Database, resolver: ContactResolver) -> ToolDefinition {
         let inputSchema: Value = .object([
@@ -53,6 +58,10 @@ enum ListChatsTool {
                 "since": .object([
                     "type": "string",
                     "description": "Only chats with activity since this time: \(AppleTime.boundFormats). Use it for broad catch-up windows such as \"2d\" or \"yesterday\".",
+                ]),
+                "recent_messages": .object([
+                    "type": "integer",
+                    "description": "Also return each chat's last N messages, oldest first, in recent_messages (\(recentMessages.defaultAndMax)). A page then holds at most \(maxChatsWithMessages) chats. They can be older than since. Long texts are shortened.",
                 ]),
                 "is_group": .object([
                     "type": "boolean",
@@ -85,7 +94,7 @@ enum ListChatsTool {
 
         return ToolDefinition(
             name: "list_chats",
-            description: "List recent chats with previews. Returns chat ids for follow-up tool calls and chat names for user-facing summaries. When you explain results to the user, refer to chats by name, not by id. Start here for broad catch-ups and to find chats before you read one in detail. Totals (total_chats, total_groups, total_dms) appear on the first page only.",
+            description: "List recent chats with previews. Returns chat ids for follow-up tool calls and chat names for user-facing summaries. When you explain results to the user, refer to chats by name, not by id. Start here for broad catch-ups and to find chats before you read one in detail. \(AwaitingReply.meaning) To find who is waiting for a reply, pass since and recent_messages: 8, then judge from the text. Look for a question or request to the user that later messages skipped, even when the user wrote last. Keep real requests apart from messages where a reply is optional, and say when you are unsure. Totals (total_chats, total_groups, total_dms) appear on the first page only.",
             inputSchema: inputSchema,
             outputSchema: OutputSchema.object,
             annotations: Tool.Annotations(
@@ -98,6 +107,7 @@ enum ListChatsTool {
         ) { arguments in
             let limit = Self.limit.read(arguments)
             let since = try AppleTime.bound(arguments, "since")
+            let recentMessages = Self.recentMessages.read(arguments)
             let isGroup = arguments?["is_group"]?.boolValue
             let includeFiltered = arguments?["include_filtered"]?.boolValue ?? false
             let minParticipants = arguments?["min_participants"]?.intValue
@@ -114,6 +124,7 @@ enum ListChatsTool {
                 sort: sort,
                 cursor: cursor,
                 includeFiltered: includeFiltered,
+                recentMessages: recentMessages,
                 db: db,
                 resolver: resolver
             )
@@ -131,10 +142,12 @@ enum ListChatsTool {
         sort: ListChatsSort = .recent,
         cursor: String? = nil,
         includeFiltered: Bool = false,
+        recentMessages: Int = ListChatsTool.recentMessages.defaultValue,
         db: Database,
         resolver: ContactResolver
     ) async throws -> ListChatsResponse {
-        let clampedLimit = Self.limit.clamp(limit)
+        let messageCount = Self.recentMessages.clamp(recentMessages)
+        let clampedLimit = min(Self.limit.clamp(limit), messageCount > 0 ? maxChatsWithMessages : .max)
 
         let pageStart = try cursor.map { try PageStart($0, sort: sort) }
         let scope = ChatScope(named: nil, includeFiltered: includeFiltered)
@@ -246,13 +259,15 @@ enum ListChatsTool {
             db: db,
             resolver: resolver
         )
+        let endings = try await RecentMessages.byChat(chatRows.map(\.id), count: messageCount, db: db, resolver: resolver)
         let chats = chatRows.compactMap { row in
             page[row.id].map { entry in
                 ChatInfo(
                     chat: entry.summary,
                     details: ChatInfoDetails(
                         lastMessage: entry.lastMessage?.info,
-                        awaitingReply: entry.lastMessage?.awaitingReply
+                        awaitingReply: entry.lastMessage?.awaitingReply,
+                        recentMessages: messageCount > 0 ? endings[row.id] ?? [] : nil
                     )
                 )
             }

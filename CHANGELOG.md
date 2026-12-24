@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0
+
+Ask who is waiting for a reply, and your assistant can read the end of every recent chat in one request.
+
+- `list_chats` takes `recent_messages`, up to 10, and returns that many of the last messages of each chat, oldest first. `since` still picks the chats, but the messages can be older, so an earlier question is not cut off. Long texts are shortened, reactions and group events do not use up the count, and voice messages show their saved transcript. A page then holds at most 50 chats. Without the parameter nothing changes.
+- The tool descriptions now say what `awaiting_reply` means: someone else sent the newest message. It never meant that they need an answer. In a check of 150 recent chats on one Mac, it marked 110, and at most 9 of those were waiting for one.
+
 ## 2.5.0
 
 Find a link by its title, a voice message by what someone said, or a conversation where someone tagged you.

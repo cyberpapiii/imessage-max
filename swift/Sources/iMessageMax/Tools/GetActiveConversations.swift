@@ -78,7 +78,7 @@ enum GetActiveConversations {
 
         return ToolDefinition(
             name: "get_active_conversations",
-            description: "Find conversations where both sides sent messages recently. Returns chat ids for follow-up tool calls and chat names for user-facing summaries. When you explain results to the user, refer to chats by name, not by id. Use it to find the threads that need attention first. It is not a complete recent overview across all chats; use list_chats for that.",
+            description: "Find conversations where both sides sent messages recently. Returns chat ids for follow-up tool calls and chat names for user-facing summaries. When you explain results to the user, refer to chats by name, not by id. Use it to find the threads with the most back and forth. It is not a complete recent overview across all chats; use list_chats for that. \(AwaitingReply.meaning) To judge that, use list_chats with recent_messages.",
             inputSchema: inputSchema,
             outputSchema: OutputSchema.object,
             annotations: Tool.Annotations(
