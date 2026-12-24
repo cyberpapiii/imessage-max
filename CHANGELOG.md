@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.0
+
+- Search finds shared links by saved title or summary and voice messages by saved transcript. The same content is searchable with the phrase filters in `get_messages`, `get_context` and `find_chat`. Results explain hits outside the message body with `matched_in` and an excerpt.
+- Link messages include a short `link_title` when available. No link fetching, speech recognition or persistent index is involved in search.
+- `search(mentions_me=True)` finds incoming messages that explicitly tag the receiving address. These messages carry `mentions_me: true`.
+
 ## 2.4.1
 
 Unread counts are right, and long searches stop on time.

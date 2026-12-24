@@ -69,7 +69,7 @@ final class SearchToolTests: XCTestCase {
             CREATE INDEX message_date ON message(date);
             """)
         let filters = SearchFilters(words: SearchWords("zebra", matchAll: false, fuzzy: false))
-        let (sql, params) = filters.hidden().select("c.ROWID, m.text, m.attributedBody").build()
+        let (sql, params) = filters.hidden(schema: try fixture.database().schema()).select("c.ROWID, m.text, m.attributedBody").build()
         let plan = try fixture.database().query("EXPLAIN QUERY PLAN " + sql, params: params) { row in
             row.string(3) ?? ""
         }

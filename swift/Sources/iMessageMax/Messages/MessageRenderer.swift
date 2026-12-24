@@ -73,6 +73,8 @@ struct RenderedMessage {
     let replyCount: Int?
     let effect: String?
     let subject: String?
+    let linkTitle: String?
+    let mentionsMe: Bool?
     let edited: Bool?
     let unsent: Bool?
     let event: GroupEvent?
@@ -124,6 +126,8 @@ struct MessageRenderer {
             replyCount: annotations.replyCount(message),
             effect: message.effect,
             subject: message.subject,
+            linkTitle: message.preview?.shortTitle,
+            mentionsMe: message.mentionsMe,
             edited: message.edit == .edited ? true : nil,
             unsent: message.edit == .unsent ? true : nil,
             event: GroupEvent.classify(
@@ -200,6 +204,8 @@ struct MessageRenderer {
 }
 
 struct ContextMessage: Codable {
+    var matchedIn: [String]?
+    var excerpt: String?
     let delivered: Bool?
     let deliveredAt: String?
     let readAt: String?
@@ -215,6 +221,8 @@ struct ContextMessage: Codable {
     let replyCount: Int?
     let effect: String?
     let subject: String?
+    let linkTitle: String?
+    let mentionsMe: Bool?
     let edited: Bool?
     let unsent: Bool?
 
@@ -223,7 +231,10 @@ struct ContextMessage: Codable {
         case attachmentReactions = "attachment_reactions"
         case replyTo = "reply_to"
         case replyToAttachment = "reply_to_attachment"
-        case effect, subject
+        case effect, subject, excerpt
+        case matchedIn = "matched_in"
+        case linkTitle = "link_title"
+        case mentionsMe = "mentions_me"
         case replyCount = "reply_count"
         case delivered
         case deliveredAt = "delivered_at"
@@ -243,6 +254,8 @@ struct ContextMessage: Codable {
         replyToAttachment = message.replyToAttachment
         effect = message.effect
         subject = message.subject
+        linkTitle = message.linkTitle
+        mentionsMe = message.mentionsMe
         replyCount = message.replyCount
         delivered = message.receipt?.delivered
         deliveredAt = message.receipt?.deliveredAt

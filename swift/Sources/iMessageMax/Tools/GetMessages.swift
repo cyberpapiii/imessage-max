@@ -35,6 +35,10 @@ struct GetMessagesResponse: Encodable {
         let replyToAttachment: String?
         let effect: String?
         let subject: String?
+        var matchedIn: [String]?
+        var excerpt: String?
+        let linkTitle: String?
+        let mentionsMe: Bool?
         let replyCount: Int?
         let delivered: Bool?
         let deliveredAt: String?
@@ -63,6 +67,8 @@ struct GetMessagesResponse: Encodable {
             replyToAttachment = message.replyToAttachment
             effect = message.effect
             subject = message.subject
+            linkTitle = message.linkTitle
+            mentionsMe = message.mentionsMe
             replyCount = message.replyCount
             delivered = message.receipt?.delivered
             deliveredAt = message.receipt?.deliveredAt
@@ -80,7 +86,10 @@ struct GetMessagesResponse: Encodable {
             case attachmentReactions = "attachment_reactions"
             case replyTo = "reply_to"
             case replyToAttachment = "reply_to_attachment"
-            case effect, subject
+            case effect, subject, excerpt
+            case matchedIn = "matched_in"
+            case linkTitle = "link_title"
+            case mentionsMe = "mentions_me"
             case replyCount = "reply_count"
             case delivered
             case deliveredAt = "delivered_at"
@@ -191,7 +200,7 @@ struct GetMessagesTool: Sendable {
                     "before": .string(description: "Upper time bound, in the same forms as since"),
                     "limit": .bounded(Self.limit),
                     "from_person": .string(description: "Only messages from this person (or 'me')"),
-                    "contains": .string(description: "Text to search for within messages"),
+                    "contains": .string(description: "Phrase in the body, saved link title or summary, or saved voice transcript"),
                     "has": .string(
                         description: "Filter by content type",
                         enumValues: ContentKind.pluralNames
@@ -329,12 +338,17 @@ struct GetMessagesTool: Sendable {
                 attachments.append(MessageAttachmentSummary(att))
             }
 
-            messages.append(GetMessagesResponse.MessageInfo(
+            var info = GetMessagesResponse.MessageInfo(
                 rendered,
                 media: media.isEmpty ? nil : media,
                 attachments: attachments.isEmpty ? nil : attachments,
                 session: sessionMarks[row.id]
-            ))
+            )
+            if let evidence = filters.words?.evidence(for: row) {
+                info.matchedIn = evidence.sources
+                info.excerpt = evidence.excerpt
+            }
+            messages.append(info)
         }
 
         let identity = ChatIdentity.from(

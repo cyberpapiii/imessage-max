@@ -41,7 +41,7 @@ enum GetContext {
                 ]),
                 "contains": .object([
                     "type": "string",
-                    "description": "Find the newest message that contains this text (case-insensitive), then get its context. The scan checks up to \(scanCap) candidate messages, newest first, and returns not_found_in_window if it reaches that cap.",
+                    "description": "Find the newest message that contains this phrase in the body, saved link title or summary, or saved voice transcript (case-insensitive), then get its context. The scan checks up to \(scanCap) candidate messages, newest first, and returns not_found_in_window if it reaches that cap.",
                 ]),
                 "include_receipts": SchemaType.receipts.toValue(),
                 "before": .object([
@@ -201,6 +201,12 @@ enum GetContext {
 
         let chat = try await ChatReferences([targetResult].chats, db: database, resolver: resolver)[targetChatId]
 
+        var anchor = ContextMessage(renderer.render(targetResult.message), showAgo: true)
+        if case .text(let phrase, _) = target,
+           let evidence = SearchWords(phrase: phrase)?.evidence(for: targetResult.message) {
+            anchor.matchedIn = evidence.sources
+            anchor.excerpt = evidence.excerpt
+        }
         let response = GetContextResponse(
             chat: chat,
             people: Dictionary(uniqueKeysWithValues: people.people.map { person in
@@ -210,7 +216,7 @@ enum GetContext {
                     isMe: person.isMe ? true : nil
                 ))
             }),
-            message: ContextMessage(renderer.render(targetResult.message), showAgo: true),
+            message: anchor,
             before: context(beforeRows),
             after: context(afterRows)
         )

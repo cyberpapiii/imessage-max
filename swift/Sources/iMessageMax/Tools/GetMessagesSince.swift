@@ -17,6 +17,8 @@ struct GetMessagesSinceResponse: Encodable {
         let replyToAttachment: String?
         let effect: String?
         let subject: String?
+        let linkTitle: String?
+        let mentionsMe: Bool?
         let replyCount: Int?
         let delivered: Bool?
         let deliveredAt: String?
@@ -33,6 +35,8 @@ struct GetMessagesSinceResponse: Encodable {
             case replyTo = "reply_to"
             case replyToAttachment = "reply_to_attachment"
             case effect, subject
+            case linkTitle = "link_title"
+            case mentionsMe = "mentions_me"
             case replyCount = "reply_count"
             case delivered
             case deliveredAt = "delivered_at"
@@ -301,6 +305,8 @@ actor GetMessagesSinceTool {
                 replyToAttachment: message.replyToAttachment,
                 effect: message.effect,
                 subject: message.subject,
+                linkTitle: message.linkTitle,
+                mentionsMe: message.mentionsMe,
                 replyCount: message.replyCount,
                 delivered: message.receipt?.delivered,
                 deliveredAt: message.receipt?.deliveredAt,

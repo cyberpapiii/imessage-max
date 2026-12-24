@@ -34,6 +34,14 @@ struct UnreadMessageItem: Encodable {
     let ago: String?
     let ts: String?
     let unsent: Bool?
+    let linkTitle: String?
+    let mentionsMe: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, chat, from, text, ago, ts, unsent
+        case linkTitle = "link_title"
+        case mentionsMe = "mentions_me"
+    }
 }
 
 struct UnreadSummaryResponse: Encodable {
@@ -251,7 +259,9 @@ final class GetUnread {
                 text: message.text,
                 ago: message.ago,
                 ts: message.ts,
-                unsent: message.unsent
+                unsent: message.unsent,
+                linkTitle: message.linkTitle,
+                mentionsMe: message.mentionsMe
             )
         }
 

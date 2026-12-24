@@ -22,6 +22,9 @@ struct MessageRecord {
     let threadOriginatorPart: Int?
     let effect: String?
     let subject: String?
+    let preview: LinkPreview?
+    let transcript: String?
+    let mentionsMe: Bool?
     let edit: MessageEdit
 
     static func selectList(_ schema: SchemaCapabilities) -> String {
@@ -44,10 +47,13 @@ struct MessageRecord {
             schema.threadOriginatorPartSQL,
             schema.expressiveSendStyleSQL,
             schema.subjectSQL,
+            schema.previewSQL,
+            schema.has(.messageDestinationCallerId) ? "m.destination_caller_id" : "NULL",
+            schema.has(.messageIsAudioMessage) ? "m.is_audio_message" : "0",
         ].joined(separator: ", ")
     }
 
-    static let columnCount: Int32 = 18
+    static let columnCount: Int32 = 21
 
     static let senderJoin = "handle h ON m.handle_id = h.ROWID"
     static let otherHandleJoin = "handle oh ON m.other_handle = oh.ROWID"
@@ -56,7 +62,8 @@ struct MessageRecord {
     init(_ row: SQLiteRow) {
         id = row.int(0)
         guid = row.string(1) ?? ""
-        let body = MessageTextExtractor.extract(text: row.string(2), attributedBody: row.blob(3))
+        let attributed = row.blob(3)
+        let body = MessageTextExtractor.extract(text: row.string(2), attributedBody: attributed)
         date = row.optionalInt(4)
         isFromMe = row.int(5) != 0
         senderHandle = row.string(6)
@@ -75,6 +82,23 @@ struct MessageRecord {
         threadOriginatorPart = row.string(15).flatMap { $0.split(separator: ":").first.flatMap { Int($0) } }
         effect = edit == .unsent ? nil : MessageEffect.name(row.string(16))
         subject = edit == .unsent ? nil : row.string(17).flatMap { $0.isEmpty ? nil : $0 }
+        preview = edit == .unsent ? nil : row.blob(18).flatMap(LinkPreview.init)
+        transcript = edit != .unsent && row.int(20) == 1 ? attributed.flatMap(SavedTranscript.storedTranscript) : nil
+        mentionsMe = !isFromMe && edit != .unsent && Self.mentions(row.string(19), in: attributed) ? true : nil
+    }
+
+    static let mentionKey = "__kIMMentionConfirmedMention"
+    private static let marker = Data(mentionKey.utf8)
+
+    private static func mentions(_ destination: String?, in data: Data?) -> Bool {
+        guard let destination, !destination.isEmpty, let data, data.range(of: marker) != nil,
+              let root = TypedStream.root(of: data) else { return false }
+        for group in root.groups {
+            guard case .object(let attributes)? = group.first,
+                  let handle = attributes.entries[mentionKey]?.string else { continue }
+            if handle.caseInsensitiveCompare(destination) == .orderedSame { return true }
+        }
+        return false
     }
 }
 

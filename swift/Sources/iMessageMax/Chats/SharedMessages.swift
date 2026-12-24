@@ -74,6 +74,8 @@ enum SharedMessages {
                     chat: chatByID[row.chatId],
                     from: labels.sender(row.message),
                     messagePreview: messagePreview,
+                    linkTitle: row.message.preview?.shortTitle,
+                    mentionsMe: row.message.mentionsMe,
                     sharedSummary: SummaryPreviewFormatter.sharedSummary(for: attachmentTypes),
                     ts: TimeUtils.formatISO(date),
                     ago: TimeUtils.formatCompactRelative(date),

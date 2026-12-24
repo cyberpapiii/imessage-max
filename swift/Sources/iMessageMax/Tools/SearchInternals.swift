@@ -39,11 +39,13 @@ extension SearchTool {
         for searchRow in rows {
             let message = renderer.render(searchRow.message)
 
+            let match = words?.match(searchRow.message)
             var result = SearchResult(
                 id: message.id,
                 chat: chatByID[searchRow.chatId],
                 from: message.from,
-                excerpt: makeExcerpt(text: message.text, words: words),
+                excerpt: makeExcerpt(text: match?.text ?? message.text, words: words),
+                matchedIn: match?.sources,
                 ago: minimal ? nil : message.ago,
                 ts: message.ts,
                 contextBefore: nil,
@@ -54,6 +56,8 @@ extension SearchTool {
                 replyToAttachment: message.replyToAttachment,
                 effect: message.effect,
                 subject: message.subject,
+                linkTitle: message.linkTitle,
+                mentionsMe: message.mentionsMe,
                 replyCount: message.replyCount,
                 delivered: message.receipt?.delivered,
                 deliveredAt: message.receipt?.deliveredAt,
@@ -120,11 +124,15 @@ extension SearchTool {
                 lastMatch: TimeUtils.formatISO(dates.max()),
                 results: matches.prefix(3).map { match in
                     let message = renderer.render(match.message)
+                    let evidence = words?.match(match.message)
                     return SearchSampleMessage(
                         id: message.id,
                         from: message.from,
-                        excerpt: makeExcerpt(text: message.text, words: words),
-                        ts: message.ts
+                        excerpt: makeExcerpt(text: evidence?.text ?? message.text, words: words),
+                        matchedIn: evidence?.sources,
+                        ts: message.ts,
+                        linkTitle: message.linkTitle,
+                        mentionsMe: message.mentionsMe
                     )
                 }
             )

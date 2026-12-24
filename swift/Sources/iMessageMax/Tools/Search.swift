@@ -11,6 +11,7 @@ struct SearchResult: Codable {
     let chat: ChatReference
     let from: String
     let excerpt: String
+    let matchedIn: [String]?
     let ago: String?
     let ts: String?
     var contextBefore: [ContextMessage]?
@@ -21,6 +22,8 @@ struct SearchResult: Codable {
     let replyToAttachment: String?
     let effect: String?
     let subject: String?
+    let linkTitle: String?
+    let mentionsMe: Bool?
     let replyCount: Int?
     let delivered: Bool?
     let deliveredAt: String?
@@ -30,6 +33,7 @@ struct SearchResult: Codable {
 
     enum CodingKeys: String, CodingKey {
         case id, chat, from, excerpt, ago, ts
+        case matchedIn = "matched_in"
         case contextBefore = "context_before"
         case contextAfter = "context_after"
         case reactions
@@ -37,6 +41,8 @@ struct SearchResult: Codable {
         case replyTo = "reply_to"
         case replyToAttachment = "reply_to_attachment"
         case effect, subject
+        case linkTitle = "link_title"
+        case mentionsMe = "mentions_me"
         case replyCount = "reply_count"
         case delivered
         case deliveredAt = "delivered_at"
@@ -71,7 +77,17 @@ struct SearchSampleMessage: Codable {
     let id: String
     let from: String
     let excerpt: String
+    let matchedIn: [String]?
     let ts: String?
+    let linkTitle: String?
+    let mentionsMe: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, from, excerpt, ts
+        case matchedIn = "matched_in"
+        case linkTitle = "link_title"
+        case mentionsMe = "mentions_me"
+    }
 }
 
 struct SearchFlatResponse: Codable {
@@ -186,6 +202,7 @@ enum SearchTool {
                     "enum": ChoiceArgument.schema(SearchFormat.self),
                     "default": "flat"
                 ]),
+                "mentions_me": SchemaType.boolean(description: "Only incoming messages explicitly tagging the receiving address").toValue(),
                 "include_receipts": SchemaType.receipts.toValue(),
                 "include_context": .object([
                     "type": "boolean",
@@ -210,6 +227,7 @@ enum SearchTool {
             name: "search",
             description: """
                 Find messages across chats by topic or filters. Show people chat names and use ids for follow-up calls.
+                Search includes saved link titles, summaries and voice transcripts. matched_in identifies non-body matches.
                 Words match any by default. Use match_all for all words or fuzzy for typos.
                 On partial results, searched_to marks progress. Continue with cursor while more is true.
                 If filtered_hidden_incomplete is true, the hidden count is unavailable or incomplete.
@@ -261,6 +279,7 @@ enum SearchTool {
                 format: format,
                 includeContext: includeContext,
                 minimal: minimal,
+                mentionsMe: arguments?["mentions_me"]?.boolValue ?? false,
                 includeReceipts: arguments?["include_receipts"]?.boolValue ?? false,
                 unanswered: unanswered,
                 unansweredHours: unansweredHours,
@@ -289,6 +308,7 @@ enum SearchTool {
         format: SearchFormat = .flat,
         includeContext: Bool = false,
         minimal: Bool = false,
+        mentionsMe: Bool = false,
         includeReceipts: Bool = false,
         unanswered: Bool = false,
         unansweredHours: Int = IntArgument.unansweredHours.defaultValue,
@@ -299,7 +319,7 @@ enum SearchTool {
         db: Database,
         resolver: ContactResolver
     ) async throws -> String {
-        let hasFilter = fromPerson != nil || inChat != nil || isGroup != nil ||
+        let hasFilter = mentionsMe || fromPerson != nil || inChat != nil || isGroup != nil ||
                         has != nil || since != nil || before != nil || unanswered
         let words = SearchWords(query, matchAll: matchAll, fuzzy: fuzzy)
         let hasQuery = words?.hasTerms == true
@@ -318,7 +338,7 @@ enum SearchTool {
         let filters = SearchFilters(
             words: words, sender: senderFilter, isGroup: isGroup, has: has,
             since: since, before: before,
-            unansweredHours: unanswered ? clampedUnansweredHours : nil
+            unansweredHours: unanswered ? clampedUnansweredHours : nil, mentionsMe: mentionsMe
         )
         let scope = ChatScope(named: chatFilter, includeFiltered: includeFiltered)
         let scan = SearchScan(db: db, schema: try db.schema(), filters: filters, sort: sort, pageSize: clampedLimit)
