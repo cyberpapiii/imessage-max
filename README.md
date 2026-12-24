@@ -324,6 +324,10 @@ or reply is to the text.
 sender hid the text until it is tapped. `subject` is the subject line,
 when a message has one. The same four tools return these fields.
 
+A shared link can carry `link_title` (up to 120 characters) from the preview saved on this Mac.
+An incoming message carries `mentions_me: true` only when an explicit mention matches the address that received it.
+Missing metadata is omitted. A name in plain text does not count as a mention.
+
 #### Delivery and read receipts
 
 Pass `include_receipts: true` to `get_messages`, `get_messages_since`, `get_context` or flat `search` to include available evidence for outgoing one-to-one iMessages. The default is off.
@@ -493,12 +497,19 @@ list_chats(include_filtered=True)   # Also show junk / unknown-sender chats
 ```
 
 ### search
-Full-text search across messages.
+Search includes message text, saved link titles and summaries, and transcripts that Messages has already saved for voice messages. It never visits a link, runs speech recognition or creates a search index. An unavailable or unreadable preview leaves the body searchable.
+
+With `match_all=True`, different words may match in different fields of one message.
+If the body explains the hit, the usual excerpt stays unchanged. Otherwise `matched_in` lists the additional fields used (`link_title`, `link_summary` or `transcript`) and the excerpt comes from the first one. This also applies to samples in grouped search. For preview hits, flat results, grouped samples and the `find_chat` match include `link_url` when the message body contains one distinct web link. The URL keeps its original spelling, query and fragment.
+
+`get_messages(contains=...)`, `get_context(contains=...)` and `find_chat(contains_recent=...)` search those same fields for a literal phrase within one field. A hit outside the body includes `matched_in` and an excerpt on the message or, for `find_chat`, inside `match` with the matching message ID.
 
 By default, `search` hides junk and unknown-sender chats. The response carries `filtered_hidden`. Pass `include_filtered=True` to search them too.
 
 ```text
 search(query="draft")                           # Search all messages
+search(query="terrace duplex", match_all=True)  # Both words, including link previews
+search(mentions_me=True, since="7d")            # Explicit mentions of my receiving address
 search(query="budget", from_person="Contact A") # From specific person
 search(query="launch", is_group=True)           # Only in group chats
 search(query="draft", include_filtered=True)    # Also search junk / unknown-sender chats

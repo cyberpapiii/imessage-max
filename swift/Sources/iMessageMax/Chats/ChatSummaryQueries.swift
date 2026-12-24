@@ -185,7 +185,9 @@ enum ChatSummaryQueries {
                     from: rendered.from,
                     text: text,
                     ago: rendered.ago ?? options.agoFallback,
-                    ts: rendered.ts
+                    ts: rendered.ts,
+                    linkTitle: rendered.linkTitle,
+                    mentionsMe: rendered.mentionsMe
                 ),
                 awaitingReply: awaitingReply
             )

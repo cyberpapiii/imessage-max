@@ -26,6 +26,14 @@ struct LastMessageSummary: Codable {
     let text: String
     let ago: String?
     let ts: String?
+    var linkTitle: String? = nil
+    var mentionsMe: Bool? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case from, text, ago, ts
+        case linkTitle = "link_title"
+        case mentionsMe = "mentions_me"
+    }
 }
 
 struct ChatParticipant: Codable {
@@ -35,6 +43,19 @@ struct ChatParticipant: Codable {
 
 struct MatchInfo: Codable {
     let type: String
+    var matchedIn: [String]? = nil
+    var linkURL: String? = nil
+    var excerpt: String? = nil
+    var messageId: String? = nil
+    var linkTitle: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case type, excerpt
+        case matchedIn = "matched_in"
+        case linkURL = "link_url"
+        case messageId = "message_id"
+        case linkTitle = "link_title"
+    }
 }
 
 struct SharedAttachmentSummary: Codable {
@@ -55,6 +76,8 @@ struct SharedMessageItem: Codable {
     let chat: ChatReference
     let from: String
     let messagePreview: String?
+    let linkTitle: String?
+    let mentionsMe: Bool?
     let sharedSummary: String
     let ts: String?
     let ago: String?
@@ -63,6 +86,8 @@ struct SharedMessageItem: Codable {
     enum CodingKeys: String, CodingKey {
         case chat, from, ts, ago, attachments
         case messageId = "message_id"
+        case linkTitle = "link_title"
+        case mentionsMe = "mentions_me"
         case messagePreview = "message_preview"
         case sharedSummary = "shared_summary"
     }

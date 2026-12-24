@@ -83,6 +83,15 @@ struct SchemaCapabilities: Sendable, Equatable {
     var expressiveSendStyleSQL: String {
         has(.messageExpressiveSendStyle) ? "m.expressive_send_style_id" : "NULL AS expressive_send_style_id"
     }
+    var previewPredicate: String? {
+        guard has(.messagePayloadData), has(.messageBalloonBundleId) else { return nil }
+        return "(m.balloon_bundle_id = '\(BalloonBundle.urlPreview)' AND length(m.payload_data) BETWEEN 1 AND \(LinkPreview.maxBytes))"
+    }
+
+    var previewSQL: String {
+        previewPredicate.map { "CASE WHEN \($0) THEN m.payload_data END" } ?? "NULL"
+    }
+
     var subjectSQL: String {
         has(.messageSubject) ? "m.subject" : "NULL AS subject"
     }

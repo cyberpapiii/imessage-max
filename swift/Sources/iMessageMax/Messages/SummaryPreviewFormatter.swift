@@ -81,6 +81,23 @@ enum SummaryPreviewFormatter {
         }
     }
 
+    /// Return the original spelling, including query and fragment. Multiple
+    /// different links leave the preview target ambiguous.
+    static func previewURL(in body: String?, matchedIn sources: [String]?) -> String? {
+        guard let body, let detector = linkDetector,
+              sources?.contains(where: { $0 == "link_title" || $0 == "link_summary" }) == true
+        else { return nil }
+        var result: String?
+        for match in detector.matches(in: body, range: NSRange(body.startIndex..., in: body)) {
+            guard let scheme = match.url?.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  let range = Range(match.range, in: body) else { continue }
+            let sent = String(body[range])
+            if let result, result != sent { return nil }
+            result = sent
+        }
+        return result
+    }
+
     private static func collapseURLs(in text: String) -> String {
         guard let detector = linkDetector else {
             return text

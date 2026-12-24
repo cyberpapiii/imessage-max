@@ -37,9 +37,11 @@ enum SQLFragments {
     static func homeChat(of messageId: String = "m.ROWID", preferShown: Bool = false) -> String {
         let lowest = "(SELECT MIN(hcmj.chat_id) FROM chat_message_join hcmj WHERE hcmj.message_id = \(messageId))"
         guard preferShown else { return lowest }
+        // Look up this message's memberships first. With an index on
+        // is_filtered SQLite can otherwise probe every visible chat per row.
         return """
             COALESCE((SELECT MIN(scmj.chat_id) FROM chat_message_join scmj \
-            JOIN chat sc ON sc.ROWID = scmj.chat_id \
+            CROSS JOIN chat sc ON sc.ROWID = scmj.chat_id \
             WHERE scmj.message_id = \(messageId) AND \(shownChat("sc"))), \(lowest))
             """
     }

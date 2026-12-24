@@ -22,7 +22,7 @@ enum FindChatTool {
             ]),
             "contains_recent": .object([
                 "type": "string",
-                "description": "Text that appears in the chat's messages (case-insensitive). The lookup reads newest first for up to \(ScanBudget.perCall.components.seconds) seconds. When it runs out of time, partial is true and searched_to marks how far it got.",
+                "description": "Phrase in a message body, saved link title or summary, or saved voice transcript (case-insensitive). The lookup reads newest first for up to \(ScanBudget.perCall.components.seconds) seconds. When it runs out of time, partial is true and searched_to marks how far it got.",
             ]),
             "is_group": .object([
                 "type": "boolean",
@@ -195,11 +195,21 @@ enum FindChatTool {
             let page = try scan.results(scope: scope, cursor: nil, budget: ScanBudget(deadline: deadline))
             more = page.rows.count > params.limit || page.stop != nil
             stop = page.stop
+            var matches: [Int64: MatchInfo] = [:]
+            for row in page.rows.prefix(params.limit) {
+                if let evidence = scan.filters.words?.evidence(for: row.message) {
+                    matches[row.chatId] = MatchInfo(
+                        type: "content", matchedIn: evidence.sources,
+                        linkURL: SummaryPreviewFormatter.previewURL(in: row.message.text, matchedIn: evidence.sources),
+                        excerpt: evidence.excerpt,
+                        messageId: MessageIdentifier.format(row.message.id), linkTitle: row.message.preview?.shortTitle)
+                }
+            }
             results.append(contentsOf: try await buildChatResults(
                 database: database,
                 chats: try ChatLookup.chats(page.rows.prefix(params.limit).map(\.chatId), db: database),
                 resolver: resolver,
-                matchType: "content"
+                matchType: "content", matches: matches
             ))
             if scope.hidesChats {
                 hiddenMatches = try scan.hiddenChats(until: deadline)?.union(hiddenMatches ?? [])
@@ -324,7 +334,7 @@ enum FindChatTool {
         database: Database,
         chats: [ResolvedChat],
         resolver: ContactResolver,
-        matchType: String
+        matchType: String, matches: [Int64: MatchInfo] = [:]
     ) async throws -> [ChatResult] {
         let page = try await ChatPage.build(
             chats.map { ChatPage.Chat(id: $0.id, guid: $0.guid, explicitName: $0.displayName) },
@@ -339,7 +349,7 @@ enum FindChatTool {
                     details: ChatResultDetails(
                         lastMessage: entry.lastMessage?.info,
                         participants: IdentityDisplayFormatter.participants(entry.identity.participants),
-                        match: MatchInfo(type: matchType),
+                        match: matches[chat.id] ?? MatchInfo(type: matchType),
                         identity: entry.identity
                     )
                 )

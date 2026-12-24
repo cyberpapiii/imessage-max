@@ -8,20 +8,30 @@ struct SearchFilters {
     var since: Int64?
     var before: Int64?
     var unansweredHours: Int?
+    var mentionsMe = false
 
     var termsToConfirm: SearchWords? {
         words?.hasTerms == true ? words : nil
     }
 
-    private var keepsEveryNewestMessage: Bool {
-        words == nil && sender == nil && isGroup == nil && has == nil && before == nil && unansweredHours == nil
+    func matches(_ message: MessageRecord) -> Bool {
+        if mentionsMe && message.mentionsMe != true { return false }
+        guard let words = termsToConfirm else { return true }
+        return words.match(message) != nil
     }
 
-    private func apply(to query: QueryBuilder) {
+    private var keepsEveryNewestMessage: Bool {
+        !mentionsMe && words == nil && sender == nil && isGroup == nil && has == nil && before == nil && unansweredHours == nil
+    }
+
+    private func apply(to query: QueryBuilder, schema: SchemaCapabilities) {
         query.leftJoin(MessageRecord.senderJoin)
             .where(SQLFragments.notReaction())
             .dates(since: since, before: before)
-        words?.prefilter(query)
+        words?.prefilter(query, schema: schema)
+        if mentionsMe {
+            query.where("m.is_from_me = 0 AND instr(m.attributedBody, '\(MessageRecord.mentionKey)') > 0")
+        }
         if let sender = unansweredHours == nil ? sender : .me { query.where(sender) }
         if let isGroup { query.where(isGroup ? SQLFragments.isGroup() : SQLFragments.isDirect()) }
         if let has { query.where(SQLFragments.has(has)) }
@@ -34,7 +44,7 @@ struct SearchFilters {
         // Exact terms benefit from filtering before sorting. For a broad
         // scan, the date index lets SQLite stop after one page.
         scope.read(query, orderedByMessageDate: schema.hasDateIndex && words?.scansAllText == true)
-        apply(to: query)
+        apply(to: query, schema: schema)
         if let reached = end?.reachedPredicate(descending: sort == .recentFirst) {
             query.where(reached.sql, params: reached.params)
         }
@@ -58,11 +68,11 @@ struct SearchFilters {
         keepsEveryNewestMessage && scope.named != nil && schema.hasDateIndex && sort == .recentFirst && cursor == nil
     }
 
-    func hidden() -> QueryBuilder {
+    func hidden(schema: SchemaCapabilities) -> QueryBuilder {
         let query = QueryBuilder()
         ChatScope.readMemberships(query)
         query.where(SQLFragments.hiddenChat())
-        apply(to: query)
+        apply(to: query, schema: schema)
         return query
     }
 }
@@ -126,16 +136,16 @@ struct SearchScan {
 
     private func findHiddenChats(until deadline: ContinuousClock.Instant) throws -> Set<Int64> {
         guard ContinuousClock.now < deadline else { throw Database.DeadlineExceeded() }
-        let query = filters.hidden()
+        let query = filters.hidden(schema: schema)
         var matched = Set<Int64>()
-        if let words = filters.termsToConfirm, filters.unansweredHours == nil {
+        if (filters.termsToConfirm != nil || filters.mentionsMe), filters.unansweredHours == nil {
             let (sql, params) = query.leftJoin(MessageRecord.otherHandleJoin)
                 .selectMessages(schema, MessageInChat.chatColumns).build()
             try db.visit(sql, params: params) { row in
                 guard ContinuousClock.now < deadline else { throw Database.DeadlineExceeded() }
                 guard !matched.contains(row.int(MessageRecord.columnCount)) else { return }
                 let match = MessageInChat(row)
-                if words.matches(match.message.text) { matched.insert(match.chatId) }
+                if filters.matches(match.message) { matched.insert(match.chatId) }
             }
             return matched
         }
@@ -162,7 +172,7 @@ struct SearchScan {
             let rows = try db.query(sql, params: params, map: MessageInChat.init)
             if rows.count > resultLimit { return Page(first: resultLimit, of: rows) }
         }
-        let confirms = filters.termsToConfirm != nil || filters.unansweredHours != nil || onePerChat
+        let confirms = filters.mentionsMe || filters.termsToConfirm != nil || filters.unansweredHours != nil || onePerChat
         let fetchLimit = confirms ? max(500, pageSize * 10) : resultLimit + 1
         // One statement over the whole history can outlast the budget without
         // telling how far it got. A slice of the date index is a known distance.
@@ -199,7 +209,7 @@ struct SearchScan {
                 var matches: [MessageInChat] = []
                 for row in fetched {
                     try Task.checkCancellation()
-                    if let words = filters.termsToConfirm, !words.matches(row.message.text) { continue }
+                    if !filters.matches(row.message) { continue }
                     if onePerChat, !seenChats.insert(row.chatId).inserted { continue }
                     matches.append(row)
                     if filters.unansweredHours == nil && matches.count == remaining { break }

@@ -30,21 +30,73 @@ struct SearchWords {
 
     var scansAllText: Bool { !hasTerms || fuzzy || (!matchAll && terms.count > Self.termLimit) }
 
-    func prefilter(_ builder: QueryBuilder) {
+    func prefilter(_ builder: QueryBuilder, schema: SchemaCapabilities) {
         if scansAllText {
-            builder.where("(m.text IS NOT NULL OR m.attributedBody IS NOT NULL)")
+            let preview = schema.previewPredicate.map { " OR \($0)" } ?? ""
+            builder.where("(m.text IS NOT NULL OR m.attributedBody IS NOT NULL\(preview))")
             return
         }
-        let matches = terms.prefix(Self.termLimit).map { SQLFragments.textMayContain($0) }
+        let matches = terms.prefix(Self.termLimit).map { term -> (sql: String, bindings: [Any]) in
+            var candidate = SQLFragments.textMayContain(term)
+            var sources = [candidate.sql]
+            let ascii = term.utf8.allSatisfy { $0 < 128 }
+            if let preview = schema.previewPredicate {
+                if ascii {
+                    // A binary plist stores the whole string as ASCII or UTF-16BE.
+                    // Bind blobs so embedded zeroes survive SQLite's text API.
+                    let bytes = "CAST(lower(m.payload_data) AS BLOB)"
+                    sources.append("(\(preview) AND (instr(\(bytes), ?) > 0 OR instr(\(bytes), ?) > 0))")
+                    let lower = term.lowercased()
+                    candidate.bindings.append(Data(lower.utf8))
+                    candidate.bindings.append(Data(lower.utf8.flatMap { [UInt8(0), $0] }))
+                } else {
+                    sources.append(preview)
+                }
+            }
+            if !ascii && schema.has(.messageIsAudioMessage) { sources.append("m.is_audio_message = 1") }
+            return ("(" + sources.joined(separator: " OR ") + ")", candidate.bindings)
+        }
         let joiner = matchAll ? " AND " : " OR "
         builder.where("(\(matches.map(\.sql).joined(separator: joiner)))", params: matches.flatMap(\.bindings))
     }
 
-    func matches(_ text: String?) -> Bool {
-        guard let text else { return false }
-        let words = fuzzyWords(in: text)
-        func found(_ term: String) -> Bool { locate(term, in: text, words: words) != nil }
-        return matchAll ? terms.allSatisfy(found) : terms.contains(where: found)
+    struct Match {
+        let sources: [String]?
+        let text: String?
+    }
+
+    /// Prefer the body. A required word can be satisfied by a different
+    /// field from its neighbors, but a phrase never spans fields.
+    func match(_ message: MessageRecord) -> Match? {
+        var remaining = terms
+        var sources: [String] = []
+        var excerpt: String?
+        for (name, value) in [("body", message.text), ("link_title", message.preview?.title),
+                              ("link_summary", message.preview?.summary), ("transcript", message.transcript)] {
+            guard let value else { continue }
+            let words = fuzzyWords(in: value)
+            if matchAll {
+                let previous = remaining.count
+                remaining.removeAll { locate($0, in: value, words: words) != nil }
+                guard previous != remaining.count else { continue }
+            } else {
+                guard terms.contains(where: { locate($0, in: value, words: words) != nil }) else { continue }
+            }
+            if name != "body" {
+                sources.append(name)
+                if excerpt == nil { excerpt = value }
+            }
+            if !matchAll || remaining.isEmpty {
+                return Match(sources: sources.isEmpty ? nil : sources, text: excerpt ?? message.text)
+            }
+        }
+        return nil
+    }
+
+    /// The contains tools already return the body. Explain only hits the body cannot explain.
+    func evidence(for message: MessageRecord) -> (sources: [String], excerpt: String)? {
+        guard let match = match(message), let sources = match.sources else { return nil }
+        return (sources, SearchTool.makeExcerpt(text: match.text, words: self))
     }
 
     func firstMatch(in text: String) -> Range<String.Index>? {
