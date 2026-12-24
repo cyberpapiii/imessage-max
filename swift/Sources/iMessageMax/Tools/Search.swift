@@ -16,7 +16,11 @@ struct SearchResult: Codable {
     var contextBefore: [ContextMessage]?
     var contextAfter: [ContextMessage]?
     let reactions: [String]?
+    let attachmentReactions: [String: [String]]?
     let replyTo: String?
+    let replyToAttachment: String?
+    let effect: String?
+    let subject: String?
     let replyCount: Int?
     let delivered: Bool?
     let deliveredAt: String?
@@ -29,7 +33,10 @@ struct SearchResult: Codable {
         case contextBefore = "context_before"
         case contextAfter = "context_after"
         case reactions
+        case attachmentReactions = "attachment_reactions"
         case replyTo = "reply_to"
+        case replyToAttachment = "reply_to_attachment"
+        case effect, subject
         case replyCount = "reply_count"
         case delivered
         case deliveredAt = "delivered_at"

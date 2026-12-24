@@ -5,6 +5,8 @@ struct SchemaCapabilities: Sendable, Equatable {
     enum Column: String, CaseIterable, Sendable {
         case messageThreadOriginatorGuid = "message.thread_originator_guid"
         case messageThreadOriginatorPart = "message.thread_originator_part"
+        case messageExpressiveSendStyle = "message.expressive_send_style_id"
+        case messageSubject = "message.subject"
         case messageDateEdited = "message.date_edited"
         case messageDateRetracted = "message.date_retracted"
         case messageSummaryInfo = "message.message_summary_info"
@@ -74,6 +76,15 @@ struct SchemaCapabilities: Sendable, Equatable {
 
     var threadOriginatorGuidSQL: String {
         has(.messageThreadOriginatorGuid) ? "m.thread_originator_guid" : "NULL AS thread_originator_guid"
+    }
+    var threadOriginatorPartSQL: String {
+        has(.messageThreadOriginatorPart) ? "m.thread_originator_part" : "NULL AS thread_originator_part"
+    }
+    var expressiveSendStyleSQL: String {
+        has(.messageExpressiveSendStyle) ? "m.expressive_send_style_id" : "NULL AS expressive_send_style_id"
+    }
+    var subjectSQL: String {
+        has(.messageSubject) ? "m.subject" : "NULL AS subject"
     }
     var dateEditedSQL: String {
         has(.messageDateEdited) ? "m.date_edited" : "0 AS date_edited"

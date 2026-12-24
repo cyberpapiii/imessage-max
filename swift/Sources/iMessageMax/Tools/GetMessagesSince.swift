@@ -12,7 +12,11 @@ struct GetMessagesSinceResponse: Encodable {
         let reactions: [String]?
         let attachments: [MessageAttachmentSummary]?
         let links: [String]?
+        let attachmentReactions: [String: [String]]?
         let replyTo: String?
+        let replyToAttachment: String?
+        let effect: String?
+        let subject: String?
         let replyCount: Int?
         let delivered: Bool?
         let deliveredAt: String?
@@ -25,7 +29,10 @@ struct GetMessagesSinceResponse: Encodable {
 
         private enum CodingKeys: String, CodingKey {
             case id, rowid, chat, from, text, ts, reactions, attachments, links, event, edited, unsent, late
+            case attachmentReactions = "attachment_reactions"
             case replyTo = "reply_to"
+            case replyToAttachment = "reply_to_attachment"
+            case effect, subject
             case replyCount = "reply_count"
             case delivered
             case deliveredAt = "delivered_at"
@@ -289,7 +296,11 @@ actor GetMessagesSinceTool {
                 reactions: message.reactions,
                 attachments: message.attachments,
                 links: message.links,
+                attachmentReactions: message.attachmentReactions,
                 replyTo: message.replyTo,
+                replyToAttachment: message.replyToAttachment,
+                effect: message.effect,
+                subject: message.subject,
                 replyCount: message.replyCount,
                 delivered: message.receipt?.delivered,
                 deliveredAt: message.receipt?.deliveredAt,

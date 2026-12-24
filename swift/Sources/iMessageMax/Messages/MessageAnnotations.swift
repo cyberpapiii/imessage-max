@@ -32,6 +32,8 @@ struct MessageAnnotations {
     var replyToIdByGuid: [String: String] = [:]
     var replyCountByGuid: [String: Int] = [:]
     var attachments: [Int64: [Attachment]] = [:]
+    /// By message guid, for the messages reacted or replied to.
+    var attachmentByPart: [String: [Int: Int64]] = [:]
 
     static let none = MessageAnnotations()
 
@@ -53,6 +55,11 @@ struct MessageAnnotations {
         if include.contains(.replies) {
             try loaded.loadReplies(db: db, records: records, pageGuids: guids)
         }
+        var targets = Set(loaded.reactions.keys)
+        if include.contains(.replies) {
+            targets.formUnion(records.filter { $0.threadOriginatorPart != nil }.compactMap(\.threadOriginatorGuid))
+        }
+        loaded.attachmentByPart = try MessageParts.attachments(in: targets, db: db)
         if include.contains(.attachments) {
             loaded.attachments = try attachmentsByMessage(db: db, messageIds: records.map(\.id))
         }
@@ -61,6 +68,12 @@ struct MessageAnnotations {
 
     func replyTo(_ record: MessageRecord) -> String? {
         record.threadOriginatorGuid.flatMap { replyToIdByGuid[$0] }
+    }
+
+    /// The file a reply is about, when the message it answers has several parts.
+    func replyToAttachment(_ record: MessageRecord) -> String? {
+        guard replyTo(record) != nil, let part = record.threadOriginatorPart else { return nil }
+        return record.threadOriginatorGuid.flatMap { attachmentByPart[$0]?[part] }.map(AttachmentIdentifier.format)
     }
 
     func replyCount(_ record: MessageRecord) -> Int? {

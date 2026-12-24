@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- When someone reacts or replies to one photo of several, assistants can tell which one. Messages carry `attachment_reactions` and `reply_to_attachment`, and `get_changes` carries `target_attachment`. Each is left out when the file is not certain.
+- Messages carry `effect`, such as `invisible_ink` or `slam`, and `subject`.
+
 ## 2.4.0
 
 Assistants now credit reactions to the right person, count replies correctly, and can tell you when a message was delivered or read.

@@ -30,7 +30,11 @@ struct GetMessagesResponse: Encodable {
         let sessionStart: Bool?
         let sessionGapHours: Double?
         let event: GroupEvent?
+        let attachmentReactions: [String: [String]]?
         let replyTo: String?
+        let replyToAttachment: String?
+        let effect: String?
+        let subject: String?
         let replyCount: Int?
         let delivered: Bool?
         let deliveredAt: String?
@@ -54,7 +58,11 @@ struct GetMessagesResponse: Encodable {
             sessionStart = session?.starts == true ? true : nil
             sessionGapHours = session?.gapHours
             event = message.event
+            attachmentReactions = message.attachmentReactions
             replyTo = message.replyTo
+            replyToAttachment = message.replyToAttachment
+            effect = message.effect
+            subject = message.subject
             replyCount = message.replyCount
             delivered = message.receipt?.delivered
             deliveredAt = message.receipt?.deliveredAt
@@ -69,7 +77,10 @@ struct GetMessagesResponse: Encodable {
             case sessionStart = "session_start"
             case sessionGapHours = "session_gap_hours"
             case event
+            case attachmentReactions = "attachment_reactions"
             case replyTo = "reply_to"
+            case replyToAttachment = "reply_to_attachment"
+            case effect, subject
             case replyCount = "reply_count"
             case delivered
             case deliveredAt = "delivered_at"
@@ -163,6 +174,8 @@ struct GetMessagesTool: Sendable {
             description: """
                 Read one chat by chat_id or participants. Use names in summaries and ids for follow-up calls.
                 Standard groups messages after four-hour gaps and returns attachment metadata for get_attachment.
+                attachment_reactions and reply_to_attachment name the exact file when a message has several parts.
+                effect invisible_ink means the sender hid the text until it is tapped, so take care before repeating it.
                 Minimal skips sessions, reactions, replies and attachments unless explicitly requested.
                 contains and unanswered check messages for up to \(ScanBudget.perCall.components.seconds) seconds per call, so a short page can still have more: true.
                 Continue with cursor while more is true.

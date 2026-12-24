@@ -310,6 +310,20 @@ same five fields, and `get_unread` with `format="messages"` carries
 `unsent`. The server only reads these. It cannot send them, so
 `diagnose` still reports `tapbacks` and `edit_unsend` as `unsupported`.
 
+When a message has several parts, such as three photos and a caption,
+`attachment_reactions` says which file each reaction is for
+(`{"att123": ["❤️ alice"]}`), and `reply_to_attachment` (`att123`) says
+which file a reply is about. `reactions` still lists every reaction.
+Both come from the part numbers Messages stores, never from the order of
+the files, and are left out when the file is not certain or the reaction
+or reply is to the text.
+
+`effect` names the effect a message was sent with: `invisible_ink`,
+`slam`, `loud`, `gentle`, `echo`, `spotlight`, `balloons`, `confetti`,
+`love`, `lasers`, `fireworks` or `celebration`. `invisible_ink` means the
+sender hid the text until it is tapped. `subject` is the subject line,
+when a message has one. The same four tools return these fields.
+
 #### Delivery and read receipts
 
 Pass `include_receipts: true` to `get_messages`, `get_messages_since`, `get_context` or flat `search` to include available evidence for outgoing one-to-one iMessages. The default is off.
@@ -382,7 +396,7 @@ Messages in iCloud can sync old history into `chat.db` long after it was sent, f
 Call `get_changes` with one exact `chat_id` to establish a baseline. Supply that chat and the returned `cursor` on each subsequent poll, saving the new cursor each time. Each change has an `id` and a `kind`. Fetch message bodies separately.
 
 - `message`, `edited` and `unsent` describe changes to messages. A group rename, participant change or departure keeps `kind: "message"` and carries an `event` with the same type as in `get_messages`. Participants are handles when available.
-- `reaction_added` and `reaction_removed` include the reaction token and, when available, `from` (`me` or a handle), `target` (a message ID in this chat), and `target_part` (zero-based) or `balloon: true` for a link preview. A new reaction can identify a target older than the comparison window.
+- `reaction_added` and `reaction_removed` include the reaction token and, when available, `from` (`me` or a handle), `target` (a message ID in this chat), `target_part` (zero-based), `target_attachment` when that part is one file of several, or `balloon: true` for a link preview. A new reaction can identify a target older than the comparison window.
 - `delivered` and `failed_delivery` report outbound status. For outgoing direct iMessages, `delivered` can include `delivered_at`, and a newly observed read receipt produces `read` with `read_at`.
 
 Only the newest 256 rows are compared. Older edits and intermediate states between polls can be missed. The helper retains up to 64 snapshots across all chats for up to 15 minutes. On `gap: true` after a lost baseline or detected discontinuity, refresh history and continue from the new cursor. Use `get_messages_since` to page through new messages.

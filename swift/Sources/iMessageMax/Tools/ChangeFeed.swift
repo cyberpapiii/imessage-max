@@ -35,6 +35,7 @@ actor ChangeFeed {
         let target: String?
         let from: String?
         let targetPart: Int?
+        let targetAttachment: String?
         let balloon: Bool?
         let event: GroupEvent?
         let deliveredAt: String?
@@ -43,6 +44,7 @@ actor ChangeFeed {
         enum CodingKeys: String, CodingKey {
             case kind, reaction, id, target, from, balloon, event
             case targetPart = "target_part"
+            case targetAttachment = "target_attachment"
             case deliveredAt = "delivered_at"
             case readAt = "read_at"
         }
@@ -69,7 +71,7 @@ actor ChangeFeed {
             name: "get_changes",
             description: """
                 Monitor the newest 256 rows in one chat for messages, edits, unsends, reactions, group events and outbound delivery changes.
-                Reactions include from (me or handle) and target_part or balloon when known. Group messages can carry event.
+                Reactions include from (me or handle) and target_part, target_attachment or balloon when known. Group messages can carry event.
                 Read receipts are for outgoing direct iMessages only. Missing receipts mean unknown, not unread.
                 Omit cursor to start now. Poll with the returned cursor. On gap, refresh history. Older changes can be missed.
                 Use get_messages_since for complete new-message pagination. No message bodies.
@@ -120,6 +122,7 @@ actor ChangeFeed {
             if !gap {
                 let targets = Set(rows.filter { $0.id > high && $0.reaction != 0 }.compactMap(\.target))
                 let byGuid = try targetIDs(targets, in: chat)
+                let files = try MessageParts.attachments(in: Set(byGuid.keys), db: db)
                 for row in rows.reversed() {
                     let prior = old[row.id]
                     if let prior, prior.guid != row.guid { gap = true; break }
@@ -129,7 +132,10 @@ actor ChangeFeed {
                             kind: kind, reaction: reaction?.token(customEmoji: row.customEmoji),
                             id: MessageIdentifier.format(row.id),
                             target: row.target.flatMap { byGuid[$0] }.map(MessageIdentifier.format),
-                            from: row.author, targetPart: row.part?.index, balloon: row.part == .balloon ? true : nil,
+                            from: row.author, targetPart: row.part?.index,
+                            targetAttachment: row.target.flatMap { files[$0] }.flatMap { files in row.part?.index.flatMap { files[$0] } }
+                                .map(AttachmentIdentifier.format),
+                            balloon: row.part == .balloon ? true : nil,
                             event: kind == "message" ? row.event : nil,
                             deliveredAt: kind == "delivered" ? row.receipt?.deliveredAt : nil,
                             readAt: kind == "read" ? row.receipt?.readAt : nil

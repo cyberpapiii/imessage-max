@@ -17,6 +17,11 @@ struct MessageRecord {
     /// person a group event added or removed.
     let otherHandle: String?
     let threadOriginatorGuid: String?
+    /// The part of the originator this replies to. Messages writes
+    /// `<part>:<start>:<length>`.
+    let threadOriginatorPart: Int?
+    let effect: String?
+    let subject: String?
     let edit: MessageEdit
 
     static func selectList(_ schema: SchemaCapabilities) -> String {
@@ -36,10 +41,13 @@ struct MessageRecord {
             schema.dateEditedSQL,
             schema.dateRetractedSQL,
             schema.summaryInfoSQL,
+            schema.threadOriginatorPartSQL,
+            schema.expressiveSendStyleSQL,
+            schema.subjectSQL,
         ].joined(separator: ", ")
     }
 
-    static let columnCount: Int32 = 15
+    static let columnCount: Int32 = 18
 
     static let senderJoin = "handle h ON m.handle_id = h.ROWID"
     static let otherHandleJoin = "handle oh ON m.other_handle = oh.ROWID"
@@ -64,6 +72,9 @@ struct MessageRecord {
             hasText: !(body ?? "").isEmpty
         )
         text = edit == .unsent ? nil : body
+        threadOriginatorPart = row.string(15).flatMap { $0.split(separator: ":").first.flatMap { Int($0) } }
+        effect = edit == .unsent ? nil : MessageEffect.name(row.string(16))
+        subject = edit == .unsent ? nil : row.string(17).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

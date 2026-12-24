@@ -67,8 +67,12 @@ struct RenderedMessage {
     let ts: String?
     let ago: String?
     let reactions: [String]?
+    let attachmentReactions: [String: [String]]?
     let replyTo: String?
+    let replyToAttachment: String?
     let replyCount: Int?
+    let effect: String?
+    let subject: String?
     let edited: Bool?
     let unsent: Bool?
     let event: GroupEvent?
@@ -114,8 +118,12 @@ struct MessageRenderer {
             ts: TimeUtils.formatISO(date),
             ago: TimeUtils.formatCompactRelative(date),
             reactions: Self.reactions(annotations.reactions[message.guid] ?? [], labels: labels),
+            attachmentReactions: attachmentReactions(message),
             replyTo: annotations.replyTo(message),
+            replyToAttachment: annotations.replyToAttachment(message),
             replyCount: annotations.replyCount(message),
+            effect: message.effect,
+            subject: message.subject,
             edited: message.edit == .edited ? true : nil,
             unsent: message.edit == .unsent ? true : nil,
             event: GroupEvent.classify(
@@ -127,6 +135,17 @@ struct MessageRenderer {
             attachments: attachments.isEmpty ? nil : attachments,
             links: links.isEmpty ? nil : links
         )
+    }
+
+    /// The reactions that are to one file of a message with several parts.
+    private func attachmentReactions(_ message: MessageRecord) -> [String: [String]]? {
+        guard let files = annotations.attachmentByPart[message.guid] else { return nil }
+        let byFile = Dictionary(grouping: annotations.reactions[message.guid] ?? []) { $0.part.index.flatMap { files[$0] } }
+        var named: [String: [String]] = [:]
+        for case (let file?, let rows) in byFile {
+            named[AttachmentIdentifier.format(file)] = Self.reactions(rows, labels: labels)
+        }
+        return named.isEmpty ? nil : named
     }
 
     static func reactions(
@@ -190,14 +209,21 @@ struct ContextMessage: Codable {
     let ago: String?
     let ts: String?
     let reactions: [String]?
+    let attachmentReactions: [String: [String]]?
     let replyTo: String?
+    let replyToAttachment: String?
     let replyCount: Int?
+    let effect: String?
+    let subject: String?
     let edited: Bool?
     let unsent: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, from, text, ago, ts, reactions
+        case attachmentReactions = "attachment_reactions"
         case replyTo = "reply_to"
+        case replyToAttachment = "reply_to_attachment"
+        case effect, subject
         case replyCount = "reply_count"
         case delivered
         case deliveredAt = "delivered_at"
@@ -212,7 +238,11 @@ struct ContextMessage: Codable {
         ago = showAgo ? message.ago : nil
         ts = message.ts
         reactions = message.reactions
+        attachmentReactions = message.attachmentReactions
         replyTo = message.replyTo
+        replyToAttachment = message.replyToAttachment
+        effect = message.effect
+        subject = message.subject
         replyCount = message.replyCount
         delivered = message.receipt?.delivered
         deliveredAt = message.receipt?.deliveredAt
