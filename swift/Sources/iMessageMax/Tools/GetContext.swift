@@ -43,6 +43,7 @@ enum GetContext {
                     "type": "string",
                     "description": "Find the newest message that contains this text (case-insensitive), then get its context. The scan checks up to \(scanCap) candidate messages, newest first, and returns not_found_in_window if it reaches that cap.",
                 ]),
+                "include_receipts": SchemaType.receipts.toValue(),
                 "before": .object([
                     "type": "integer",
                     "description": "Number of messages before the target (\(before.defaultAndMax))",
@@ -81,6 +82,7 @@ enum GetContext {
                 contains: contains,
                 before: before,
                 after: after,
+                includeReceipts: arguments?["include_receipts"]?.boolValue ?? false,
                 database: db,
                 resolver: resolver
             )
@@ -95,6 +97,7 @@ enum GetContext {
         contains: String? = nil,
         before: Int = GetContext.before.defaultValue,
         after: Int = GetContext.after.defaultValue,
+        includeReceipts: Bool = false,
         database: Database,
         resolver: ContactResolver
     ) async throws -> GetContextResponse {
@@ -171,7 +174,9 @@ enum GetContext {
         let afterRows = window.after
 
         let shown = [targetResult.message] + beforeRows + afterRows
-        let annotations = try MessageAnnotations.load(for: shown, include: [.reactions, .replies], db: database)
+        var include: MessageAnnotations.Include = [.reactions, .replies]
+        if includeReceipts { include.insert(.receipts) }
+        let annotations = try MessageAnnotations.load(for: shown, include: include, db: database)
 
         var people = PeopleMap(rules: .seen)
         func see(_ handle: String?) async {
@@ -180,7 +185,7 @@ enum GetContext {
         }
         for message in shown {
             for reaction in annotations.reactions[message.guid] ?? [] {
-                await see(reaction.fromHandle)
+                await see(reaction.isFromMe ? nil : reaction.fromHandle ?? noHandle)
             }
         }
         for message in shown {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0
+
+Assistants now credit reactions to the right person, count replies correctly, and can tell you when a message was delivered or read.
+
+- Reactions you sent now show as yours even when Messages stored the recipient’s handle. Removing a reaction affects only the matching message part. Reply counts exclude reactions and group events.
+- `include_receipts` adds available delivery and read information for outgoing direct iMessages to history, context and flat search.
+- `get_changes` reports new read receipts and group events. Reactions identify the sender and target part when available and can point to older messages in the same chat.
+
 ## 2.3.0
 
 Assistants can send to a group by naming its people, and start a new group chat without anything appearing on your screen.

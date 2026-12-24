@@ -32,6 +32,9 @@ struct GetMessagesResponse: Encodable {
         let event: GroupEvent?
         let replyTo: String?
         let replyCount: Int?
+        let delivered: Bool?
+        let deliveredAt: String?
+        let readAt: String?
         let edited: Bool?
         let unsent: Bool?
 
@@ -53,6 +56,9 @@ struct GetMessagesResponse: Encodable {
             event = message.event
             replyTo = message.replyTo
             replyCount = message.replyCount
+            delivered = message.receipt?.delivered
+            deliveredAt = message.receipt?.deliveredAt
+            readAt = message.receipt?.readAt
             edited = message.edited
             unsent = message.unsent
         }
@@ -65,6 +71,9 @@ struct GetMessagesResponse: Encodable {
             case event
             case replyTo = "reply_to"
             case replyCount = "reply_count"
+            case delivered
+            case deliveredAt = "delivered_at"
+            case readAt = "read_at"
             case edited, unsent
         }
     }
@@ -175,6 +184,7 @@ struct GetMessagesTool: Sendable {
                         enumValues: ContentKind.pluralNames
                     ),
                     "detail": .detail,
+                    "include_receipts": .receipts,
                     "include_reactions": .boolean(description: "Include reaction data (default true)"),
                     "cursor": .string(description: "Pagination cursor from a previous get_messages response"),
                     "unanswered": .boolean(description: "Only return my messages that didn't receive a reply"),
@@ -261,6 +271,7 @@ struct GetMessagesTool: Sendable {
         }
 
         var include: MessageAnnotations.Include = minimal ? [] : [.replies, .attachments]
+        if args["include_receipts"]?.boolValue == true { include.insert(.receipts) }
         if includeReactions { include.insert(.reactions) }
         let annotations = try MessageAnnotations.load(
             for: messageRows,

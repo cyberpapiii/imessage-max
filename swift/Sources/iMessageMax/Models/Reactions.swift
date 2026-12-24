@@ -41,3 +41,25 @@ enum ReactionType: Int, CaseIterable {
         self == .customEmoji ? customEmoji ?? emoji : emoji
     }
 }
+
+/// Older rows use a bare GUID for the main part. A link preview (bp:) is
+/// distinct from both that part and any numbered attachment.
+enum ReactionPart: Hashable {
+    case numbered(Int), balloon
+
+    var index: Int? {
+        if case .numbered(let index) = self { return index }
+        return nil
+    }
+
+    init(_ reference: String) {
+        if reference.hasPrefix("bp:") {
+            self = .balloon
+        } else if reference.hasPrefix("p:"), let slash = reference.firstIndex(of: "/"),
+                  let number = Int(reference[..<slash].dropFirst(2)), number >= 0 {
+            self = .numbered(number)
+        } else {
+            self = .numbered(0)
+        }
+    }
+}

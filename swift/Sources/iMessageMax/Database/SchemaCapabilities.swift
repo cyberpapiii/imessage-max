@@ -9,6 +9,8 @@ struct SchemaCapabilities: Sendable, Equatable {
         case messageDateRetracted = "message.date_retracted"
         case messageSummaryInfo = "message.message_summary_info"
         case messageAssociatedMessageEmoji = "message.associated_message_emoji"
+        case messageDateDelivered = "message.date_delivered"
+        case messageService = "message.service"
         case messageDateRead = "message.date_read"
         case messageIsDelivered = "message.is_delivered"
         case messageIsAudioMessage = "message.is_audio_message"

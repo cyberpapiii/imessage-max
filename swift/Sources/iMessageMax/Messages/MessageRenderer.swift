@@ -59,6 +59,7 @@ struct SenderLabels {
 }
 
 struct RenderedMessage {
+    let receipt: MessageReceipt?
     let id: String
     let rowid: Int64
     let from: String
@@ -105,13 +106,14 @@ struct MessageRenderer {
         let attachments = (annotations.attachments[message.id] ?? []).map(MessageAttachmentSummary.init)
         let links = Array((message.text.map(Self.links(in:)) ?? []).prefix(Self.maxLinks))
         return RenderedMessage(
+            receipt: annotations.receipts[message.id],
             id: MessageIdentifier.format(message.id),
             rowid: message.id,
             from: labels.sender(message),
             text: message.text,
             ts: TimeUtils.formatISO(date),
             ago: TimeUtils.formatCompactRelative(date),
-            reactions: Self.reactions(annotations.reactions[message.guid] ?? [], reactorName: labels.reactor),
+            reactions: Self.reactions(annotations.reactions[message.guid] ?? [], labels: labels),
             replyTo: annotations.replyTo(message),
             replyCount: annotations.replyCount(message),
             edited: message.edit == .edited ? true : nil,
@@ -129,34 +131,37 @@ struct MessageRenderer {
 
     static func reactions(
         _ rows: [MessageAnnotations.Reaction],
-        reactorName: (String?) -> String
+        labels: SenderLabels
     ) -> [String]? {
         let strings = standing(rows).compactMap { reaction -> String? in
             guard let type = ReactionType(rawValue: reaction.type) else { return nil }
-            return "\(type.token(customEmoji: reaction.emoji)) \(reactorName(reaction.fromHandle))"
+            let name = reaction.isFromMe ? labels.me : reaction.fromHandle.map(labels.reactor) ?? labels.noHandle
+            return "\(type.token(customEmoji: reaction.emoji)) \(name)"
         }
         return strings.isEmpty ? nil : strings
     }
 
     static func standing(_ rows: [MessageAnnotations.Reaction]) -> [MessageAnnotations.Reaction] {
         struct Key: Hashable {
+            let part: ReactionPart
+            let isFromMe: Bool
             let handle: String?
             let type: ReactionType
         }
         var kept: [Key: MessageAnnotations.Reaction] = [:]
         var order: [Key] = []
 
-        for reaction in rows.sorted(by: { $0.date < $1.date }) {
-            if let removed = ReactionType.removed(by: reaction.type) {
-                let key = Key(handle: reaction.fromHandle, type: removed)
+        // Sort only matched rows. Ordering in SQL can force a scan of the date index.
+        for reaction in rows.sorted(by: { ($0.date, $0.rowID) < ($1.date, $1.rowID) }) {
+            let removed = ReactionType.removed(by: reaction.type)
+            guard let type = removed ?? ReactionType(rawValue: reaction.type) else { continue }
+            let key = Key(part: reaction.part, isFromMe: reaction.isFromMe, handle: reaction.fromHandle, type: type)
+            if removed != nil {
                 if kept.removeValue(forKey: key) != nil {
                     order.removeAll { $0 == key }
                 }
-            } else if let type = ReactionType(rawValue: reaction.type) {
-                let key = Key(handle: reaction.fromHandle, type: type)
-                if kept[key] == nil {
-                    order.append(key)
-                }
+            } else {
+                if kept[key] == nil { order.append(key) }
                 kept[key] = reaction
             }
         }
@@ -176,6 +181,9 @@ struct MessageRenderer {
 }
 
 struct ContextMessage: Codable {
+    let delivered: Bool?
+    let deliveredAt: String?
+    let readAt: String?
     let id: String
     let from: String
     let text: String?
@@ -191,6 +199,9 @@ struct ContextMessage: Codable {
         case id, from, text, ago, ts, reactions
         case replyTo = "reply_to"
         case replyCount = "reply_count"
+        case delivered
+        case deliveredAt = "delivered_at"
+        case readAt = "read_at"
         case edited, unsent
     }
 
@@ -203,6 +214,9 @@ struct ContextMessage: Codable {
         reactions = message.reactions
         replyTo = message.replyTo
         replyCount = message.replyCount
+        delivered = message.receipt?.delivered
+        deliveredAt = message.receipt?.deliveredAt
+        readAt = message.receipt?.readAt
         edited = message.edited
         unsent = message.unsent
     }

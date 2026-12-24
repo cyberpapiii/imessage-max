@@ -301,11 +301,24 @@ thread with `unsent: true` and no `text`, so it no longer reads as a
 blank message. It never also carries `edited`. When the sender unsent
 one part of a message, such as a photo, and the text stayed, the
 message shows its text with `edited: true`.
-Removed tapbacks are omitted. All five fields are optional and omitted
+Removed tapbacks are omitted. Reactions on separate parts of one message
+are counted independently, so the same person and emoji can appear twice.
+Only conversational replies contribute to `reply_count`.
+All five fields are optional and omitted
 when empty. `search`, `get_context` and `get_messages_since` carry the
 same five fields, and `get_unread` with `format="messages"` carries
 `unsent`. The server only reads these. It cannot send them, so
 `diagnose` still reports `tapbacks` and `edit_unsend` as `unsupported`.
+
+#### Delivery and read receipts
+
+Pass `include_receipts: true` to `get_messages`, `get_messages_since`, `get_context` or flat `search` to include available evidence for outgoing one-to-one iMessages. The default is off.
+
+```json
+{"id":"msg_123","delivered":true,"delivered_at":"2026-12-23T17:02:31Z","read_at":"2026-12-23T17:04:12Z"}
+```
+
+Messages can report delivery without a timestamp. Missing fields mean unknown, not unread. A recipient may have read a message with read receipts turned off. When someone reads several of your messages at once, Messages often records the read time on only some of them, so a `read_at` on a later message usually means they saw the earlier ones too. Group chats, incoming messages, failed sends, SMS and RCS omit these fields. A `confirmed` send still means the message was found locally. Use `get_changes` for later receipt updates on recent messages.
 
 ### get_messages_since
 New messages across all chats after a ROWID cursor, in arrival order. Pass the returned `next_rowid` back as `since_rowid` to page or poll. `next_rowid` may be larger than the last returned message's rowid because consumed rows (reactions, filtered chats, orphans) advance it. Omit `since_rowid` to get only the current cursor. A cursor is valid only against this Mac's `chat.db`.
@@ -325,6 +338,7 @@ get_messages_since(since_rowid=234000, max_age=86400)   # Skip anything dated ov
 | `chat_id` | string | omitted | Restrict to one chat (`chat123` or `123`) |
 | `limit` | integer | 100 | Maximum messages to return (1–500) |
 | `include_filtered` | boolean | false | Include junk / unknown-sender chats |
+| `include_receipts` | boolean | false | Include available outbound direct iMessage receipts |
 | `include_reactions` | boolean | true | Attach reaction strings to returned messages |
 | `max_age` | integer | omitted | Skip messages dated more than this many seconds before now. Skipped rows still advance `next_rowid` and are counted in `skipped_old`, which appears only when you pass `max_age`. |
 
@@ -365,7 +379,11 @@ Messages in iCloud can sync old history into `chat.db` long after it was sent, f
 
 ### get_changes
 
-In development builds, call `get_changes` with one exact `chat_id` to establish a baseline. Supply that chat and the returned `cursor` on each subsequent poll, saving the new cursor each time. Each change has an `id` and a `kind` such as `message`, `edited`, `unsent`, `reaction_added`, `reaction_removed`, `delivered` or `failed_delivery`. Reactions can include a token and target ID. Delivery reflects available outbound status fields. Fetch message bodies separately.
+Call `get_changes` with one exact `chat_id` to establish a baseline. Supply that chat and the returned `cursor` on each subsequent poll, saving the new cursor each time. Each change has an `id` and a `kind`. Fetch message bodies separately.
+
+- `message`, `edited` and `unsent` describe changes to messages. A group rename, participant change or departure keeps `kind: "message"` and carries an `event` with the same type as in `get_messages`. Participants are handles when available.
+- `reaction_added` and `reaction_removed` include the reaction token and, when available, `from` (`me` or a handle), `target` (a message ID in this chat), and `target_part` (zero-based) or `balloon: true` for a link preview. A new reaction can identify a target older than the comparison window.
+- `delivered` and `failed_delivery` report outbound status. For outgoing direct iMessages, `delivered` can include `delivered_at`, and a newly observed read receipt produces `read` with `read_at`.
 
 Only the newest 256 rows are compared. Older edits and intermediate states between polls can be missed. The helper retains up to 64 snapshots across all chats for up to 15 minutes. On `gap: true` after a lost baseline or detected discontinuity, refresh history and continue from the new cursor. Use `get_messages_since` to page through new messages.
 
