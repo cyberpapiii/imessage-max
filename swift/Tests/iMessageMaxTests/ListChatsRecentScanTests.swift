@@ -103,25 +103,29 @@ final class ListChatsRecentScanTests: XCTestCase {
     }
 
     func testChatsTiedAtTheEdgeOfTheCandidatesAreNotSkipped() async throws {
-        let fixture = try ToolTestDatabase()
-        try fixture.insertHandle(rowId: 1, handle: "+15550000001")
-        for chatId in 10...13 {
-            try fixture.insertChat(rowId: chatId, guid: "chat-\(chatId)")
-            try fixture.joinChatHandle(chatId: chatId, handleId: 1)
-        }
-        // 1,998 newer messages, then three at one time: the 2,000th candidate falls among them.
-        let tied = [(message: 1, chat: 13), (2, 11), (3, 12)]
-        try fixture.execute("BEGIN")
-        for (message, chat) in tied + (4...2_001).map({ ($0, 10) }) {
-            try fixture.insertMessage(
-                rowId: message, guid: "m\(message)", text: "hi",
-                date: fixtureDay(message > 3 ? 1 : 0), isFromMe: false, handleId: 1)
-            try fixture.joinChatMessage(chatId: chat, messageId: message)
-        }
-        try fixture.execute("COMMIT")
+        // SQLite may keep either end of a tie, so the chat that sorts first
+        // holds the lowest message id in one case and the highest in the other.
+        for tied in [[(1, 13), (2, 11), (3, 12)], [(1, 11), (2, 12), (3, 13)]] {
+            let fixture = try ToolTestDatabase()
+            try fixture.execute("CREATE INDEX by_date ON message(date)")
+            try fixture.insertHandle(rowId: 1, handle: "+15550000001")
+            for chatId in 10...13 {
+                try fixture.insertChat(rowId: chatId, guid: "chat-\(chatId)")
+                try fixture.joinChatHandle(chatId: chatId, handleId: 1)
+            }
+            // 1,998 newer messages, then three at one time: the 2,000th candidate falls among them.
+            try fixture.execute("BEGIN")
+            for (message, chat) in tied + (4...2_001).map({ ($0, 10) }) {
+                try fixture.insertMessage(
+                    rowId: message, guid: "m\(message)", text: "hi",
+                    date: fixtureDay(message > 3 ? 1 : 0), isFromMe: false, handleId: 1)
+                try fixture.joinChatMessage(chatId: chat, messageId: message)
+            }
+            try fixture.execute("COMMIT")
 
-        let first = try await run(fixture: fixture, limit: 2)
-        let second = try await run(fixture: fixture, limit: 2, cursor: first.cursor)
-        XCTAssertEqual(ids(first) + ids(second), ["chat10", "chat13", "chat12", "chat11"])
+            let first = try await run(fixture: fixture, limit: 2)
+            let second = try await run(fixture: fixture, limit: 2, cursor: first.cursor)
+            XCTAssertEqual(ids(first) + ids(second), ["chat10", "chat13", "chat12", "chat11"])
+        }
     }
 }
