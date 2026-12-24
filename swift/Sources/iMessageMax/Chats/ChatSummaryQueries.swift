@@ -195,3 +195,7 @@ enum ChatSummaryQueries {
         return result
     }
 }
+
+enum AwaitingReply {
+    static let meaning = "awaiting_reply only means someone else sent the newest message, not that they need an answer."
+}

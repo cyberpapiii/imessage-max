@@ -494,7 +494,10 @@ list_chats(limit=20)          # Recent chats
 list_chats(is_group=True)     # Only group chats
 list_chats(since="7d")        # Active in last week
 list_chats(include_filtered=True)   # Also show junk / unknown-sender chats
+list_chats(since="7d", limit=50, recent_messages=8)   # Who is waiting for a reply?
 ```
+
+`awaiting_reply` only means someone else sent the newest message, which is also true after a "thanks!" or a delivery text. To find who needs an answer, pass `recent_messages` (up to 10) and let the assistant read the end of each chat. The messages come oldest first and can be older than `since`. Each has `id`, `from`, `ts` and `text`, cut at 400 characters, plus `reactions`, `reply_to`, `link_title` and `mentions_me` when they apply. A page then holds at most 50 chats. 38 chats with 8 messages each came to about 12,600 tokens on one Mac.
 
 ### search
 Search includes message text, saved link titles and summaries, and transcripts that Messages has already saved for voice messages. It never visits a link, runs speech recognition or creates a search index. An unavailable or unreadable preview leaves the body searchable.
